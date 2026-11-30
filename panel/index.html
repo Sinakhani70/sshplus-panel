@@ -293,6 +293,13 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
     <div style="font-size:.76rem;color:var(--mu);line-height:1.8;margin:.3rem 0">وقتی بازی را باز می‌کنی اینجا می‌بینی بازی UDP می‌فرستد یا نه و سرور بازی جواب می‌دهد یا نه. اگر بازی پینگ نشان نمی‌دهد: «بدون جواب» یعنی بسته رفته ولی جوابی برنگشته؛ نبودن جریان یعنی بازی اصلاً UDP از UDPGW نمی‌فرستد (مثلاً UDPGW در کلاینت خاموش است یا بازی پینگ را با ICMP می‌سنجد که از SSH عبور نمی‌کند).</div>
     <div id="udpSum" style="font-size:.8rem;margin-bottom:.3rem"></div>
     <div style="overflow-x:auto"><table class="t" id="udpTbl" style="font-size:.76rem"></table></div>
+    <div style="border-top:1px solid var(--bd);margin-top:.9rem;padding-top:.8rem">
+      <b style="font-size:.85rem;display:block;margin-bottom:.3rem">ثبت ترافیک UDP (برای وقتی جدول بالا کار نمی‌کند)</b>
+      <div style="font-size:.76rem;color:var(--mu);line-height:1.8;margin-bottom:.5rem">دکمه را بزن و در همین ۸ ثانیه در بازی وارد لابی یا مچ شو. برای هر مقصد می‌شمارد چند بسته رفت و چند بسته برگشت؛ فقط سرآیند بسته‌ها خوانده می‌شود، نه محتوا. DNS جدا شمرده می‌شود.</div>
+      <button id="capBtn" class="btn btn-s" onclick="captureUdp()">ثبت ۸ ثانیه ترافیک UDP</button>
+      <div id="capSum" style="font-size:.8rem;line-height:1.9;margin:.5rem 0 .3rem"></div>
+      <div style="overflow-x:auto"><table class="t" id="capTbl" style="font-size:.76rem"></table></div>
+    </div>
   </div>
   <div class="card"><h3 style="margin-bottom:.4rem;color:var(--pr)">🌐 وضعیت تانل (۲۴ ساعت گذشته)</h3>
     <div id="hTunSum" style="font-size:.82rem;color:var(--mu);margin-bottom:.4rem"></div><canvas id="cTun" style="width:100%;display:block"></canvas>

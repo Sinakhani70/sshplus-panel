@@ -473,6 +473,30 @@ class CertificateFlow(unittest.TestCase):
         self.assertFalse(app.aaaa_mismatch([], {"2001:db8::2"}))
 
 
+class UdpCapture(unittest.TestCase):
+    @staticmethod
+    def frame(src, dst, sp, dp, payload=b"x" * 20, eth=True, proto=17, flags=0, ttl=64):
+        import struct, socket as so
+        udp = struct.pack(">HHHH", sp, dp, 8 + len(payload), 0) + payload
+        ip = struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(udp), 1, flags, ttl, proto, 0, so.inet_aton(src), so.inet_aton(dst)) + udp
+        return (b"\0" * 12 + b"\x08\x00" + ip) if eth else ip
+    L = {"10.0.0.1"}
+    def test_directions_and_sizes(self):
+        f = self.frame("10.0.0.1", "9.9.9.9", 40000, 7000, b"y" * 100)
+        self.assertEqual(app.parse_udp_frame(f, 1, 0x0800, 4, self.L), ("out", "9.9.9.9", 7000, 40000, 100))
+        g = self.frame("9.9.9.9", "10.0.0.1", 7000, 40000, b"z" * 30)
+        self.assertEqual(app.parse_udp_frame(g, 1, 0x0800, 0, self.L), ("in", "9.9.9.9", 7000, 40000, 30))
+    def test_raw_ip_interfaces_and_noise_are_handled(self):
+        f = self.frame("10.0.0.1", "9.9.9.9", 1, 2, eth=False)
+        self.assertEqual(app.parse_udp_frame(f, 65534, 0x0800, 4, self.L)[:2], ("out", "9.9.9.9"))        # tun-like: starts with the IP header
+        self.assertIsNone(app.parse_udp_frame(self.frame("10.0.0.1", "9.9.9.9", 1, 2, proto=6), 1, 0x0800, 4, self.L))   # TCP
+        self.assertIsNone(app.parse_udp_frame(self.frame("10.0.0.1", "9.9.9.9", 1, 2, flags=0x00b9), 1, 0x0800, 4, self.L))  # fragment
+        self.assertIsNone(app.parse_udp_frame(self.frame("9.9.9.9", "10.0.0.1", 1, 2), 1, 0x0800, 4, self.L))   # not our own packet
+        self.assertIsNone(app.parse_udp_frame(self.frame("1.1.1.1", "2.2.2.2", 1, 2), 1, 0x0800, 0, self.L))    # forwarded, neither end is us
+        self.assertIsNone(app.parse_udp_frame(b"\x00" * 5, 1, 0x0800, 4, self.L)); self.assertIsNone(app.parse_udp_frame(b"", 65534, 0x0800, 4, self.L))
+        self.assertIsNone(app.parse_udp_frame(self.frame("10.0.0.1", "9.9.9.9", 1, 2), 1, 0x86dd, 4, self.L))   # IPv6 ethertype
+
+
 class UdpFlows(unittest.TestCase):
     CT = """ipv4     2 udp      17 28 src=10.60.0.1 dst=203.0.113.9 sport=43222 dport=9998 src=203.0.113.9 dst=10.60.0.1 sport=9998 dport=43222 mark=0 zone=0 use=2
 ipv4     2 udp      17 25 src=10.60.0.1 dst=198.51.100.7 sport=38108 dport=27015 [UNREPLIED] src=198.51.100.7 dst=10.60.0.1 sport=27015 dport=38108 mark=0 zone=0 use=2
