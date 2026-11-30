@@ -58,8 +58,45 @@ func ParseSurge(text string) ([]Proxy, error) {
 	return out, nil
 }
 
+// checkVersion accepts the Snell generations this client implements.
+func checkVersion(n int) error {
+	switch {
+	case n >= MinVersion && n <= MaxVersion:
+		return nil
+	case n == 6:
+		return errors.New("Snell v6 is not supported yet (v1 to v5 are)")
+	}
+	return fmt.Errorf("unknown Snell version %d (v1 to v5 are supported)", n)
+}
+
+// Parse reads whatever the user pasted or opened: Surge-style lines and/or a
+// Clash/mihomo YAML file with "type: snell" proxies.
+func Parse(text string) ([]Proxy, error) {
+	var out []Proxy
+	var firstErr error
+	if ps, err := ParseSurge(text); err == nil {
+		out = append(out, ps...)
+	} else if !strings.Contains(err.Error(), "no Snell line found") {
+		firstErr = err
+	}
+	if strings.Contains(strings.ToLower(text), "snell") {
+		if ps, err := ParseYAML([]byte(text)); err == nil {
+			out = append(out, ps...)
+		} else if firstErr == nil && !strings.Contains(err.Error(), "no Snell proxy found") {
+			firstErr = err
+		}
+	}
+	if len(out) == 0 {
+		if firstErr != nil {
+			return nil, firstErr
+		}
+		return nil, errors.New("no Snell proxy found (a Surge-style line or a YAML file with type: snell)")
+	}
+	return out, nil
+}
+
 func parseFields(name string, f []string) (Proxy, error) {
-	p := Proxy{Name: name, Host: strings.Trim(strings.TrimSpace(f[0]), `"`), Version: 5}
+	p := Proxy{Name: name, Host: strings.Trim(strings.TrimSpace(f[0]), `"`), Version: 1}
 	port, err := strconv.Atoi(strings.TrimSpace(f[1]))
 	if err != nil || port < 1 || port > 65535 {
 		return p, errors.New("bad port")
@@ -79,11 +116,11 @@ func parseFields(name string, f []string) (Proxy, error) {
 			p.PSK = v
 		case "version":
 			n, err := strconv.Atoi(v)
-			if err != nil || n < 1 || n > 9 {
+			if err != nil {
 				return p, errors.New("bad version")
 			}
-			if n != 4 && n != 5 {
-				return p, fmt.Errorf("Snell v%d is not supported: this app speaks v4/v5, the versions of the CK.VPN panel", n)
+			if err := checkVersion(n); err != nil {
+				return p, err
 			}
 			p.Version = n
 		case "obfs":

@@ -420,3 +420,64 @@ func TestImportSnellLine(t *testing.T) {
 		t.Fatal(out, err)
 	}
 }
+
+func TestImportSnellYAML(t *testing.T) {
+	y := "proxies:\n  - {name: a, type: snell, server: 203.0.113.7, port: 443, psk: s3cret, version: 3, obfs-opts: {mode: tls, host: example.com}}\n  - {name: b, type: snell, server: h.example.org, port: 20443, psk: abcdefabcdefabcd}\n  - {name: c, type: ss, server: x, port: 1}\n"
+	out, err := ImportText(y)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ps []profile
+	json.Unmarshal([]byte(out), &ps)
+	if len(ps) != 2 || ps[0].Type != "snell" || ps[0].SnellVersion != 3 || ps[0].Obfs != "tls" || ps[0].ObfsHost != "example.com" || ps[1].SnellVersion != 1 || ps[1].Port != 20443 {
+		t.Fatalf("%+v", ps)
+	}
+}
+
+// every Snell generation works end to end through the engine (TCP; UDP from v3)
+func TestEngineSnellVersions(t *testing.T) {
+	echo := echoTCP(t)
+	for v := 1; v <= 5; v++ {
+		ln, _ := net.Listen("tcp", "127.0.0.1:0")
+		go func(v int) {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go snell.ServeVersion(c, "0123456789abcdef", v, func(hp string) string {
+					if hp == "10.9.9.9:80" || hp == "1.1.1.1:443" {
+						return echo
+					}
+					return hp
+				})
+			}
+		}(v)
+		pj, _ := json.Marshal(profile{Name: "s", Type: "snell", Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, PSK: "0123456789abcdef", SnellVersion: v})
+		sk := &sink{}
+		eng, err := NewEngine(string(pj), sk, &events{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ph := newPhone(t, eng.InputPacket)
+		sk.f = ph.deliver
+		if err := eng.Start(); err != nil {
+			t.Fatalf("v%d start: %v", v, err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		c, err := gonet.DialContextTCP(ctx, ph.s, tcpip.FullAddress{Addr: tcpip.AddrFromSlice(net.IPv4(10, 9, 9, 9).To4()), Port: 80}, ipv4.ProtocolNumber)
+		if err != nil {
+			t.Fatalf("v%d tcp: %v", v, err)
+		}
+		c.Write([]byte("hello"))
+		got := make([]byte, 5)
+		c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, err := io.ReadFull(c, got); err != nil || string(got) != "hello" {
+			t.Fatalf("v%d echo: %q %v", v, got, err)
+		}
+		c.Close()
+		cancel()
+		eng.Stop()
+		ln.Close()
+	}
+}

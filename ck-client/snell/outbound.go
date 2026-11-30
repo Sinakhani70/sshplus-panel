@@ -43,11 +43,14 @@ func NewClient(cfg Config, pingTarget string, logf func(string, ...any)) *Client
 // Start proves that the server answers with this PSK/obfs (so a wrong secret is
 // reported at once, not as a silent stall) and starts the latency probe.
 func (c *Client) Start() error {
-	v := c.cfg.Version
-	if v != 4 {
-		v = 5
+	switch v := normVersion(c.cfg.Version); {
+	case v >= 4:
+		c.log("Snell v%d: speaking the v4 protocol (v4 and v5 servers accept it)", v)
+	case v == 3:
+		c.log("Snell v3: TCP and UDP")
+	default:
+		c.log("Snell v%d: TCP only (no UDP in this version; DNS goes over TCP)", v)
 	}
-	c.log("Snell v%d: speaking the v4 protocol (v4 and v5 servers accept it)", v)
 	target := c.probeTarget()
 	if _, err := c.measure(target, 15*time.Second); err != nil {
 		var se *ServerError
@@ -162,6 +165,9 @@ func (f *Flow) Recv(timeout time.Duration) ([]byte, error) {
 }
 
 func (f *Flow) Close() { f.u.Close() }
+
+// UDPEnabled reports whether UDP flows can be opened (Snell v3 and later).
+func (c *Client) UDPEnabled() bool { return c.cfg.UDPSupported() }
 
 func (c *Client) Up() int64       { return c.ctr.Up.Load() }
 func (c *Client) Down() int64     { return c.ctr.Down.Load() }

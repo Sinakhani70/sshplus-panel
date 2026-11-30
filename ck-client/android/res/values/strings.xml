@@ -24,7 +24,7 @@
     <string name="udpgw">UDPGW</string>
     <string name="on">ON</string>
     <string name="off">OFF</string>
-    <string name="clip_empty">The clipboard is empty. Copy an account link in the CK.VPN panel first.</string>
+    <string name="clip_empty">The clipboard is empty. Copy an account link or the Snell line in the CK.VPN panel first, or use File for a .yaml.</string>
     <string name="import_title">Import profile</string>
     <string name="import_paste">Paste a link</string>
     <string name="import_hint">ssh:// link, link list or subscription URL</string>
@@ -78,5 +78,7 @@
     <string name="sec_network">Network</string>
     <string name="f_snell_version">Snell version (as shown in the panel)</string>
     <string name="hint_psk">Copy it from the panel (16-64 letters and digits), or import the account\'s line.</string>
-    <string name="hint_version">A v5 server accepts the v4 protocol this app speaks, so both versions work.</string>
+    <string name="hint_version">v4/v5: padded protocol (a v5 server accepts it). v3: TCP + UDP. v1/v2: TCP only (DNS goes over TCP).</string>
+    <string name="btn_file">File</string>
+    <string name="file_err">Could not read the file:</string>
 </resources>

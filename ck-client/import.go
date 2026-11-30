@@ -51,7 +51,7 @@ func snellProfile(sp snell.Proxy) *Profile {
 func ParseLinks(text string) ([]*Profile, error) {
 	text = strings.TrimSpace(text)
 	var out []*Profile
-	if sps, err := snell.ParseSurge(text); err == nil {
+	if sps, err := snell.Parse(text); err == nil {
 		for _, sp := range sps {
 			out = append(out, snellProfile(sp))
 		}
@@ -79,7 +79,7 @@ func ParseLinks(text string) ([]*Profile, error) {
 		if firstErr != nil {
 			return nil, firstErr
 		}
-		return nil, errors.New("no ssh:// link or Snell line found - copy the account link (or the Snell line) from the panel")
+		return nil, errors.New("no ssh:// link, Snell line or Snell YAML found - copy the account link (or the Snell line) from the panel, or open a .yaml file")
 	}
 	return out, nil
 }

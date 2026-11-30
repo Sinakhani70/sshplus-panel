@@ -78,5 +78,7 @@
     <string name="sec_network">شبکه</string>
     <string name="f_snell_version">نسخه Snell (همان که در پنل نوشته شده)</string>
     <string name="hint_psk">از پنل کپی کن (۱۶ تا ۶۴ حرف و عدد) یا خط همان اکانت را ایمپورت کن.</string>
-    <string name="hint_version">سرور نسخه ۵ پروتکل نسخه ۴ را که این برنامه می‌زند می‌پذیرد؛ پس هر دو نسخه کار می‌کنند.</string>
+    <string name="hint_version">نسخه ۴ و ۵: پروتکل پدینگ‌دار (سرور ۵ آن را می‌پذیرد). نسخه ۳: TCP و UDP. نسخه ۱ و ۲: فقط TCP (DNS روی TCP می‌رود).</string>
+    <string name="btn_file">فایل</string>
+    <string name="file_err">فایل خوانده نشد:</string>
 </resources>

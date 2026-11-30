@@ -114,3 +114,11 @@ func TestParseSnellLine(t *testing.T) {
 		t.Fatalf("%+v", st.List())
 	}
 }
+
+func TestParseSnellYAMLFile(t *testing.T) {
+	y := "proxies:\n  - {name: a, type: snell, server: 203.0.113.7, port: 443, psk: s3cret, version: 2}\n"
+	ps, err := ParseLinks(y)
+	if err != nil || len(ps) != 1 || !ps[0].isSnell() || ps[0].SnellVersion != 2 || ps[0].PSK != "s3cret" {
+		t.Fatal(err, ps)
+	}
+}

@@ -53,7 +53,7 @@ func newSnellOutbound(p *Profile, logf func(string, ...any)) *snellOutbound {
 func (s *snellOutbound) Start() error                        { return s.c.Start() }
 func (s *snellOutbound) Stop()                               { s.c.Stop() }
 func (s *snellOutbound) DialTCP(hp string) (net.Conn, error) { return s.c.DialTCP(hp) }
-func (s *snellOutbound) UDPEnabled() bool                    { return true }
+func (s *snellOutbound) UDPEnabled() bool                    { return s.c.UDPEnabled() }
 func (s *snellOutbound) Counters() (int64, int64)            { return s.c.Up(), s.c.Down() }
 func (s *snellOutbound) PingMs() int64                       { return s.c.PingMs() }
 func (s *snellOutbound) Connected() bool                     { return s.c.Connected() }

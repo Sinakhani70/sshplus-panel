@@ -19,6 +19,10 @@ type testServer struct {
 }
 
 func startServer(t *testing.T, psk string, remap map[string]string) *testServer {
+	return startServerV(t, psk, 5, remap)
+}
+
+func startServerV(t *testing.T, psk string, version int, remap map[string]string) *testServer {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +35,7 @@ func startServer(t *testing.T, psk string, remap map[string]string) *testServer 
 			if err != nil {
 				return
 			}
-			go Serve(c, psk, func(hp string) string {
+			go ServeVersion(c, psk, version, func(hp string) string {
 				if m, ok := remap[hp]; ok {
 					return m
 				}
@@ -153,20 +157,89 @@ func TestParseSurge(t *testing.T) {
 }
 
 func TestParseVersions(t *testing.T) {
-	for _, v := range []string{"4", "5"} {
-		ps, err := ParseSurge("n = snell, h, 1000, psk=abcdefabcdefabcd, version=" + v)
-		if err != nil || ps[0].Version != func() int { n, _ := strconv.Atoi(v); return n }() {
-			t.Fatalf("v%s: %v %+v", v, err, ps)
+	for v := 1; v <= 5; v++ {
+		ps, err := ParseSurge("n = snell, h, 1000, psk=abcdefabcdefabcd, version=" + strconv.Itoa(v))
+		if err != nil || ps[0].Version != v {
+			t.Fatalf("v%d: %v %+v", v, err, ps)
 		}
 	}
-	ps, _ := ParseSurge("n = snell, h, 1000, psk=abcdefabcdefabcd") // the panel always writes it, default is 5
-	if ps[0].Version != 5 {
+	ps, _ := ParseSurge("n = snell, h, 1000, psk=abcdefabcdefabcd") // like Surge and mihomo: no version means 1
+	if ps[0].Version != 1 {
 		t.Fatalf("default version %d", ps[0].Version)
 	}
-	for _, v := range []string{"1", "2", "3", "6"} {
-		if _, err := ParseSurge("n = snell, h, 1000, psk=abcdefabcdefabcd, version=" + v); err == nil || !strings.Contains(err.Error(), "not supported") {
-			t.Errorf("version %s should be refused, got %v", v, err)
+	for _, v := range []string{"6", "9", "0"} {
+		if _, err := ParseSurge("n = snell, h, 1000, psk=abcdefabcdefabcd, version=" + v); err == nil {
+			t.Errorf("version %s should be refused", v)
 		}
+	}
+	if _, err := ParseSurge("n = snell, h, 1000, psk=abcdefabcdefabcd, version=6"); err == nil || !strings.Contains(err.Error(), "v6") {
+		t.Errorf("v6 should say it is not supported yet, got %v", err)
+	}
+}
+
+const clashYAML = `
+port: 7890
+proxies:
+  - name: "snell-v3"
+    type: snell
+    server: 203.0.113.7
+    port: 443
+    psk: s3cretpsk
+    version: 3
+    obfs-opts:
+      mode: tls
+      host: example.com
+  - {name: snell-v5, type: snell, server: snell.example.org, port: "20443", psk: abcdefabcdefabcd, version: 5}
+  - name: other
+    type: ss
+    server: 1.1.1.1
+    port: 8388
+  - name: bad
+    type: snell
+    server: 1.2.3.4
+    port: 99999
+    psk: x
+proxy-groups:
+  - name: g
+    type: select
+    proxies: [snell-v3]
+`
+
+func TestParseYAML(t *testing.T) {
+	ps, err := ParseYAML([]byte(clashYAML))
+	if err != nil || len(ps) != 2 {
+		t.Fatalf("%v %+v", err, ps)
+	}
+	a, b := ps[0], ps[1]
+	if a.Name != "snell-v3" || a.Host != "203.0.113.7" || a.Port != 443 || a.PSK != "s3cretpsk" || a.Version != 3 || a.Obfs != "tls" || a.ObfsHost != "example.com" {
+		t.Fatalf("%+v", a)
+	}
+	if b.Name != "snell-v5" || b.Port != 20443 || b.Version != 5 || b.Obfs != "" {
+		t.Fatalf("%+v", b)
+	}
+	// a bare list, default version 1
+	ps, err = ParseYAML([]byte("- {type: snell, server: h, port: 1000, psk: k}\n"))
+	if err != nil || ps[0].Version != 1 || ps[0].Name == "" {
+		t.Fatalf("%v %+v", err, ps)
+	}
+	for _, bad := range []string{"", "just text", "proxies: []", "proxies:\n  - {type: ss, server: h, port: 1}", "proxies:\n  - {type: snell, server: h, port: 1, psk: k, version: 6}"} {
+		if _, err := ParseYAML([]byte(bad)); err == nil {
+			t.Errorf("%q should fail", bad)
+		}
+	}
+}
+
+func TestParseMixed(t *testing.T) {
+	ps, err := Parse(clashYAML)
+	if err != nil || len(ps) != 2 {
+		t.Fatalf("%v %+v", err, ps)
+	}
+	ps, err = Parse("CK-Snell = snell, 1.2.3.4, 20443, psk=Abc123Abc123Abc123, version=5")
+	if err != nil || len(ps) != 1 {
+		t.Fatalf("%v %+v", err, ps)
+	}
+	if _, err := Parse("nothing to see"); err == nil {
+		t.Fatal("expected an error")
 	}
 }
 
@@ -187,5 +260,81 @@ func TestStartExplainsRefusedPort(t *testing.T) {
 	err := NewClient(Config{Host: "127.0.0.1", Port: port, PSK: "0123456789abcdef"}, "off", nil).Start()
 	if err == nil || !strings.Contains(err.Error(), "not running") {
 		t.Fatalf("want advice about a stopped service, got %v", err)
+	}
+}
+
+func TestAllVersionsTCP(t *testing.T) {
+	echo := echoTCP(t)
+	for v := 1; v <= 5; v++ {
+		srv := startServerV(t, "0123456789abcdef", v, map[string]string{"10.9.9.9:80": echo})
+		cfg := &Config{Host: "127.0.0.1", Port: srv.port(), PSK: "0123456789abcdef", Version: v}
+		c, err := cfg.DialTCP(context.Background(), nil, "10.9.9.9:80")
+		if err != nil {
+			t.Fatalf("v%d: %v", v, err)
+		}
+		msg := bytes.Repeat([]byte("v-"+strconv.Itoa(v)+"-"), 30000) // ~150 KB over many chunks / records
+		go c.Write(msg)
+		got := make([]byte, len(msg))
+		c.SetReadDeadline(time.Now().Add(10 * time.Second))
+		if _, err := io.ReadFull(c, got); err != nil || !bytes.Equal(got, msg) {
+			t.Fatalf("v%d echo: %v", v, err)
+		}
+		c.Close()
+		// a client of another encryption generation must not be understood by this server
+		group := func(x int) int {
+			switch {
+			case x == 1:
+				return 1
+			case x <= 3:
+				return 2
+			}
+			return 3
+		}
+		for other := 1; other <= 5; other++ {
+			if group(other) == group(v) {
+				continue
+			}
+			bad := &Config{Host: "127.0.0.1", Port: srv.port(), PSK: "0123456789abcdef", Version: other}
+			bc, err := bad.DialTCP(context.Background(), nil, "10.9.9.9:80")
+			if err != nil {
+				continue
+			}
+			bc.SetReadDeadline(time.Now().Add(1 * time.Second))
+			if bc.WaitReady() == nil {
+				t.Errorf("client v%d should not talk to a v%d server", other, v)
+			}
+			bc.Close()
+			break
+		}
+	}
+}
+
+func TestAllVersionsUDP(t *testing.T) {
+	for v := 1; v <= 5; v++ {
+		srv := startServerV(t, "0123456789abcdef", v, nil)
+		cfg := &Config{Host: "127.0.0.1", Port: srv.port(), PSK: "0123456789abcdef", Version: v}
+		if v < 3 {
+			if cfg.UDPSupported() {
+				t.Errorf("v%d must not claim UDP", v)
+			}
+			if _, err := cfg.DialUDP(context.Background(), nil); err == nil {
+				t.Errorf("v%d: UDP should be refused", v)
+			}
+			continue
+		}
+		u, err := cfg.DialUDP(context.Background(), nil)
+		if err != nil {
+			t.Fatalf("v%d: %v", v, err)
+		}
+		ap := netip.MustParseAddrPort("8.8.4.4:53")
+		for i := 0; i < 3; i++ {
+			u.WriteTo([]byte("pkt-"+strconv.Itoa(i)), ap)
+			u.SetReadDeadline(time.Now().Add(3 * time.Second))
+			p, src, err := u.ReadFrom()
+			if err != nil || src != ap || string(p) != "pkt-"+strconv.Itoa(i) {
+				t.Fatalf("v%d udp %d: %q %v %v", v, i, p, src, err)
+			}
+		}
+		u.Close()
 	}
 }

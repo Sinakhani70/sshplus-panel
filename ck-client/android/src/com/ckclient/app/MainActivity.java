@@ -31,6 +31,7 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final int REQ_VPN = 1;
+    private static final int REQ_FILE = 2;
 
     private Store store;
     private final Handler ui = new Handler();
@@ -166,6 +167,9 @@ public class MainActivity extends Activity {
         btns.setOrientation(LinearLayout.HORIZONTAL);
         btns.addView(smallButton(getString(R.string.btn_import), Ui.PRIMARY, Ui.ON_PRIMARY, new View.OnClickListener() {
             public void onClick(View v) { importFromClipboard(); }
+        }), weight());
+        btns.addView(smallButton(getString(R.string.btn_file), Ui.CARD, Ui.PRIMARY, new View.OnClickListener() {
+            public void onClick(View v) { pickFile(); }
         }), weight());
         btns.addView(smallButton(getString(R.string.btn_new), Ui.CARD, Ui.TEXT, new View.OnClickListener() {
             public void onClick(View v) { editProfile(null); }
@@ -303,7 +307,7 @@ public class MainActivity extends Activity {
 
         Profile p = selected();
         if (p != null && p.isSnell()) {
-            udpgwInfo.setText("Snell v" + (p.snellVersion == 4 ? 4 : 5) + "  ·  obfs " + (p.obfs.length() == 0 ? "off" : p.obfs) + "  ·  UDP " + getString(R.string.on));
+            udpgwInfo.setText("Snell v" + snellVer(p) + "  ·  obfs " + (p.obfs.length() == 0 ? "off" : p.obfs) + "  ·  UDP " + getString(snellVer(p) >= 3 ? R.string.on : R.string.off));
         } else if (p != null) {
             udpgwInfo.setText(getString(R.string.udpgw) + "  " + p.udpgwAddr + "   " + getString(p.udpgwEnabled ? R.string.on : R.string.off));
         } else {
@@ -364,8 +368,12 @@ public class MainActivity extends Activity {
         noProfile.setVisibility(names.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
+    private static int snellVer(Profile p) {
+        return (p.snellVersion >= 1 && p.snellVersion <= 5) ? p.snellVersion : 5;
+    }
+
     private static String tag(Profile p) {
-        if (p.isSnell()) return "Snell v" + (p.snellVersion == 4 ? 4 : 5) + (p.obfs.length() > 0 ? " " + p.obfs : "");
+        if (p.isSnell()) return "Snell v" + snellVer(p) + (p.obfs.length() > 0 ? " " + p.obfs : "");
         return p.isTls() ? "SSH + TLS" : "SSH";
     }
 
@@ -420,7 +428,10 @@ public class MainActivity extends Activity {
         final EditText psk = field(form, getString(hasPsk ? R.string.f_psk_saved : R.string.f_psk), "", false, snellViews);
         snellViews.add(addHint(form, getString(R.string.hint_psk)));
         snellViews.add(addLabel(form, getString(R.string.f_snell_version)));
-        final Spinner ver = spinner(form, new String[]{"5", "4"}, p.snellVersion == 4 ? 1 : 0); // 5 = the panel's default
+        final int[] verList = {5, 4, 3, 2, 1}; // 5 = the CK.VPN panel's default (6 is not supported yet)
+        int verSel = 0;
+        for (int i = 0; i < verList.length; i++) if (verList[i] == p.snellVersion) verSel = i;
+        final Spinner ver = spinner(form, new String[]{"5", "4", "3", "2", "1"}, verSel);
         snellViews.add(ver);
         snellViews.add(addHint(form, getString(R.string.hint_version)));
         String[] obfsItems = {"off", "http", "tls"};
@@ -492,7 +503,7 @@ public class MainActivity extends Activity {
                             String[] os = {"", "http", "tls"};
                             np.obfs = os[Math.max(0, obfs.getSelectedItemPosition())];
                             np.obfsHost = obfsHost.getText().toString().trim();
-                            np.snellVersion = ver.getSelectedItemPosition() == 1 ? 4 : 5;
+                            np.snellVersion = verList[Math.max(0, ver.getSelectedItemPosition())];
                             np.transport = "direct";
                             np.sni = "";
                             np.udpgwEnabled = true;
@@ -625,6 +636,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_FILE) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) importUri(data.getData());
+            return;
+        }
         if (requestCode == REQ_VPN) {
             if (resultCode == RESULT_OK) startVpn(); else { pendingStart = null; toast(R.string.err_perm); }
         }
@@ -635,6 +650,14 @@ public class MainActivity extends Activity {
     private void handleIntent(Intent i) {
         if (i == null) return;
         String text = null;
+        if (Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null
+                && ("content".equals(i.getData().getScheme()) || "file".equals(i.getData().getScheme()))) {
+            android.net.Uri u = i.getData();   // a .yaml opened with CK Client
+            i.setAction(Intent.ACTION_MAIN);
+            i.setData(null);
+            importUri(u);
+            return;
+        }
         if (Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null) {
             text = i.getDataString();
         } else if (Intent.ACTION_SEND.equals(i.getAction())) {
@@ -645,6 +668,46 @@ public class MainActivity extends Activity {
             i.setData(null);
             runImport(text);
         }
+    }
+
+    /** A Snell .yaml (Clash/mihomo), a Surge config or a text file with links. */
+    private void pickFile() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        try {
+            startActivityForResult(i, REQ_FILE);
+        } catch (Exception e) {
+            Toast.makeText(this, String.valueOf(e.getMessage()), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void importUri(final android.net.Uri uri) {
+        new Thread(new Runnable() {
+            public void run() {
+                String text = null;
+                String err = null;
+                try {
+                    java.io.InputStream in = getContentResolver().openInputStream(uri);
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0 && bo.size() < (1 << 20)) bo.write(buf, 0, n);
+                    in.close();
+                    text = bo.toString("UTF-8");
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final String t = text;
+                final String msg = err;
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        if (t == null) Toast.makeText(MainActivity.this, getString(R.string.file_err) + " " + msg, Toast.LENGTH_LONG).show();
+                        else runImport(t);
+                    }
+                });
+            }
+        }, "read-file").start();
     }
 
     private void importFromClipboard() {

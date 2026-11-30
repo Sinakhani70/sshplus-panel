@@ -54,7 +54,7 @@ func newSnellOut(p *profile, logf func(string, ...any)) *snellOut {
 
 func (s *snellOut) start() error                        { return s.c.Start() }
 func (s *snellOut) dialTCP(hp string) (net.Conn, error) { return s.c.DialTCP(hp) }
-func (s *snellOut) udpEnabled() bool                    { return true }
+func (s *snellOut) udpEnabled() bool                    { return s.c.UDPEnabled() }
 func (s *snellOut) stop()                               { s.c.Stop() }
 func (s *snellOut) openUDP(dst netip.AddrPort) (flow, error) {
 	f, err := s.c.OpenUDP(dst)

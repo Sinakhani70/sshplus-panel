@@ -22,13 +22,14 @@ type Config struct {
 	Port     int
 	DialAddr string // optional IP to connect to instead of resolving Host
 	PSK      string
-	Version  int    // 4 or 5 (informational: v5 servers accept the v4 protocol this client speaks)
+	Version  int    // 1-5; 5 servers are spoken to with the v4 protocol (0 = 5)
 	Obfs     string // "", "off", "http" or "tls"
 	ObfsHost string // default "bing.com"
 }
 
 const (
 	cmdConnect    = 1
+	cmdConnectV2  = 5
 	cmdUDP        = 6
 	cmdUDPForward = 1
 	replyTunnel   = 0
@@ -54,7 +55,7 @@ func (e *ServerError) Error() string { return fmt.Sprintf("snell server error %d
 
 // Conn is a proxied TCP stream. The server's reply is consumed on the first Read.
 type Conn struct {
-	*recConn
+	stream
 	mu    sync.Mutex
 	ready bool
 	rerr  error
@@ -68,7 +69,7 @@ func (c *Conn) waitReady() error {
 	}
 	c.ready = true
 	var b [1]byte
-	if _, err := io.ReadFull(c.recConn, b[:]); err != nil {
+	if _, err := io.ReadFull(c.stream, b[:]); err != nil {
 		c.rerr = err
 		return err
 	}
@@ -77,12 +78,12 @@ func (c *Conn) waitReady() error {
 		return nil
 	case replyError:
 		var h [2]byte // errno, message length
-		if _, err := io.ReadFull(c.recConn, h[:]); err != nil {
+		if _, err := io.ReadFull(c.stream, h[:]); err != nil {
 			c.rerr = err
 			return err
 		}
 		msg := make([]byte, h[1])
-		io.ReadFull(c.recConn, msg)
+		io.ReadFull(c.stream, msg)
 		c.rerr = &ServerError{Code: int(h[0]), Msg: string(msg)}
 	default:
 		c.rerr = fmt.Errorf("snell: unexpected reply %d", b[0])
@@ -97,7 +98,7 @@ func (c *Conn) Read(b []byte) (int, error) {
 	if err := c.waitReady(); err != nil {
 		return 0, err
 	}
-	return c.recConn.Read(b)
+	return c.stream.Read(b)
 }
 
 // Counters is shared by all connections of a client to report traffic.
@@ -156,37 +157,47 @@ func (c *Config) DialTCP(ctx context.Context, ctr *Counters, target string) (*Co
 	if err != nil {
 		return nil, err
 	}
-	rc := newRecConn(raw, []byte(c.PSK))
+	rc := newStream(raw, []byte(c.PSK), c.Version)
+	cmd := byte(cmdConnect)
+	if normVersion(c.Version) == 2 {
+		cmd = cmdConnectV2
+	}
 	req := make([]byte, 0, 6+len(host))
-	req = append(req, protoVersion, cmdConnect, 0, byte(len(host)))
+	req = append(req, protoVersion, cmd, 0, byte(len(host)))
 	req = append(req, host...)
 	req = binary.BigEndian.AppendUint16(req, uint16(port))
 	if _, err := rc.Write(req); err != nil {
 		raw.Close()
 		return nil, err
 	}
-	return &Conn{recConn: rc}, nil
+	return &Conn{stream: rc}, nil
 }
 
 // UDPConn carries datagrams to any destination over one Snell connection.
 type UDPConn struct {
-	rc *recConn
+	rc stream
 }
+
+// UDPSupported reports whether this Snell version can carry UDP (v3 and later).
+func (c *Config) UDPSupported() bool { return normVersion(c.Version) >= 3 }
 
 // DialUDP opens a UDP-over-TCP session (Snell v3+/v4/v5 servers).
 func (c *Config) DialUDP(ctx context.Context, ctr *Counters) (*UDPConn, error) {
+	if !c.UDPSupported() {
+		return nil, fmt.Errorf("Snell v%d has no UDP support (v3 and later)", normVersion(c.Version))
+	}
 	raw, err := c.dialRaw(ctx, ctr)
 	if err != nil {
 		return nil, err
 	}
-	rc := newRecConn(raw, []byte(c.PSK))
+	rc := newStream(raw, []byte(c.PSK), c.Version)
 	if _, err := rc.Write([]byte{protoVersion, cmdUDP, 0}); err != nil {
 		raw.Close()
 		return nil, err
 	}
 	u := &UDPConn{rc: rc}
 	// the server acknowledges the UDP session with the same reply byte as a tunnel
-	cc := &Conn{recConn: rc}
+	cc := &Conn{stream: rc}
 	raw.SetReadDeadline(time.Now().Add(15 * time.Second))
 	if err := cc.waitReady(); err != nil {
 		raw.Close()
@@ -238,5 +249,5 @@ func (u *UDPConn) ReadFrom() ([]byte, netip.AddrPort, error) {
 	return pkt[1+n+2:], netip.AddrPortFrom(ip.Unmap(), port), nil
 }
 
-func (u *UDPConn) SetReadDeadline(t time.Time) error { return u.rc.Conn.SetReadDeadline(t) }
-func (u *UDPConn) Close() error                      { return u.rc.Conn.Close() }
+func (u *UDPConn) SetReadDeadline(t time.Time) error { return u.rc.SetReadDeadline(t) }
+func (u *UDPConn) Close() error                      { return u.rc.Close() }

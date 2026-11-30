@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"image"
 	_ "image/png"
+	"io"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -258,16 +260,16 @@ func (g *gui) build() error {
 	g.conn = newFlatButton(body, "Connect", cPrim, cPrimDk, font(12, walk.FontBold), g.toggle)
 	g.conn.SetMinMaxSize(walk.Size{Height: 50}, walk.Size{Height: 50})
 
-	// profile row
+	// profile selector, then the buttons
+	g.cmb, _ = walk.NewComboBox(body)
+	g.cmb.SetFont(font(10, 0))
+	darkControl(g.cmb, "DarkMode_CFD")
 	row, _ := walk.NewComposite(body)
 	row.SetBackground(brush(cBG))
 	rl := walk.NewHBoxLayout()
 	rl.SetMargins(walk.Margins{})
 	rl.SetSpacing(8)
 	row.SetLayout(rl)
-	g.cmb, _ = walk.NewComboBox(row)
-	g.cmb.SetFont(font(10, 0))
-	darkControl(g.cmb, "DarkMode_CFD")
 	small := font(9, walk.FontBold)
 	for _, b := range []struct {
 		t  string
@@ -275,17 +277,14 @@ func (g *gui) build() error {
 		fg walk.Color
 		fn func()
 	}{
-		{"New", cCard, cText, func() { g.edit(nil) }},
 		{"Import", cCard, cPrim, g.importClipboard},
+		{"File...", cCard, cPrim, g.importFile},
+		{"New", cCard, cText, func() { g.edit(nil) }},
 		{"Edit", cCard, cText, func() { g.edit(g.selected()) }},
 		{"Delete", cCard, cErr, g.deleteSelected},
 	} {
 		fb := newFlatButton(row, b.t, b.bg, b.fg, small, b.fn)
-		w := 58
-		if b.t == "Import" {
-			w = 68
-		}
-		fb.SetMinMaxSize(walk.Size{Width: w, Height: 30}, walk.Size{Width: w, Height: 30})
+		fb.SetMinMaxSize(walk.Size{Width: 76, Height: 30}, walk.Size{Width: 76, Height: 30})
 	}
 	g.reloadProfiles("")
 
@@ -371,9 +370,38 @@ func (g *gui) reloadProfiles(sel string) {
 func (g *gui) importClipboard() {
 	text, err := walk.Clipboard().Text()
 	if err != nil || strings.TrimSpace(text) == "" {
-		walk.MsgBox(g.mw, appName, "The clipboard is empty.\r\nIn the panel copy an account link (SSH link / subscription link), then press Import.", walk.MsgBoxIconInformation)
+		walk.MsgBox(g.mw, appName, "The clipboard is empty.\r\nIn the panel copy an account link or the Snell line, then press Import (or use File... for a .yaml file).", walk.MsgBoxIconInformation)
 		return
 	}
+	g.importText(text)
+}
+
+// importFile reads a text file: a Clash/mihomo .yaml with Snell proxies, a Surge config, or a list of links.
+func (g *gui) importFile() {
+	dlg := &walk.FileDialog{
+		Title:  "Import profiles from a file",
+		Filter: "YAML / config / text (*.yaml;*.yml;*.conf;*.txt)|*.yaml;*.yml;*.conf;*.txt|All files (*.*)|*.*",
+	}
+	if ok, err := dlg.ShowOpen(g.mw); err != nil || !ok {
+		return
+	}
+	f, err := os.Open(dlg.FilePath)
+	if err != nil {
+		walk.MsgBox(g.mw, appName, err.Error(), walk.MsgBoxIconWarning)
+		return
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 1<<20))
+	if err != nil {
+		walk.MsgBox(g.mw, appName, err.Error(), walk.MsgBoxIconWarning)
+		return
+	}
+	g.importText(string(b))
+}
+
+// importText creates profiles from text copied in the CK.VPN panel (ssh:// links, a Snell line,
+// the subscription URL) or read from a file (Snell YAML).
+func (g *gui) importText(text string) {
 	go func() {
 		profs, err := ImportFromText(text)
 		g.mw.Synchronize(func() {
@@ -384,7 +412,7 @@ func (g *gui) importClipboard() {
 			names, err := storeImported(g.app.store, profs)
 			if len(names) > 0 {
 				g.reloadProfiles(names[0])
-				g.app.logf("imported %d profile(s) from the clipboard: %s", len(names), strings.Join(names, ", "))
+				g.app.logf("imported %d profile(s): %s", len(names), strings.Join(names, ", "))
 			}
 			if err != nil {
 				walk.MsgBox(g.mw, appName, "Import stopped: "+err.Error(), walk.MsgBoxIconError)
@@ -400,7 +428,7 @@ func profileTag(p *Profile) string {
 	switch {
 	case p.isSnell():
 		v := p.SnellVersion
-		if v != 4 {
+		if v < 1 || v > 5 {
 			v = 5
 		}
 		t := fmt.Sprintf("Snell v%d", v)
@@ -704,14 +732,17 @@ func (g *gui) edit(p *Profile) {
 	ePSK := input("")
 	snl(ePSK)
 	snl(hint("Copy it from the panel (16-64 letters and digits), or import the account's line."))
-	snl(label("Snell version (as shown in the panel)"))
-	verIdx := 0 // 5 is the panel's default
-	if p.SnellVersion == 4 {
-		verIdx = 1
+	snl(label("Snell version (as shown in the panel or in your server's config)"))
+	verList := []int{5, 4, 3, 2, 1} // 5 is the CK.VPN panel's default (6 is not supported yet)
+	verIdx := 0
+	for i, v := range verList {
+		if v == p.SnellVersion {
+			verIdx = i
+		}
 	}
-	cVer := combo([]string{"5", "4"}, verIdx)
+	cVer := combo([]string{"5", "4", "3", "2", "1"}, verIdx)
 	snl(cVer)
-	snl(hint("A v5 server accepts the v4 protocol this app speaks, so both versions work."))
+	snl(hint("v4/v5: padded protocol (a v5 server accepts it). v3: TCP + UDP. v1/v2: TCP only (DNS goes over TCP)."))
 	snl(label("Obfuscation (must match the server)"))
 	obfsItems := []string{"off", "http", "tls"}
 	obfsIdx := 0
@@ -791,7 +822,7 @@ func (g *gui) edit(p *Profile) {
 			np.PSK = strings.TrimSpace(ePSK.Text())
 			np.Obfs = []string{"", "http", "tls"}[max(cObfs.CurrentIndex(), 0)]
 			np.ObfsHost = strings.TrimSpace(eObfsHost.Text())
-			np.SnellVersion = []int{5, 4}[max(cVer.CurrentIndex(), 0)]
+			np.SnellVersion = verList[max(cVer.CurrentIndex(), 0)]
 		} else {
 			np.Type = "ssh"
 		}

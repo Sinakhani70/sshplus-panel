@@ -12,14 +12,19 @@ import (
 // and UDP sessions echo every datagram back. It exists for tests and for
 // checking a client against this implementation; it is not a production server.
 func Serve(raw net.Conn, psk string, remap func(hostport string) string) {
+	ServeVersion(raw, psk, 5, remap)
+}
+
+// ServeVersion is Serve for a given protocol generation (1-5).
+func ServeVersion(raw net.Conn, psk string, version int, remap func(hostport string) string) {
 	defer raw.Close()
-	rc := newRecConn(raw, []byte(psk))
+	rc := newStream(raw, []byte(psk), version)
 	var hdr [3]byte
 	if _, err := io.ReadFull(rc, hdr[:]); err != nil || hdr[0] != protoVersion {
 		return
 	}
 	switch hdr[1] {
-	case cmdConnect:
+	case cmdConnect, cmdConnectV2:
 		var l [1]byte
 		io.ReadFull(rc, l[:])
 		host := make([]byte, l[0])

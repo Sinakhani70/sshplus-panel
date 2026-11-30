@@ -34,16 +34,27 @@ A native Android app (APK for Android 5.0+, arm64 / armv7 / x86_64) is in [`andr
 A first iOS implementation (SwiftUI + Network Extension on the shared Go core `ckcore/`) is in [`ios/`](ios/README.md); it needs a Mac, Xcode and a paid Apple Developer account, and has not been run on a device yet.
 
 ## Snell (Windows and Android)
-Besides SSH + UDPGW the apps can connect to the **Snell** server of the panel (Settings > Snell):
-choose *Protocol: Snell* in a profile, or copy the Surge-style line the panel shows
-(`CK-Snell = snell, HOST, PORT, psk=..., version=5, obfs=tls`) and press **Import**.
+Besides SSH + UDPGW the apps connect to **Snell** servers: choose *Protocol: Snell* in a profile, or import.
 
-* Implemented in `snell/` (Go): the v4 record layer (Argon2id key, AES-128-GCM, padded frames), TCP connect, UDP over TCP, `obfs=http|tls`. Snell **v5 servers accept v4 clients**, so profiles of both versions use this layer.
-* **Same options as the panel** (Settings > Snell, and the Snell accounts/keys of panel v1.9.1+): version **5** (default) or **4**, obfs off/http/tls, the PSK and the port. The panel writes one Surge-style line per account (`CK-<name> = snell, HOST, PORT, psk=..., version=5, ...`, each with its own port and PSK); paste several lines at once and every account becomes a profile. Versions below 4 are refused (different encryption; the panel does not offer them).
-* A CK.VPN Snell account that expired or used up its volume is **stopped by the panel**; the app then reports "connection refused - the Snell service is not running ..." instead of a vague timeout. A reply of the server (even an error for the probe target) counts as "the PSK is right".
+**Import** accepts (clipboard / pasted text, and **File...** on Windows, **File** on Android, or open a `.yaml` with CK Client on Android):
+* the Surge-style line of the CK.VPN panel: `CK-Snell = snell, HOST, PORT, psk=..., version=5, obfs=tls` (one line per account; paste several at once),
+* a **Clash/mihomo `.yaml`** with `type: snell` proxies (`server`, `port`, `psk`, `version`, `obfs-opts: {mode, host}`; other proxy types are ignored; a missing `version` means 1, like Surge and mihomo),
+* ssh:// links, as before.
+
+**Versions 1 to 5** are implemented in `snell/` (Go):
+
+| Version | Encryption / framing | UDP |
+|---|---|---|
+| 1 | ChaCha20-Poly1305 chunks, Argon2id key | no (DNS goes over TCP) |
+| 2 | AES-128-GCM chunks, "connect v2" command | no (DNS goes over TCP) |
+| 3 | AES-128-GCM chunks | yes (UDP over TCP) |
+| 4, 5 | padded record layer; **v5 servers accept the v4 protocol** | yes |
+
+Version 6 is **not** supported yet (a new protocol with modes and traffic profiles). `obfs=http|tls` works with every version. The CK.VPN panel offers v5 (default) and v4, obfs off/http/tls, one PSK/port per account; a panel account that expired or used up its volume is stopped by the panel, and the app says so ("connection refused - the Snell service is not running ...").
+
 * Every TCP flow and every UDP flow opens its own connection to the server. Ping = time to connect to the ping target through the server.
-* **Verified:** unit tests, and interoperability in both directions with an independent Snell implementation (mihomo) for TCP and UDP. **Not verified:** a real `snell-server` binary (Surge's download is not reachable from the build environment), `obfs` against the real server (the obfuscation code is the common simple-obfs one), and whether the server relays UDP. If the app says the server "did not accept the connection", check address, port, PSK, obfs and that the service runs.
-* iOS: the shared core already speaks Snell, the Swift UI has no Snell fields yet.
+* **Verified:** unit tests for every version, the engine end to end for v1-v5, YAML/line import, and interoperability with an independent Snell implementation (mihomo) **in both directions for v1, v2, v3 and v4** (TCP and UDP). **Not verified:** a real `snell-server` binary (Surge's download is not reachable from the build environment), `obfs` against a real server (it is the common simple-obfs code), and whether a server relays UDP. If the app says the server "did not accept the connection", check address, port, PSK, obfs and version.
+* iOS: the shared core already speaks Snell v1-v5; the Swift UI has no Snell fields yet.
 
 ## Notes / limits
 - Profiles (including passwords) are stored in `%APPDATA%\CKClient\profiles.json`, readable by your Windows user only by file permissions – not encrypted.
