@@ -657,7 +657,7 @@ def save_bv(d):
   pc=rjson(PORTS,{"ssh":22,"ssh2":0,"db":[]})
   used={22,2053,to_port(pc.get("ssh")),to_port(pc.get("ssh2"))}|set(pc.get("db",[]))|set(pc.get("tdb",[]))|set(game_ports())|sshd_ports()|tls_taken()
   if p in used or p+1 in used or p+1>65535: return 400,{"ok":0,"msg":"Port (or port+1, used by the tunnel UDPGW) is already used by SSH/Dropbear/panel"}
-  m=min(max(int(float(d.get("m") or 1200)),576),1500)
+  m=min(max(int(float(d.get("m") or 1500)),576),9000)               # a datagram above this size resets the WHOLE UDPGW session (all UDP flows of that client), so never set it below what games send (up to ~1472)
   c=min(max(int(float(d.get("c") or 1000)),1),10000)
   n=min(max(int(float(d.get("n") or 64)),1),1000)
   b=str(d.get("b","127.0.0.1")); b=b if b in ("127.0.0.1","0.0.0.0") else "127.0.0.1"  # nosec B104 - the admin may choose to expose UDPGW

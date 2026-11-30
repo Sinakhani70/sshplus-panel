@@ -368,6 +368,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
       <div><label>Send buffer (بایت، ۰ = پیش‌فرض)</label><input id="bs" type="number" min="0" max="16777216"></div>
       <div><label>Bind</label><select id="bb"><option value="127.0.0.1">127.0.0.1 (امن)</option><option value="0.0.0.0">0.0.0.0 (عمومی)</option></select></div>
     </div>
+    <div style="font-size:.76rem;color:var(--mu);line-height:1.8;margin:.5rem 0">UDP MTU: دیتاگرامی بزرگ‌تر از این مقدار، کل نشست UDPGW (همه‌ی جریان‌های UDP آن کلاینت) را قطع می‌کند و بازی وارد لابی نمی‌شود؛ ۱۵۰۰ پیشنهاد می‌شود چون بازی‌ها تا حدود ۱۴۷۲ بایت می‌فرستند.</div>
     <button class="btn btn-s btn-w" onclick="saveBv()">ذخیره و ری‌استارت BadVPN</button>
   </div>
 

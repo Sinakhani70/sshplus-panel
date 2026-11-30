@@ -473,6 +473,23 @@ class CertificateFlow(unittest.TestCase):
         self.assertFalse(app.aaaa_mismatch([], {"2001:db8::2"}))
 
 
+class UdpgwMtu(unittest.TestCase):
+    def test_default_mtu_is_1500_and_the_range_is_wide(self):
+        with tempfile.TemporaryDirectory() as d:
+            keep = {n: getattr(app, n) for n in ("BV", "PORTS", "cmd", "sshd_ports", "tls_taken", "rjson")}
+            app.BV = os.path.join(d, "badvpn.conf"); app.PORTS = os.path.join(d, "ports.json")
+            app.cmd = lambda c, *a, **k: (0, "", ""); app.sshd_ports = lambda: {22}; app.tls_taken = lambda: set()
+            try:
+                def mtu(body):
+                    c, r = app.save_bv(dict({"p": 7300}, **body)); self.assertEqual(c, 200, r)
+                    return int(dict(l.split("=") for l in open(app.BV).read().split())["UDP_MTU"])
+                self.assertEqual(mtu({}), 1500)                    # games send datagrams up to ~1472 bytes: a smaller limit resets the whole UDPGW session
+                self.assertEqual(mtu({"m": 1200}), 1200); self.assertEqual(mtu({"m": 9000}), 9000)
+                self.assertEqual(mtu({"m": 100}), 576); self.assertEqual(mtu({"m": 99999}), 9000)
+            finally:
+                for n, v in keep.items(): setattr(app, n, v)
+
+
 class TransferTest(unittest.TestCase):
     def test_blob_size_is_clamped_and_rate_limited(self):
         app.NETRL.clear()

@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.8.7 — UDPGW: games could not enter the lobby
+### Fixed
+- **A UDP datagram larger than the UDPGW "UDP MTU" (default 1200) reset the whole UDPGW session**, not only that packet: every UDP flow of the client died with it. Games send datagrams up to about 1472 bytes, so matchmaking (TCP/HTTPS) worked and the game then failed to enter the lobby (UDP). Measured in the lab with the real badvpn-udpgw: with 1200, a 1220-byte datagram gives "connection reset"; with 1500, sizes up to 1500 are answered (also with 4096 and 9000). The default is now **1500** (new installs and the start script), the panel accepts 576 to 9000 (it was limited to 1500), and the installer raises an existing configuration that still has exactly the old default of 1200 (other values are left alone). The Server settings page explains the setting. After updating, the UDPGW services restart with the new value.
+
 ## v1.8.6 — Transfer test page
 ### Added
 - **`/net` — a transfer test that runs in the browser.** It downloads random data of growing size (2 KB to 256 KB) from the same address, each on a new connection, and shows the largest transfer that arrived complete and where the first one is cut. Opened on the address that fails (e.g. a domain name) and on the one that works (the IP) it measures a network path that cuts connections, which the panel itself cannot see. Public (no login, still subject to the optional IP allowlist), rate limited to 120 requests per minute and address, the page is under 6 KB and the data is random so a middlebox cannot compress it away.
