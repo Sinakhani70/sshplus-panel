@@ -384,10 +384,14 @@ def game_sshd_apply(d):
 # ---------- Snell: Surge's proxy protocol (one shared PSK), opt-in. snell-server is closed source and may not be redistributed:
 # it is downloaded from Surge's own server when the admin presses "Install". SSH, Dropbear and UDPGW are not touched. ----------
 SNELLF="/etc/SSHPlus/snell.json"; SNELL_CONF="/etc/SSHPlus/snell-server.conf"; SNELL_BIN="/usr/local/bin/snell-server"
-SNELL_DEF_PORT=20443; SNELL_VERS=("5","4"); SNELL_OBFS=("off","http","tls")
+SNELL_DEF_PORT=20443; SNELL_VERS=("1","2","3","4","5","6"); SNELL_OBFS=("off","http","tls")
 SNELLS={"run":False,"steps":[],"ok":None}; SNELLL=threading.Lock()
 SNELL_DL="https://dl.nssurge.com/snell/snell-server-%s-linux-%s.zip"          # %s = v5.0.1 style version, %s = amd64 | aarch64 (as used by the common install scripts; not verified against Surge's docs)
-SNELL_REL={"5":"v5.0.1","4":"v4.1.1"}                                           # exact releases to download per major version (not verified: change here if Surge moved them)
+SNELL_REL={"5":"v5.0.1","4":"v4.1.1"}                                       # only these two releases are known to me; any other version needs the exact release typed in (v1-v3: no official notes found, v6: a beta seen in third-party docs)
+SNELL_REL_RE=re.compile(r"^v[0-9]{1,2}(\.[0-9]{1,3}){1,2}[A-Za-z0-9.-]{0,12}\Z")
+def snell_bin_for(ver):
+  b="/usr/local/bin/snell-server-v%s"%ver
+  return b if os.path.exists(b) else SNELL_BIN                                           # exact releases to download per major version (not verified: change here if Surge moved them)
 SNELL_ARCH={"x86_64":"amd64","amd64":"amd64","aarch64":"aarch64","arm64":"aarch64"}
 SNELL_PSK_RE=re.compile(r"^[A-Za-z0-9]{16,64}\Z")
 
@@ -396,7 +400,9 @@ def snell_cfg():
   return {"on":bool(d.get("on")),"port":to_port(d.get("port")) or SNELL_DEF_PORT,"psk":psk if SNELL_PSK_RE.match(psk) else "",
           "obfs":d.get("obfs") if d.get("obfs") in SNELL_OBFS else "off","ver":d.get("ver") if d.get("ver") in SNELL_VERS else "5"}
 
-def snell_save(c): wjson(SNELLF,{"on":c["on"],"port":c["port"],"psk":enc(c["psk"]),"obfs":c["obfs"],"ver":c["ver"]})
+def snell_save(c):
+  d=rjson(SNELLF,{})                                  # keep "keys" and "accts": this call only owns the shared-server settings
+  d.update({"on":c["on"],"port":c["port"],"psk":enc(c["psk"]),"obfs":c["obfs"],"ver":c["ver"]}); wjson(SNELLF,d)
 
 def snell_conf_text(c):
   t="[snell-server]\nlisten = 0.0.0.0:%d\npsk = %s\nipv6 = false\n"%(c["port"],c["psk"])
@@ -432,7 +438,7 @@ def snell_state(host=""):
           "accts":[snell_acct_row(a,h or pub_ip()[0] or "SERVER_IP") for a in snell_accts()],
           "keys":[{"id":k["id"],"port":k["port"],"obfs":k["obfs"],"ver":k["ver"],"acct":next((a["name"] for a in snell_accts() if a["key"]==k["id"]),"")} for k in snell_keys()],"kill_ok":SNELL_LIM["kill_ok"]}
 
-def snell_install_job(ver):
+def snell_install_job(ver,rel):
   def step(label,ok,txt=""):
     with SNELLL: SNELLS["steps"].append({"t":label,"ok":ok,"x":txt[-300:]})
   def run(label,c,t=300):
@@ -447,23 +453,28 @@ def snell_install_job(ver):
     tmp=tempfile.mkdtemp(prefix="snell")
     try:
       z=tmp+"/s.zip"
-      if not run("download snell-server "+SNELL_REL[ver]+" ("+arch+")",["curl","-fsSL","--max-time","120","-o",z,SNELL_DL%(SNELL_REL[ver],arch)]): return
+      if not run("download snell-server "+rel+" ("+arch+")",["curl","-fsSL","--max-time","120","-o",z,SNELL_DL%(rel,arch)]): return
       if not run("unpack",["unzip","-o","-q",z,"-d",tmp]): return
       src=tmp+"/snell-server"
       if not os.path.exists(src): step("snell-server is not inside the archive",False); return
-      os.chmod(src,0o755); shutil.copy(src,SNELL_BIN+".new"); os.replace(SNELL_BIN+".new",SNELL_BIN)
+      os.chmod(src,0o755); vb="/usr/local/bin/snell-server-v%s"%ver
+      shutil.copy(src,vb+".new"); os.replace(vb+".new",vb)                         # one binary per major version: a key of that version runs it
+      if ver=="5" or not os.path.exists(SNELL_BIN): shutil.copy(vb,SNELL_BIN+".new"); os.replace(SNELL_BIN+".new",SNELL_BIN)   # the default one (shared server, fallback)
     finally: shutil.rmtree(tmp,ignore_errors=True)
-    step("snell-server installed at "+SNELL_BIN,True)
+    step("snell-server %s installed at /usr/local/bin/snell-server-v%s"%(rel,ver),True)
   finally:
     with SNELLL: SNELLS["run"]=False; SNELLS["ok"]=bool(SNELLS["steps"]) and all(s["ok"] for s in SNELLS["steps"])
 
 def snell_install(d):
   ver=str(d.get("ver","")) if str(d.get("ver","")) in SNELL_VERS else "5"
+  rel=str(d.get("rel","")).strip() or SNELL_REL.get(ver,"")
+  if not rel: return 400,{"ok":0,"msg":"No known release for this version: type the exact release (for example v3.0.1)"}
+  if not SNELL_REL_RE.match(rel): return 400,{"ok":0,"msg":"Release looks like v5.0.1"}
   with SNELLL:
     if SNELLS["run"]: return 200,{"ok":1,"running":True}
     SNELLS.update(run=True,steps=[],ok=None)
   c=snell_cfg(); c["ver"]=ver; snell_save(c)
-  threading.Thread(target=snell_install_job,args=(ver,),daemon=True).start()
+  threading.Thread(target=snell_install_job,args=(ver,rel),daemon=True).start()
   return 200,{"ok":1}
 
 def snell_port_taken(pt):
@@ -568,6 +579,7 @@ def snell_acct_write(a,c):
   try: open(p,"w").write(snell_acct_conf(a,c))
   finally: os.umask(old)
   cmd(["chgrp","nogroup",p]); os.chmod(p,0o640)
+  vp="%s/%s.ver"%(SNELL_DIR,a["name"]); open(vp,"w").write(a["ver"]+"\n"); os.chmod(vp,0o644)       # tells sshplus-snell-run which binary to start
 
 def snell_acct_free_port(accts,keys=None):
   taken={a["port"] for a in accts}|{k["port"] for k in (snell_keys() if keys is None else keys)}|set(listen_ports())
@@ -640,7 +652,7 @@ SNELL_FORMATS={"clash":("yaml","Clash / Mihomo"),"stash":("yaml","Stash"),"surge
 def snell_view(a,host,ver=None):
   # one account as the values every format is built from; ver = protocol version the client file should speak (3, 4 or 5)
   h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else "SERVER_IP"
-  return {"name":a["name"],"label":"CK-"+a["name"],"host":h,"port":a["port"],"psk":a["psk"],"ver":ver if ver in ("3","4","5") else a["ver"],"obfs":a["obfs"]}
+  return {"name":a["name"],"label":"CK-"+a["name"],"host":h,"port":a["port"],"psk":a["psk"],"ver":ver if ver in SNELL_VERS else a["ver"],"obfs":a["obfs"]}
 
 def snell_clash_yaml(a,host,ver=None,stash=False):
   # Clash / Mihomo profile (the layout people already use for Snell); Stash reads the same YAML
@@ -680,6 +692,58 @@ def snell_acct_file(name,fmt,host,ver=None):
   elif fmt=="json": t=snell_json(a,h,ver)
   else: t=snell_client_line(dict(snell_cfg(),port=a["port"],psk=a["psk"],obfs=a["obfs"],ver=snell_view(a,h,ver)["ver"]),h).replace("CK-Snell","CK-"+a["name"],1)+"\n"
   return t,"ck-%s%s.%s"%(name,"" if fmt in ("clash","line","text","json") else "-"+fmt,ext)
+
+def parse_tcp_frame(buf,hatype,proto,pkttype,port):
+  # one captured frame -> (client ip, client port, direction "c2s"/"s2c", payload bytes, flags) for IPv4 TCP to/from local `port`, else None
+  if hatype==1:
+    if proto!=0x0800 or len(buf)<14+40: return None
+    ip=buf[14:]
+  else:
+    if not buf or buf[0]>>4!=4: return None
+    ip=buf
+  ihl=(ip[0]&15)*4
+  if len(ip)<ihl+20 or ip[9]!=6 or ip[6]&0x1f or ip[7]: return None
+  tl=ip[ihl:]; sp=(tl[0]<<8)|tl[1]; dp=(tl[2]<<8)|tl[3]; off=(tl[12]>>4)*4; fl=tl[13]
+  ln=max(0,((ip[2]<<8)|ip[3])-ihl-off)
+  src=".".join(map(str,ip[12:16])); dst=".".join(map(str,ip[16:20]))
+  if pkttype==0 and dp==port: return (src,sp,"c2s",ln,fl)
+  if pkttype==4 and sp==port: return (dst,dp,"s2c",ln,fl)
+  return None
+
+def snell_capture(port,secs=10):
+  # records the TCP packets to/from one Snell port (headers only, no payload is read) and says, per client connection, how far the conversation went
+  secs=min(max(int(secs),3),20)
+  try: sk=socket.socket(socket.AF_PACKET,socket.SOCK_RAW,socket.htons(3)); sk.settimeout(0.4)
+  except Exception as e: return 500,{"ok":0,"msg":"Packet capture is not available: "+str(e)[:80]}
+  agg={}; end=time.time()+secs
+  try:
+    while time.time()<end:
+      try: buf,a=sk.recvfrom(65535)
+      except socket.timeout: continue
+      if a[0]=="lo": continue
+      r=parse_tcp_frame(buf,a[3],a[1],a[2],port)
+      if not r: continue
+      ip,cp,d,ln,fl=r; e=agg.setdefault((ip,cp),{"syn":False,"c2s":0,"s2c":0,"fin_srv":False,"rst_srv":False,"pk_c2s":0,"pk_s2c":0})
+      e[d]+=ln; e["pk_"+d]+=1
+      if d=="c2s" and fl&2: e["syn"]=True
+      if d=="s2c" and fl&1: e["fin_srv"]=True
+      if d=="s2c" and fl&4: e["rst_srv"]=True
+  finally: sk.close()
+  rows=[dict(ip=k[0],port=k[1],**v) for k,v in agg.items()]; rows.sort(key=lambda r:-(r["c2s"]+r["s2c"]))
+  return 200,{"ok":1,"secs":secs,"conns":len(rows),"verdict":snell_verdict(rows),"rows":rows[:20]}
+
+def snell_verdict(rows):
+  # plain-language reading of a capture (an interpretation, not proof)
+  if not rows: return "none"                                   # nothing reached the port: the client did not connect (or something in between blocks it)
+  if any(r["s2c"]>0 for r in rows): return "answered"          # the server sent data back: the handshake got a reply
+  if any(r["c2s"]>0 for r in rows): return "silent"            # the client sent data, the server stayed silent: PSK / obfs / protocol version do not match
+  return "no_data"                                             # TCP connected but the client sent nothing
+
+def snell_capture_api(d):
+  a=next((x for x in snell_accts() if x["name"]==str(d.get("u",""))),None)
+  port=a["port"] if a else (snell_cfg()["port"] if str(d.get("u",""))=="" else 0)
+  if not port: return 404,{"ok":0,"msg":"Not found"}
+  return snell_capture(port,d.get("secs",10))
 
 def snell_acct_save(d):
   n=str(d.get("u","")).strip(); edit=bool(d.get("edit")); accts=snell_accts(); a=next((x for x in accts if x["name"]==n),None); c=snell_cfg()
@@ -725,8 +789,9 @@ def snell_acct_del(d):
   if not a: return 404,{"ok":0,"msg":"Not found"}
   cmd(["systemctl","disable","--now",SNELL_UNIT+n+".service"],60)
   if not a.get("key"): snell_fw(a["port"],False)                              # accounts made before keys existed own their port; a key keeps its (open) port for the next account
-  try: os.remove("%s/%s.conf"%(SNELL_DIR,n))
-  except OSError: pass
+  for ext in ("conf","ver"):
+    try: os.remove("%s/%s.%s"%(SNELL_DIR,n,ext))
+    except OSError: pass
   accts.remove(a); snell_accts_save(accts); SNELL_LASTC.pop(n,None); SNELL_SEEN.pop(n,None)
   return 200,{"ok":1}
 
@@ -2881,6 +2946,7 @@ class H(BaseHTTPRequestHandler):
       elif p=="/api/snell/install": c,r=snell_install(d); s.js(r,c)
       elif p=="/api/snell": c,r=snell_toggle(d); s.js(r,c)
       elif p=="/api/snell/regen": c,r=snell_regen(); s.js(r,c)
+      elif p=="/api/snell/capture": c,r=snell_capture_api(d); s.js(r,c)
       elif p=="/api/snell/key": c,r=snell_key_add(d); s.js(r,c)
       elif p=="/api/snell/key/del": c,r=snell_key_del(d); s.js(r,c)
       elif p=="/api/snell/acct": c,r=snell_acct_save(d); s.js(r,c)

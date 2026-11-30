@@ -335,7 +335,8 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
     <div id="snellStatus" style="font-size:.8rem;line-height:1.9;margin-bottom:.5rem"></div>
     <div id="snellJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.6rem">
-      <select id="snellVer" style="width:5.5rem"><option value="5">v5</option><option value="4">v4</option></select>
+      <select id="snellVer" style="width:6.5rem" onchange="snellRelSw()"><option value="1">v1</option><option value="2">v2</option><option value="3">v3</option><option value="4">v4</option><option value="5" selected>v5</option><option value="6">v6 (beta?)</option></select>
+      <input id="snellRel" class="hid" style="width:7rem" placeholder="v3.0.1">
       <button class="btn btn-s" id="snellInst" onclick="snellInstall()">نصب Snell</button>
       <input id="snellPort" type="number" min="1024" max="65535" style="width:6rem" placeholder="TCP port">
       <select id="snellObfs" style="width:5.5rem"><option value="off">obfs off</option><option value="http">http</option><option value="tls">tls</option></select>
@@ -348,7 +349,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
       <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.4rem">
         <input id="skPort" type="number" min="1024" max="65535" style="width:6.5rem" placeholder="Port (auto)">
         <select id="skObfs" style="width:5.5rem"><option value="off">obfs off</option><option value="http">http</option><option value="tls">tls</option></select>
-        <select id="skVer" style="width:4.5rem"><option value="5">v5</option><option value="4">v4</option></select>
+        <select id="skVer" style="width:6.5rem"><option value="1">v1</option><option value="2">v2</option><option value="3">v3</option><option value="4">v4</option><option value="5" selected>v5</option><option value="6">v6 (beta?)</option></select>
         <input id="skCount" type="number" min="1" max="20" value="1" style="width:4rem" title="count">
         <button class="btn btn-s" onclick="snellKeyAdd()">ساخت کلید</button>
       </div>
@@ -356,7 +357,8 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
     </div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
       <select id="snFmt" style="width:auto"><option value="clash">Clash / Mihomo (.yaml)</option><option value="stash">Stash (.yaml)</option><option value="surge">Surge / Shadowrocket (.conf)</option><option value="loon">Loon</option><option value="line">Surge line (.txt)</option><option value="text">Plain details (.txt)</option><option value="json">JSON</option></select>
-      <select id="snFver" style="width:auto"><option value="">version = key</option><option value="3">version 3</option><option value="4">version 4</option><option value="5">version 5</option></select></div>
+      <select id="snFver" style="width:auto"><option value="">version = key</option><option value="1">version 1</option><option value="2">version 2</option><option value="3">version 3</option><option value="4">version 4</option><option value="5">version 5</option><option value="6">version 6</option></select></div>
+    <pre id="snellCapOut" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;margin:.4rem 0"></pre>
     <div id="snellAccts" style="margin:.6rem 0;overflow-x:auto"></div>
     <a href="#" id="snellRegen" style="display:none;font-size:.74rem" onclick="snellRegen();return false">کلید جدید (PSK)</a>
   </div>
