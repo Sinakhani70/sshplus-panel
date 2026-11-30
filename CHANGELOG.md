@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.9.8 — Snell ports can no longer collide
+### Fixed
+- The shared Snell server, the keys and the accounts each run as their own process on their own port, so they did not interfere while running, but the port checks were one-sided: the shared server could be switched onto a port a key already uses, and the SSH/Dropbear/TLS port settings did not know the Snell ports (a stopped account that is over quota keeps its port reserved). All Snell ports (shared server while enabled, keys, accounts) are now reserved against each other, against SSH/Dropbear/game/TLS port changes and against UDPGW. Unit-tested.
+
 ## v1.9.7 — Snell v1-v3 with open-snell (tested with a real client) and PSK diagnosis
 ### Added
 - **Snell v1, v2 and v3 now work through [open-snell](https://github.com/icpz/open-snell)** (GPLv3, downloaded from its release page at install time; default release `v3.0.1`; one `snell-server-v3` binary serves v1, v2 and v3 clients; only the amd64 asset name is known, other CPUs are refused). The account wrapper picks it for keys of version 1-3; v4/v5 keep using Surge's official server (v5.0.1 / v4.1.1).
