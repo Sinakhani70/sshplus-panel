@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-#  SSH Plus Panel v1.9.11  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
+#  SSH Plus Panel v1.9.12  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
 #                            + Tunnel (SSH tun to an exit server, one-click)
 #                            + SSH over TLS (stunnel, domain + Let's Encrypt from the panel)
 #  Target: Ubuntu 22.04 / 24.04 (fresh server), run as root.
@@ -15,7 +15,7 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="1.9.11"
+VERSION="1.9.12"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
@@ -1233,6 +1233,7 @@ def snell_conf_text(c):
 
 def snell_client_line(c,host):
   # Surge-style proxy line (Surge / Shadowrocket / Stash / Loon accept this shape)
+  c=dict(c,obfs=snell_obfs_for(c["ver"],c["obfs"]))
   return "CK-Snell = snell, %s, %d, psk=%s, version=%s%s"%(host,c["port"],c["psk"],c["ver"],(", obfs=%s"%c["obfs"]) if c["obfs"]!="off" else "")
 
 def snell_write(c):
@@ -1407,6 +1408,7 @@ def _snell_key_add_impl(d):
   keys=snell_keys(); accts=snell_accts()
   ob=str(d.get("obfs","off")); ver=str(d.get("ver","5"))
   if ob not in SNELL_OBFS or ver not in SNELL_VERS: return 400,{"ok":0,"msg":"Invalid obfs or version"}
+  if ver=="6" and ob!="off": return 400,{"ok":0,"msg":"Snell v6 has no obfs layer (it replaces it with traffic shaping): choose obfs off"}
   if len(keys)>=200: return 400,{"ok":0,"msg":"Too many keys"}
   pt=to_port(d.get("port")) if str(d.get("port","")).strip() else snell_acct_free_port(accts,keys)
   if not pt: return 400,{"ok":0,"msg":"No free port in 21000-21999" if not str(d.get("port","")).strip() else "Invalid port"}
@@ -1434,7 +1436,7 @@ def snell_acct_over(a,today=None):
   return (a["q"]>0 and a["used"]>=int(a["q"]*1073741824)) or (a["exp"]>0 and a["exp"]<=today)
 
 def snell_acct_conf(a,c):
-  return snell_conf_text(dict(c,port=a["port"],psk=a["psk"],obfs=a["obfs"],ver=a["ver"]))
+  return snell_conf_text(dict(c,port=a["port"],psk=a["psk"],obfs=snell_obfs_for(a["ver"],a["obfs"]),ver=a["ver"]))
 
 def snell_acct_write(a,c):
   os.makedirs(SNELL_DIR,exist_ok=True); os.chmod(SNELL_DIR,0o750); cmd(["chgrp","nogroup",SNELL_DIR])
@@ -1542,27 +1544,41 @@ def snell_view(a,host,ver=None):
   h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else "SERVER_IP"
   return {"name":a["name"],"label":"CK-"+a["name"],"host":h,"port":a["port"],"psk":a["psk"],"ver":ver if ver in SNELL_VERS else a["ver"],"obfs":a["obfs"]}
 
+SNELL_V6_MIN_PSK=12                                                  # mihomo (snell v6): the PSK must be 12..255 bytes
+
+def snell_wire_version(ver):
+  # what a Clash-style core must be told: mihomo treats "version: 5" as 4 (same wire protocol; v5's QUIC mode is not implemented there) and older cores
+  # reject 5 altogether, so the YAML says 4 for a v5 key. Surge-style lines keep 5.
+  return "4" if ver=="5" else ver
+
+def snell_obfs_for(ver,obfs):
+  # v6 replaced the simple-obfs layer by PSK-derived traffic shaping: no obfs there (mihomo refuses "version 6 + obfs")
+  return "off" if ver=="6" else obfs
+
 def snell_clash_yaml(a,host,ver=None,stash=False):
   # Clash / Mihomo profile (the layout people already use for Snell); Stash reads the same YAML
-  v=snell_view(a,host,ver)
+  v=snell_view(a,host,ver); v["ver"]=snell_wire_version(v["ver"]); v["obfs"]=snell_obfs_for(v["ver"],v["obfs"])
   t="# CK.VPN Snell profile for %s (%s). Snell v4/v5 support depends on the client core version.\nproxies:\n  - name: \"%s\"\n    type: snell\n    server: %s\n    port: %d\n    psk: %s\n"%(v["name"],"Stash" if stash else "Clash / Mihomo",v["label"],v["host"],v["port"],v["psk"])
   if v["obfs"]!="off": t+="    obfs-opts:\n      mode: %s\n      host: %s\n"%(v["obfs"],SNELL_OBFS_HOST)
   return t+"    version: %s\n\nproxy-groups:\n  - name: \"PROXY\"\n    type: select\n    proxies:\n      - \"%s\"\n\nrules:\n  - MATCH,PROXY\n"%(v["ver"],v["label"])
 
 def snell_surge_conf(a,host,ver=None):
-  v=snell_view(a,host,ver); ob=", obfs=%s, obfs-host=%s"%(v["obfs"],SNELL_OBFS_HOST) if v["obfs"]!="off" else ""
+  v=snell_view(a,host,ver); v["obfs"]=snell_obfs_for(v["ver"],v["obfs"]); ob=", obfs=%s, obfs-host=%s"%(v["obfs"],SNELL_OBFS_HOST) if v["obfs"]!="off" else ""
   return "# CK.VPN Snell profile for %s (Surge; Shadowrocket reads the same lines)\n[Proxy]\n%s = snell, %s, %d, psk=%s, version=%s%s\n\n[Proxy Group]\nPROXY = select, %s\n\n[Rule]\nFINAL,PROXY\n"%(v["name"],v["label"],v["host"],v["port"],v["psk"],v["ver"],ob,v["label"])
 
 def snell_loon_line(a,host,ver=None):
-  v=snell_view(a,host,ver); ob=",obfs-name=%s,obfs-host=%s"%(v["obfs"],SNELL_OBFS_HOST) if v["obfs"]!="off" else ""
+  v=snell_view(a,host,ver); v["obfs"]=snell_obfs_for(v["ver"],v["obfs"]); ob=",obfs-name=%s,obfs-host=%s"%(v["obfs"],SNELL_OBFS_HOST) if v["obfs"]!="off" else ""
   return "%s = Snell,%s,%d,psk=%s,version=%s%s\n"%(v["label"],v["host"],v["port"],v["psk"],v["ver"],ob)
 
 def snell_text(a,host,ver=None):
-  v=snell_view(a,host,ver)
-  return "CK.VPN Snell account %s\nServer : %s\nPort   : %d\nPSK    : %s\nVersion: %s\nObfs   : %s%s\n"%(v["name"],v["host"],v["port"],v["psk"],v["ver"],v["obfs"],(" (host %s)"%SNELL_OBFS_HOST) if v["obfs"]!="off" else "")
+  v=snell_view(a,host,ver); v["obfs"]=snell_obfs_for(v["ver"],v["obfs"])
+  note="UDP: %s"%("not supported by Snell v1/v2" if v["ver"] in ("1","2") else "supported (v3 and later)")
+  if v["ver"]=="5": note+="\nClash-style cores: write version 4 (v5 is the same wire protocol)"
+  if v["ver"]=="6": note+="\nv6: no obfs layer; PSK 12-255 bytes"
+  return "CK.VPN Snell account %s\nServer : %s\nPort   : %d\nPSK    : %s\nVersion: %s\nObfs   : %s%s\n%s\n"%(v["name"],v["host"],v["port"],v["psk"],v["ver"],v["obfs"],(" (host %s)"%SNELL_OBFS_HOST) if v["obfs"]!="off" else "",note)
 
 def snell_json(a,host,ver=None):
-  v=snell_view(a,host,ver)
+  v=snell_view(a,host,ver); v["obfs"]=snell_obfs_for(v["ver"],v["obfs"])
   d={"name":v["label"],"type":"snell","server":v["host"],"port":v["port"],"psk":v["psk"],"version":int(v["ver"]),"obfs":v["obfs"]}
   if v["obfs"]!="off": d["obfs-host"]=SNELL_OBFS_HOST
   return json.dumps(d,indent=2)+"\n"
@@ -1620,6 +1636,16 @@ def snell_capture(port,secs=10):
   rows=[dict(ip=k[0],port=k[1],**v) for k,v in agg.items()]; rows.sort(key=lambda r:-(r["c2s"]+r["s2c"]))
   return 200,{"ok":1,"secs":secs,"conns":len(rows),"verdict":snell_verdict(rows),"rows":rows[:20]}
 
+SNELL_V4_FIRST_FLIGHT=256                                            # mihomo: a v4+ client opens with 256..511 random padding bytes before the request header
+
+def snell_client_generation(c2s,obfs):
+  # Heuristic from the open source clients: with obfs off, a v1-v3 request (salt + two AEAD blocks + host) is under ~150 bytes, a v4/v5/v6 first flight is padded to >= 256.
+  # With obfs on (TLS / HTTP framing) the size says nothing, so no guess is made.
+  if obfs!="off" or c2s<=0: return ""
+  return "v4+" if c2s>=SNELL_V4_FIRST_FLIGHT else "v1-v3"
+
+def snell_ver_class(ver): return "v4+" if ver in ("4","5","6") else "v1-v3"
+
 def snell_psk_mismatch(lines):
   return any("message authentication failed" in l for l in lines)
 
@@ -1641,6 +1667,8 @@ def snell_capture_api(d):
   if not port: return 404,{"ok":0,"msg":"Not found"}
   c,r=snell_capture(port,d.get("secs",10))
   if c==200 and a:
+    top=max([x["c2s"] for x in r.get("rows",[])]+[0]); g=snell_client_generation(top,snell_obfs_for(a["ver"],a["obfs"]))
+    r["client_gen"]=g; r["key_gen"]=snell_ver_class(a["ver"]); r["gen_mismatch"]=bool(g and g!=r["key_gen"])
     r["log"]=snell_server_log(a["name"])
     if snell_psk_mismatch(r["log"]): r["verdict"]="psk"                                  # open-snell logs "message authentication failed" when the PSK (or the obfs) is wrong
   return c,r
@@ -4276,7 +4304,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
       <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.4rem">
         <input id="skPort" type="number" min="1024" max="65535" style="width:6.5rem" placeholder="Port (auto)">
         <select id="skObfs" style="width:5.5rem"><option value="off">obfs off</option><option value="http">http</option><option value="tls">tls</option></select>
-        <select id="skVer" style="width:6.5rem"><option value="1">v1 (open-snell)</option><option value="2">v2 (open-snell)</option><option value="3">v3 (open-snell)</option><option value="4">v4</option><option value="5" selected>v5</option><option value="6">v6 (beta?)</option></select>
+        <select id="skVer" style="width:6.5rem" onchange="skVerSw()"><option value="1">v1 (open-snell)</option><option value="2">v2 (open-snell)</option><option value="3">v3 (open-snell)</option><option value="4">v4</option><option value="5" selected>v5</option><option value="6">v6 (beta?)</option></select>
         <input id="skCount" type="number" min="1" max="20" value="1" style="width:4rem" title="count">
         <button class="btn btn-s" onclick="snellKeyAdd()">ساخت کلید</button>
       </div>
@@ -4817,7 +4845,8 @@ async function snellCap(u){
     silent:L("کلاینت داده فرستاد ولی سرور هیچ جوابی نداد. معمولاً یعنی PSK، obfs یا نسخهٔ پروتکل کلاینت با سرور نمی‌خواند (Snell بی‌صدا رد می‌کند). این تفسیر است نه اثبات.","The client sent data but the server answered nothing. Usually the PSK, obfs or protocol version of the client does not match the server (Snell drops silently). An interpretation, not proof."),
     psk:L("سرور لاگ کرد «message authentication failed»: PSK یا obfs کلاینت با سرور فرق دارد (نه نسخه).","The server logged “message authentication failed”: the client's PSK or obfs differs from the server's (not the version)."),
     answered:L("سرور جواب داد: handshake رد نشده؛ مشکل جای دیگری است (مسیر برگشت، کلاینت).","The server answered: the handshake was not rejected; the problem is elsewhere (return path, client).")}[r.verdict];
-  e.innerText=V+"\n"+(r.log&&r.log.length?"server log: "+r.log.join(" | ")+"\n":"")+(r.rows||[]).map(x=>`${x.ip}:${x.port}  → ${x.c2s} B (${x.pk_c2s} pk)  ← ${x.s2c} B (${x.pk_s2c} pk)${x.syn?" SYN":""}${x.fin_srv?" server-FIN":""}${x.rst_srv?" server-RST":""}`).join("\n")
+  const G=r.gen_mismatch?L("⚠️ اندازهٔ بسته‌های کلاینت نشان می‌دهد نسخهٔ "+r.client_gen+" صحبت می‌کند ولی کلید این اکانت "+r.key_gen+" است (نسخهٔ کلاینت و کلید را یکی کن). این حدس از اندازهٔ بسته‌هاست.","⚠️ The client's packet sizes look like "+r.client_gen+" but this account's key is "+r.key_gen+" (make client and key the same version). A guess from packet sizes.")+"\n":"";
+  e.innerText=V+"\n"+G+(r.log&&r.log.length?"server log: "+r.log.join(" | ")+"\n":"")+(r.rows||[]).map(x=>`${x.ip}:${x.port}  → ${x.c2s} B (${x.pk_c2s} pk)  ← ${x.s2c} B (${x.pk_s2c} pk)${x.syn?" SYN":""}${x.fin_srv?" server-FIN":""}${x.rst_srv?" server-RST":""}`).join("\n")
 }
 async function snellDl(u){
   const fmt=$("snFmt").value, ver=$("snFver").value;
@@ -4841,6 +4870,7 @@ async function loadSnellKeys(){
   $("nkey").innerHTML=free.length?free.map(k=>`<option value="${esc(k.id)}">${esc(k.id)} · ${k.port} · v${esc(k.ver)}${k.obfs!=="off"?" · "+esc(k.obfs):""}</option>`).join(""):`<option value="">${esc(L("کلید آزاد نیست: در تب Snell بساز","no free key: create one in the Snell tab"))}</option>`;
   if(cur&&free.some(k=>k.id===cur)) $("nkey").value=cur
 }
+function skVerSw(){const v6=$("skVer").value==="6"; if(v6) $("skObfs").value="off"; $("skObfs").disabled=v6}
 async function snellKeyAdd(){
   const n=Math.min(Math.max(parseInt($("skCount").value)||1,1),20); let err="";
   for(let i=0;i<n;i++){

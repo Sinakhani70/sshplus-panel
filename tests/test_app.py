@@ -1045,7 +1045,7 @@ class SnellAccounts(unittest.TestCase):
 
     def test_every_format_and_version_override(self):
         app.snell_key_add({"obfs": "tls", "ver": "5"}); app.snell_acct_save({"u": "ali", "key": "k1"}); a = app.snell_accts()[0]
-        want = {"clash": ("ck-ali.yaml", "version: 5"), "stash": ("ck-ali-stash.yaml", "(Stash)"), "surge": ("ck-ali-surge.conf", "[Proxy Group]"),
+        want = {"clash": ("ck-ali.yaml", "version: 4"), "stash": ("ck-ali-stash.yaml", "(Stash)"), "surge": ("ck-ali-surge.conf", "[Proxy Group]"),
                 "loon": ("ck-ali-loon.conf", "= Snell,203.0.113.5,%d,psk=%s,version=5,obfs-name=tls" % (a["port"], a["psk"])),
                 "line": ("ck-ali.txt", "CK-ali = snell, 203.0.113.5"), "text": ("ck-ali.txt", "PSK    : " + a["psk"]), "json": ("ck-ali.json", '"psk": "%s"' % a["psk"])}
         for fmt, (fn, frag) in want.items():
@@ -1053,7 +1053,7 @@ class SnellAccounts(unittest.TestCase):
         self.assertEqual(json.loads(app.snell_acct_file("ali", "json", "h")[0])["version"], 5)
         for fmt, frag in (("clash", "version: 3"), ("surge", "version=3"), ("loon", "version=3"), ("line", "version=3"), ("text", "Version: 3"), ("json", '"version": 3')):
             self.assertIn(frag, app.snell_acct_file("ali", fmt, "h", "3")[0], fmt)
-        self.assertIn("version: 5", app.snell_acct_file("ali", "clash", "h", "9")[0])               # an invalid override is ignored
+        self.assertIn("version: 4", app.snell_acct_file("ali", "clash", "h", "9")[0])               # an invalid override is ignored (key v5 -> Clash says 4)
         self.assertIsNone(app.snell_acct_file("ali", "xml", "h"))
         self.assertIn("obfs=tls, obfs-host=", app.snell_acct_file("ali", "surge", "h")[0])
 
@@ -1165,6 +1165,35 @@ class SnellAccounts(unittest.TestCase):
         self.assertFalse(app.SNELLS["run"]); self.assertFalse(app.SNELLS["ok"]); self.assertTrue(any(not x["ok"] for x in app.SNELLS["steps"]))
         app.SNELLS.update(run=False, steps=[], ok=None)
         app.cmd = lambda c, *a, **k: (0, "", ""); st = app.snell_state("h"); self.assertEqual(set(st["bins"]), set("123456"))
+
+    def test_protocol_differences_from_the_open_source_clients(self):
+        # sources: open-snell (server v1-v3) and mihomo transport/snell: v5 is v4 on the wire, v6 has no simple-obfs layer, PSK 12..255 bytes for v6
+        self.assertEqual((app.snell_wire_version("5"), app.snell_wire_version("4"), app.snell_wire_version("3"), app.snell_wire_version("6")), ("4", "4", "3", "6"))
+        self.assertEqual(app.snell_obfs_for("6", "tls"), "off"); self.assertEqual(app.snell_obfs_for("5", "tls"), "tls")
+        self.assertEqual(app.snell_key_add({"ver": "6", "obfs": "tls"})[0], 400); self.assertEqual(app.snell_key_add({"ver": "6", "obfs": "off"})[0], 200)
+        app.snell_acct_save({"u": "ali", "key": "k1"}); a = app.snell_accts()[0]
+        self.assertGreaterEqual(len(a["psk"]), app.SNELL_V6_MIN_PSK)                                   # generated PSKs satisfy the v6 rule
+        a6 = dict(a, ver="6", obfs="tls")                                                              # even a stale obfs value never reaches a v6 file or config
+        self.assertNotIn("obfs", app.snell_acct_conf(a6, {"on": 1, "port": 1, "psk": "", "obfs": "tls", "ver": "6"}))
+        for fn in (app.snell_clash_yaml, app.snell_surge_conf, app.snell_loon_line, app.snell_text, app.snell_json):
+            t = fn(a6, "h"); self.assertNotIn("obfs-opts", t); self.assertNotIn("obfs=tls", t); self.assertNotIn("obfs-name", t)
+        self.assertIn("UDP: not supported by Snell v1/v2", app.snell_text(dict(a, ver="2"), "h")); self.assertIn("UDP: supported", app.snell_text(dict(a, ver="3"), "h"))
+        self.assertIn("Clash-style cores: write version 4", app.snell_text(dict(a, ver="5"), "h"))
+        self.assertIn("version=5", app.snell_surge_conf(dict(a, ver="5"), "h"))                         # Surge-style files keep 5
+        self.assertEqual(app.snell_client_generation(456, "off"), "v4+"); self.assertEqual(app.snell_client_generation(90, "off"), "v1-v3")
+        self.assertEqual(app.snell_client_generation(456, "tls"), ""); self.assertEqual(app.snell_client_generation(0, "off"), "")
+        self.assertEqual((app.snell_ver_class("3"), app.snell_ver_class("5")), ("v1-v3", "v4+"))
+
+    def test_capture_flags_a_client_of_the_wrong_generation(self):
+        app.snell_key_add({"ver": "3"}); app.snell_acct_save({"u": "ali", "key": "k1"})
+        keep = (app.snell_capture, app.snell_server_log)
+        app.snell_capture = lambda port, secs=10: (200, {"ok": 1, "rows": [{"c2s": 456, "s2c": 0}], "verdict": "silent"}); app.snell_server_log = lambda n: []
+        try:
+            c, r = app.snell_capture_api({"u": "ali"})
+            self.assertEqual((r["client_gen"], r["key_gen"], r["gen_mismatch"]), ("v4+", "v1-v3", True))
+            app.snell_capture = lambda port, secs=10: (200, {"ok": 1, "rows": [{"c2s": 90, "s2c": 0}], "verdict": "silent"})
+            self.assertFalse(app.snell_capture_api({"u": "ali"})[1]["gen_mismatch"])
+        finally: app.snell_capture, app.snell_server_log = keep
 
     def test_over_quota_or_expired(self):
         a = {"name": "x", "port": 21001, "psk": "a" * 32, "q": 1.0, "exp": 0, "lim": 1, "used": 0}
