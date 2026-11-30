@@ -333,9 +333,10 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
     <h3 style="margin-bottom:.6rem;color:var(--pr)">🐚 Snell (پروتکل Surge)</h3>
     <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">یک پراکسی جدا از SSH با یک کلید مشترک (PSK) برای همه. حساب جدا، حجم و تاریخ انقضا برای هر کاربر ندارد. کلاینت لازم دارد: Surge، Shadowrocket، Stash یا Loon (Amnezia/HTTP Injector با آن کار نمی‌کنند). فایل snell-server بسته‌متن است و موقع نصب از سرور خود Surge دانلود می‌شود. به SSH و Dropbear دست نمی‌زند.</div>
     <div id="snellStatus" style="font-size:.8rem;line-height:1.9;margin-bottom:.5rem"></div>
+    <div id="snellBins" style="font-size:.78rem;line-height:1.9;direction:ltr;text-align:left;margin-bottom:.4rem"></div>
     <div id="snellJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.6rem">
-      <select id="snellVer" style="width:6.5rem" onchange="snellRelSw()"><option value="1">v1 (open-snell)</option><option value="2">v2 (open-snell)</option><option value="3">v3 (open-snell)</option><option value="4">v4</option><option value="5" selected>v5</option><option value="6">v6 (beta?)</option></select>
+      <select id="snellVer" style="width:6.5rem" onchange="snellRelSw()"><option value="all">همه (v1–v5 کنار هم)</option><option value="1">v1 (open-snell)</option><option value="2">v2 (open-snell)</option><option value="3">v3 (open-snell)</option><option value="4">v4</option><option value="5" selected>v5</option><option value="6">v6 (beta?)</option></select>
       <input id="snellRel" class="hid" style="width:7rem" placeholder="v3.0.1">
       <button class="btn btn-s" id="snellInst" onclick="snellInstall()">نصب Snell</button>
       <input id="snellPort" type="number" min="1024" max="65535" style="width:6rem" placeholder="TCP port">

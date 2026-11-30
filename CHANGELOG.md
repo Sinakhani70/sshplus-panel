@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.9.11 — Snell review: lost updates, backup, load
+### Fixed
+- **Lost updates**: the 10-second Snell monitor read all accounts, worked for a while and then saved the whole list, so an edit, a renewal or a delete made in that moment could be overwritten (a deleted account could come back, a renewed one run out again). The loop now only adds the counted bytes to a freshly read file under a lock, and every Snell write (accounts, keys, shared server) takes the same lock. Unit-tested with an edit and a delete landing in the middle of a pass.
+- **Backup / restore ignored Snell**: `snell.json` (keys, accounts, volume used, shared-server settings) was not in the encrypted backup. It is now; after a restore the monitor rewrites each account's config and starts the services (the server binaries themselves are installed again from the Snell tab).
+- **Load**: every pass and every page load ran 2-3 commands per account. A pass is now one `systemctl show` for all accounts and one `ss` for all ports; the page load uses one `ss`.
+
+## v1.9.10 — install every Snell version side by side
+### Added
+- **"All (v1-v5 side by side)"** in the Snell install selector: installs v5.0.1 (the default server), v4.1.1 and open-snell v3.0.1 (it serves v1, v2 and v3) one after the other; a failing download does not stop the others and every step is listed. A row of ✅/▫️ marks shows which versions have a server binary of their own (v1-v3 share one). Every key then runs the server of its own version next to the others. v6 is left out of "all" because its release has to be typed in.
+- Run for real in the build sandbox: the open-snell v3.0.1 download, unpack and install worked; the Surge download failed there only because that host is blocked in the sandbox, and the run went on as designed.
+
+## v1.9.9 — warning when a key's Snell version has no binary of its own
+### Added
+- The key list shows ⚠️ when the binary of the key's version is not installed: the account then runs on the default server (v5) instead of a server of its own version (v1-v3 need the open-snell install, v4 needs the v4 install). Field report that led to it: v3 (open-snell) worked completely with Clash/CK Client, a v4 account on the official server was closed by the server ("PSK, obfs or version does not match") — the panel's PSK path is the same for both, so the v4 failure points to the version/binary pairing or the client's v4 handshake, not to the panel's configuration.
+
 ## v1.9.8 — Snell ports can no longer collide
 ### Fixed
 - The shared Snell server, the keys and the accounts each run as their own process on their own port, so they did not interfere while running, but the port checks were one-sided: the shared server could be switched onto a port a key already uses, and the SSH/Dropbear/TLS port settings did not know the Snell ports (a stopped account that is over quota keeps its port reserved). All Snell ports (shared server while enabled, keys, accounts) are now reserved against each other, against SSH/Dropbear/game/TLS port changes and against UDPGW. Unit-tested.
