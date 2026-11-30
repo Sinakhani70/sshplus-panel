@@ -1043,6 +1043,20 @@ class SnellAccounts(unittest.TestCase):
         self.assertIn("psk=" + a["psk"], app.snell_acct_file("ali", "line", "h")[0]); self.assertIsNone(app.snell_acct_file("nobody", "clash", "h"))
         self.assertIn("server: SERVER_IP", app.snell_clash_yaml(a, "bad host!"))
 
+    def test_every_format_and_version_override(self):
+        app.snell_key_add({"obfs": "tls", "ver": "5"}); app.snell_acct_save({"u": "ali", "key": "k1"}); a = app.snell_accts()[0]
+        want = {"clash": ("ck-ali.yaml", "version: 5"), "stash": ("ck-ali-stash.yaml", "(Stash)"), "surge": ("ck-ali-surge.conf", "[Proxy Group]"),
+                "loon": ("ck-ali-loon.conf", "= Snell,203.0.113.5,%d,psk=%s,version=5,obfs-name=tls" % (a["port"], a["psk"])),
+                "line": ("ck-ali.txt", "CK-ali = snell, 203.0.113.5"), "text": ("ck-ali.txt", "PSK    : " + a["psk"]), "json": ("ck-ali.json", '"psk": "%s"' % a["psk"])}
+        for fmt, (fn, frag) in want.items():
+            t, name = app.snell_acct_file("ali", fmt, "203.0.113.5"); self.assertEqual(name, fn, fmt); self.assertIn(frag, t, fmt); self.assertIn(a["psk"], t, fmt)
+        self.assertEqual(json.loads(app.snell_acct_file("ali", "json", "h")[0])["version"], 5)
+        for fmt, frag in (("clash", "version: 3"), ("surge", "version=3"), ("loon", "version=3"), ("line", "version=3"), ("text", "Version: 3"), ("json", '"version": 3')):
+            self.assertIn(frag, app.snell_acct_file("ali", fmt, "h", "3")[0], fmt)
+        self.assertIn("version: 5", app.snell_acct_file("ali", "clash", "h", "9")[0])               # an invalid override is ignored
+        self.assertIsNone(app.snell_acct_file("ali", "xml", "h"))
+        self.assertIn("obfs=tls, obfs-host=", app.snell_acct_file("ali", "surge", "h")[0])
+
     def test_over_quota_or_expired(self):
         a = {"name": "x", "port": 21001, "psk": "a" * 32, "q": 1.0, "exp": 0, "lim": 1, "used": 0}
         self.assertFalse(app.snell_acct_over(a)); a["used"] = 1073741824; self.assertTrue(app.snell_acct_over(a))

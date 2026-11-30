@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.9.4 — Snell file formats and a client-version switch
+### Added
+- **Snell downloads in 7 formats** (Snell tab: choose format and version, then ⬇ on the account): Clash / Mihomo `.yaml`, Stash `.yaml` (same YAML), Surge `.conf` (also read by Shadowrocket), Loon, Surge line `.txt`, plain details `.txt` (host, port, PSK, version, obfs) and JSON.
+- **"version" selector for the downloaded file** (key's version, or 3 / 4 / 5): to test a client that speaks an older Snell protocol against the same server without changing the key.
+### Not verified (read this)
+- The Loon line and the Shadowrocket route (it is told to read the Surge-style `.conf`) are written from memory, not from the clients' documentation. **Quantumult X is left out on purpose**: I do not know it to support Snell, and a made-up format would only fail silently. No `snell://` link either, for the same reason.
+- Clash/Mihomo and Stash support for Snell v4/v5 depends on the core version.
+
 ## v1.9.3 — Snell account editor and Clash file
 ### Added
 - **Snell account editor** (replaces the three prompts): one dialog with the key (move the account to another free key: new port and PSK, the old key returns to the pool), volume, simultaneous IPs, renewal in days, "no expiry" and "reset used traffic".

@@ -354,6 +354,9 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
       </div>
       <div id="snellKeys" style="font-size:.78rem"></div>
     </div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
+      <select id="snFmt" style="width:auto"><option value="clash">Clash / Mihomo (.yaml)</option><option value="stash">Stash (.yaml)</option><option value="surge">Surge / Shadowrocket (.conf)</option><option value="loon">Loon</option><option value="line">Surge line (.txt)</option><option value="text">Plain details (.txt)</option><option value="json">JSON</option></select>
+      <select id="snFver" style="width:auto"><option value="">version = key</option><option value="3">version 3</option><option value="4">version 4</option><option value="5">version 5</option></select></div>
     <div id="snellAccts" style="margin:.6rem 0;overflow-x:auto"></div>
     <a href="#" id="snellRegen" style="display:none;font-size:.74rem" onclick="snellRegen();return false">کلید جدید (PSK)</a>
   </div>
