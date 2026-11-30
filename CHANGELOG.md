@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.9.0 — Snell (opt-in)
+### Added
+- **Settings > Snell**: Surge's proxy protocol as a separate service next to the SSH ones (Game Profile and game accounts stay). "Install" downloads `snell-server` from Surge's own server (it is closed source and is not shipped here), "Enable" starts it as an unprivileged systemd service on a TCP port (>= 1024, default 20443, obfs off/http/tls, v5 or v4) and opens the port in ufw/firewalld (TCP+UDP; the provider's own firewall is up to the admin). The panel shows a ready-to-paste Surge-style client line and can make a new PSK. Nothing is installed or opened until the buttons are pressed; SSH, Dropbear and UDPGW are untouched.
+### Limits (read this)
+- One shared PSK for everybody: no per-user account, quota, expiry or device limit like the SSH accounts have. Clients: Surge, Shadowrocket, Stash, Loon; the Amnezia app and HTTP-Injector-style apps cannot use it.
+- Not tested against the real `snell-server` (the build sandbox cannot reach Surge's download server): the download URL pattern (`dl.nssurge.com/snell/snell-server-<v5.0.1|v4.1.1>-linux-<amd64|aarch64>.zip`), the release numbers, the config keys (`listen`, `psk`, `ipv6`, `obfs`), the `-c` flag and the client line come from community install scripts, not from Surge's documentation. Config/PSK/port rules are unit-tested. If the download or start fails the panel shows the exact error; whether Snell relays UDP (games) depends on the version and the client and is not verified.
+
 ## v1.8.10 — Connection limit: a reconnect is no longer cut
 ### Fixed
 - Since v1.8.1 an account over its device limit lost the **newest** IP. When a phone switches Wi-Fi <-> mobile data (or its IP changes) the old connection is dead but still open for a while, so the client's fresh reconnect was the one cut, again and again, and the client showed connection errors. Now a device whose connections have been silent for more than 45 s (`lastrcv` from `ss -ti`; Dropbear keepalive is 30 s) is cut first; if every device is alive the older device still stays and the newer one goes. Unit-tested (dead old connection, both alive, both silent).

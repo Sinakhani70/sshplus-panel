@@ -381,6 +381,121 @@ def game_sshd_apply(d):
   return 200,dict(game_state(),ok=1,reloaded=True)
 
 
+# ---------- Snell: Surge's proxy protocol (one shared PSK), opt-in. snell-server is closed source and may not be redistributed:
+# it is downloaded from Surge's own server when the admin presses "Install". SSH, Dropbear and UDPGW are not touched. ----------
+SNELLF="/etc/SSHPlus/snell.json"; SNELL_CONF="/etc/SSHPlus/snell-server.conf"; SNELL_BIN="/usr/local/bin/snell-server"
+SNELL_DEF_PORT=20443; SNELL_VERS=("5","4"); SNELL_OBFS=("off","http","tls")
+SNELLS={"run":False,"steps":[],"ok":None}; SNELLL=threading.Lock()
+SNELL_DL="https://dl.nssurge.com/snell/snell-server-%s-linux-%s.zip"          # %s = v5.0.1 style version, %s = amd64 | aarch64 (as used by the common install scripts; not verified against Surge's docs)
+SNELL_REL={"5":"v5.0.1","4":"v4.1.1"}                                           # exact releases to download per major version (not verified: change here if Surge moved them)
+SNELL_ARCH={"x86_64":"amd64","amd64":"amd64","aarch64":"aarch64","arm64":"aarch64"}
+SNELL_PSK_RE=re.compile(r"^[A-Za-z0-9]{16,64}\Z")
+
+def snell_cfg():
+  d=rjson(SNELLF,{}); psk=dec(d.get("psk",""))
+  return {"on":bool(d.get("on")),"port":to_port(d.get("port")) or SNELL_DEF_PORT,"psk":psk if SNELL_PSK_RE.match(psk) else "",
+          "obfs":d.get("obfs") if d.get("obfs") in SNELL_OBFS else "off","ver":d.get("ver") if d.get("ver") in SNELL_VERS else "5"}
+
+def snell_save(c): wjson(SNELLF,{"on":c["on"],"port":c["port"],"psk":enc(c["psk"]),"obfs":c["obfs"],"ver":c["ver"]})
+
+def snell_conf_text(c):
+  t="[snell-server]\nlisten = 0.0.0.0:%d\npsk = %s\nipv6 = false\n"%(c["port"],c["psk"])
+  if c["obfs"]!="off": t+="obfs = %s\n"%c["obfs"]
+  return t
+
+def snell_client_line(c,host):
+  # Surge-style proxy line (Surge / Shadowrocket / Stash / Loon accept this shape)
+  return "CK-Snell = snell, %s, %d, psk=%s, version=%s%s"%(host,c["port"],c["psk"],c["ver"],(", obfs=%s"%c["obfs"]) if c["obfs"]!="off" else "")
+
+def snell_write(c):
+  old=os.umask(0o027)
+  try: open(SNELL_CONF,"w").write(snell_conf_text(c))
+  finally: os.umask(old)
+  cmd(["chgrp","nogroup",SNELL_CONF]); os.chmod(SNELL_CONF,0o640)
+
+def snell_fw(port,add=True):
+  k=fw_kind()
+  if k=="ufw":
+    for pr in ("tcp","udp"): cmd(["ufw"]+([] if add else ["delete"])+["allow",f"{port}/{pr}"])
+  elif k=="firewalld":
+    for pr in ("tcp","udp"):
+      o="--add-port=%d/%s"%(port,pr) if add else "--remove-port=%d/%s"%(port,pr)
+      cmd(["firewall-cmd","--permanent",o]); cmd(["firewall-cmd",o])
+  return k
+
+def snell_state(host=""):
+  c=snell_cfg(); h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else ""
+  with SNELLL: job=json.loads(json.dumps(SNELLS))
+  up=cmd(["systemctl","is-active","sshplus-snell"])[0]==0
+  return {"installed":os.path.exists(SNELL_BIN),"on":c["on"],"up":up,"port":c["port"],"obfs":c["obfs"],"ver":c["ver"],"psk":c["psk"],"fw":fw_kind(),"job":job,
+          "line":snell_client_line(c,h or pub_ip()[0] or "SERVER_IP") if c["psk"] else ""}
+
+def snell_install_job(ver):
+  def step(label,ok,txt=""):
+    with SNELLL: SNELLS["steps"].append({"t":label,"ok":ok,"x":txt[-300:]})
+  def run(label,c,t=300):
+    try: r=subprocess.run(c,capture_output=True,text=True,timeout=t,env=dict(ENV,DEBIAN_FRONTEND="noninteractive")); ok=r.returncode==0; out=r.stdout+r.stderr
+    except Exception as e: ok=False; out=str(e)
+    step(label,ok,out); return ok
+  try:
+    arch=SNELL_ARCH.get(cmd(["uname","-m"])[1])
+    if not arch: step("unsupported CPU: "+cmd(["uname","-m"])[1],False); return
+    if not shutil.which("unzip",path=ENV["PATH"]) and not run("install unzip",["apt-get","install","-y","-qq","unzip"]): return
+    import tempfile
+    tmp=tempfile.mkdtemp(prefix="snell")
+    try:
+      z=tmp+"/s.zip"
+      if not run("download snell-server "+SNELL_REL[ver]+" ("+arch+")",["curl","-fsSL","--max-time","120","-o",z,SNELL_DL%(SNELL_REL[ver],arch)]): return
+      if not run("unpack",["unzip","-o","-q",z,"-d",tmp]): return
+      src=tmp+"/snell-server"
+      if not os.path.exists(src): step("snell-server is not inside the archive",False); return
+      os.chmod(src,0o755); shutil.copy(src,SNELL_BIN+".new"); os.replace(SNELL_BIN+".new",SNELL_BIN)
+    finally: shutil.rmtree(tmp,ignore_errors=True)
+    step("snell-server installed at "+SNELL_BIN,True)
+  finally:
+    with SNELLL: SNELLS["run"]=False; SNELLS["ok"]=bool(SNELLS["steps"]) and all(s["ok"] for s in SNELLS["steps"])
+
+def snell_install(d):
+  ver=str(d.get("ver","")) if str(d.get("ver","")) in SNELL_VERS else "5"
+  with SNELLL:
+    if SNELLS["run"]: return 200,{"ok":1,"running":True}
+    SNELLS.update(run=True,steps=[],ok=None)
+  c=snell_cfg(); c["ver"]=ver; snell_save(c)
+  threading.Thread(target=snell_install_job,args=(ver,),daemon=True).start()
+  return 200,{"ok":1}
+
+def snell_port_taken(pt):
+  pc=rjson(PORTS,{})
+  return pt in {22,2053}|set(sshd_ports())|{to_port(x) for k in ("db","tdb","gdb") for x in pc.get(k,[])}|set(tls_taken())
+
+def snell_toggle(d):
+  c=snell_cfg()
+  if not d.get("on"):
+    cmd(["systemctl","disable","--now","sshplus-snell"],60)
+    if c["on"]: snell_fw(c["port"],False)
+    c["on"]=False; snell_save(c); return 200,dict(snell_state(),ok=1)
+  if not os.path.exists(SNELL_BIN): return 400,{"ok":0,"msg":"snell-server is not installed (press Install first)"}
+  pt=to_port(d.get("port")) or c["port"]
+  if pt<1024 or snell_port_taken(pt): return 400,{"ok":0,"msg":"Port must be 1024 or higher and not used by SSH/Dropbear/TLS/panel"}
+  ob=str(d.get("obfs",c["obfs"]))
+  if ob not in SNELL_OBFS: return 400,{"ok":0,"msg":"Invalid obfs"}
+  if pt!=c["port"] and c["on"]: snell_fw(c["port"],False)
+  c.update(port=pt,obfs=ob)
+  if not c["psk"]: c["psk"]=secrets.token_hex(16)
+  c["on"]=True; snell_save(c); snell_write(c); snell_fw(pt,True)
+  cmd(["systemctl","enable","sshplus-snell"]); cmd(["systemctl","restart","sshplus-snell"],60); time.sleep(2)
+  if cmd(["systemctl","is-active","sshplus-snell"])[0]!=0:
+    _,j,_=cmd(["journalctl","-u","sshplus-snell","-n","6","--no-pager","-o","cat"])
+    return 500,dict(snell_state(),ok=0,msg="Snell did not start: "+j[-250:])
+  return 200,dict(snell_state(),ok=1)
+
+def snell_regen():
+  c=snell_cfg()
+  if not c["on"]: return 400,{"ok":0,"msg":"Enable Snell first"}
+  c["psk"]=secrets.token_hex(16); snell_save(c); snell_write(c); cmd(["systemctl","restart","sshplus-snell"],60)
+  return 200,dict(snell_state(),ok=1)
+
+
 # ---------- Network monitor: ping / jitter / loss from this server to chosen targets, plus per-session TCP stats ----------
 NETMON_CF="/etc/SSHPlus/netmon.json"; NETMON_HIST="/etc/SSHPlus/netmon_hist.json"; NM_KEEP=720            # 12 h at one sample per minute and target
 NM={"s":{},"n":0}; NML=threading.Lock()
@@ -2451,6 +2566,7 @@ class H(BaseHTTPRequestHandler):
         s.js({"ssh":ssh_uris(x),"sshb":ssh_uris(x,True),"plain_sub":bool(rjson(CFG,{}).get("plain_sub")),"tlsinfo":tls_manual_text(x)}); return
       if p=="/api/allow": s.js({"list":rjson(CFG,{}).get("allow") or [],"me":s.client_address[0]}); return
       if p=="/api/game": s.js(game_state()); return
+      if p=="/api/snell": s.js(snell_state(s.headers.get("Host","").split(":")[0])); return
       if p=="/api/netmon": s.js(netmon_state()); return
       if p=="/api/netmon/sessions": s.js(net_sessions()); return
       if p=="/api/netmon/udp": s.js(udp_flows()); return
@@ -2522,6 +2638,9 @@ class H(BaseHTTPRequestHandler):
       elif p=="/api/netmon/save": c,r=netmon_save(d); s.js(r,c)
       elif p=="/api/netmon/capture": c,r=udp_capture(d.get("secs",8)); s.js(r,c)
       elif p=="/api/game": c,r=game_apply(bool(d.get("on"))); s.js(r,c)
+      elif p=="/api/snell/install": c,r=snell_install(d); s.js(r,c)
+      elif p=="/api/snell": c,r=snell_toggle(d); s.js(r,c)
+      elif p=="/api/snell/regen": c,r=snell_regen(); s.js(r,c)
       elif p=="/api/game/sshd": c,r=game_sshd_apply(d); s.js(r,c)
       elif p=="/api/bbr" and rjson(GAMEF,{}).get("on"): s.js({"ok":0,"msg":"Game Profile controls BBR and the queue discipline; turn it off first"},400)
       elif p=="/api/bbr":
