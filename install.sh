@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-#  SSH Plus Panel v1.8.9  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
+#  SSH Plus Panel v1.8.10  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
 #                            + Tunnel (SSH tun to an exit server, one-click)
 #                            + SSH over TLS (stunnel, domain + Let's Encrypt from the panel)
 #  Target: Ubuntu 22.04 / 24.04 (fresh server), run as root.
@@ -15,7 +15,7 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="1.8.9"
+VERSION="1.8.10"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
@@ -919,11 +919,25 @@ def limit_groups(pids,sip):
   for p in pids: g.setdefault(("ip",sip[p]) if sip.get(p) else ("s",p),[]).append(p)
   return g
 
-def limit_victims(pids,ulim,sip,start):
+STALE_MS=45000                                   # Dropbear keepalive is 30 s: a live client has sent something within that time
+def ss_idle():
+  # pid -> milliseconds since the last packet arrived from the client (`lastrcv` of ss -ti)
+  rc,o,_=cmd(["ss","-tinpH","state","established"],10); m={}; pids=[]
+  for l in (o.splitlines() if rc==0 else []):
+    if l[:1] not in (" ","\t"): pids=[int(x) for x in re.findall(r"pid=(\d+)",l)]; continue
+    r=re.search(r"\blastrcv:(\d+)",l)
+    if r:
+      for p in pids: m.setdefault(p,int(r.group(1)))
+  return m
+
+def limit_victims(pids,ulim,sip,start,idle=None):
   # which sessions of ONE account must go: keep the `ulim` oldest devices untouched, cut every session of the newer ones.
+  # A device whose connections are all silent (client switched Wi-Fi/mobile data: the old connection is dead but not closed yet) goes first,
+  # so the fresh reconnect of the same person is never the one that gets cut.
   # Returns (pids to kill, client IPs that were turned away)
-  g=limit_groups(pids,sip)
-  order=sorted(g.items(),key=lambda kv:(min(start.get(p,1<<62) for p in kv[1]),min(kv[1])))
+  g=limit_groups(pids,sip); idle=idle or {}
+  stale=lambda ps:all(idle.get(p,0)>STALE_MS for p in ps)
+  order=sorted(g.items(),key=lambda kv:(stale(kv[1]),min(start.get(p,1<<62) for p in kv[1]),min(kv[1])))
   drop=order[max(1,int(ulim)):]
   return [p for _,ps in drop for p in ps],[k[1] for k,_ in drop if k[0]=="ip"]
 
@@ -2135,7 +2149,7 @@ def mon():
           sp=sessions.get(u,[])
           if len(sp)>1 and len(limit_groups(sp,SIP))>ulim:
             # over the limit: the devices (client IPs) that were there first keep working, the newer ones are cut
-            vic,dips=limit_victims(sp,ulim,SIP,{p:pid_start(p) for p in sp})
+            vic,dips=limit_victims(sp,ulim,SIP,{p:pid_start(p) for p in sp},ss_idle())
             for p in vic: kill_pid(p)
             for ip in (dips or ["?"]): DROP.setdefault(u,{})[ip]=time.time()
         if ch: wjson(META,meta)

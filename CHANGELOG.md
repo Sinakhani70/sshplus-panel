@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.8.10 — Connection limit: a reconnect is no longer cut
+### Fixed
+- Since v1.8.1 an account over its device limit lost the **newest** IP. When a phone switches Wi-Fi <-> mobile data (or its IP changes) the old connection is dead but still open for a while, so the client's fresh reconnect was the one cut, again and again, and the client showed connection errors. Now a device whose connections have been silent for more than 45 s (`lastrcv` from `ss -ti`; Dropbear keepalive is 30 s) is cut first; if every device is alive the older device still stays and the newer one goes. Unit-tested (dead old connection, both alive, both silent).
+
 ## v1.8.9 — UDP capture without conntrack
 ### Added
 - **"Record 8 s of UDP traffic"** (Network monitor): the live UDP flow table of v1.8.8 needs the kernel's connection tracking, which many servers do not load (no NAT, so `/proc/net/nf_conntrack` does not exist) and the table then stayed empty. The new button records the UDP packets that cross the server for 8 seconds with a plain packet socket (no extra package, headers only, never the content) and counts, per far end, packets out and packets back, so "the game server does not answer" is a visible `0 back`; DNS is counted separately (DNS with no answer is called out). When the connection-tracking table is missing the page now says so and points to the button. Checked in the lab with the real badvpn-udpgw: an answering destination (6 out / 6 back) and a silent one (4 out / 0 back) are told apart; frame parsing is unit-tested for Ethernet and tunnel-style (raw IP) interfaces, fragments, TCP and forwarded packets.

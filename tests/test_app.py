@@ -571,6 +571,26 @@ class ConnectionLimit(unittest.TestCase):
         self.assertEqual((vic, dips), ([3], ["4.4.4.4"]))
         vic, dips = app.limit_victims([1, 2], 1, {1: "", 2: ""}, {1: 10, 2: 20}); self.assertEqual((vic, dips), ([2], []))
 
+    def test_dead_old_connection_goes_before_the_fresh_reconnect(self):
+        # the phone moved from Wi-Fi to mobile data: the old connection is silent but still open, the new one is the same person
+        sip = {1: "1.1.1.1", 2: "2.2.2.2"}; start = {1: 10, 2: 500}
+        self.assertEqual(app.limit_victims([1, 2], 1, sip, start), ([2], ["2.2.2.2"]))                    # without idle data: newest goes
+        vic, dips = app.limit_victims([1, 2], 1, sip, start, {1: 120000, 2: 300})
+        self.assertEqual((vic, dips), ([1], ["1.1.1.1"]))
+        self.assertEqual(app.limit_victims([1, 2], 1, sip, start, {1: 20000, 2: 300})[0], [2])             # both alive: the older device stays
+        self.assertEqual(app.limit_victims([1, 2], 1, sip, start, {1: 90000, 2: 90000})[0], [2])           # both silent: back to age order
+
+    def test_ss_idle_parse(self):
+        out = ('0 0 10.0.0.1:442 203.0.113.7:50111 users:(("dropbear",pid=1871,fd=3))\n'
+               '\t cubic rtt:40/5 lastsnd:100 lastrcv:61000 lastack:100\n'
+               '0 0 10.0.0.1:442 198.51.100.2:4000 users:(("dropbear",pid=1900,fd=3))\n'
+               '\t cubic rtt:40/5 lastsnd:100 lastrcv:250 lastack:100\n')
+        keep = app.cmd
+        try:
+            app.cmd = lambda c, *a, **k: (0, out, ""); m = app.ss_idle()
+        finally: app.cmd = keep
+        self.assertEqual(m, {1871: 61000, 1900: 250})
+
     def test_limit_is_never_below_one(self):
         self.assertEqual(app.limit_victims([1, 2], 0, {1: "a", 2: "b"}, {1: 1, 2: 2}), ([2], ["b"]))
 
