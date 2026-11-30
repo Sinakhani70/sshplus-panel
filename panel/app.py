@@ -599,7 +599,7 @@ def snell_acct_row(a,host):
 
 def snell_acct_save(d):
   n=str(d.get("u","")).strip(); edit=bool(d.get("edit")); accts=snell_accts(); a=next((x for x in accts if x["name"]==n),None); c=snell_cfg()
-  if not os.path.exists(SNELL_BIN): return 400,{"ok":0,"msg":"snell-server is not installed (Settings > Snell > Install)"}
+  if not os.path.exists(SNELL_BIN): return 400,{"ok":0,"msg":"snell-server is not installed (Snell tab > Install)"}
   if edit and not a: return 404,{"ok":0,"msg":"Not found"}
   if not edit:
     if not SNELL_NAME_RE.match(n): return 400,{"ok":0,"msg":"Name: letters, digits, _ and - (starts with a letter, max 24)"}

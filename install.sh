@@ -1404,7 +1404,7 @@ def snell_acct_row(a,host):
 
 def snell_acct_save(d):
   n=str(d.get("u","")).strip(); edit=bool(d.get("edit")); accts=snell_accts(); a=next((x for x in accts if x["name"]==n),None); c=snell_cfg()
-  if not os.path.exists(SNELL_BIN): return 400,{"ok":0,"msg":"snell-server is not installed (Settings > Snell > Install)"}
+  if not os.path.exists(SNELL_BIN): return 400,{"ok":0,"msg":"snell-server is not installed (Snell tab > Install)"}
   if edit and not a: return 404,{"ok":0,"msg":"Not found"}
   if not edit:
     if not SNELL_NAME_RE.match(n): return 400,{"ok":0,"msg":"Name: letters, digits, _ and - (starts with a letter, max 24)"}
@@ -3754,6 +3754,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <button id="bTabT" class="tab-btn" onclick="swTab('t')">🌐 تانل</button>
   <button id="bTabL" class="tab-btn" onclick="swTab('l')">🔒 TLS و دامنه</button>
   <button id="bTabH" class="tab-btn" onclick="swTab('h')">📈 آمار</button>
+  <button id="bTabN" class="tab-btn" onclick="swTab('n')">🐚 Snell</button>
   <button id="bTabS" class="tab-btn" onclick="swTab('s')">⚙️ تنظیمات سرور</button>
 </div>
 
@@ -3819,23 +3820,6 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
 </div>
 
 <div id="secT" class="hid">
-  <div class="card" id="snellCard">
-    <h3 style="margin-bottom:.6rem;color:var(--pr)">🐚 Snell (پروتکل Surge)</h3>
-    <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">یک پراکسی جدا از SSH با یک کلید مشترک (PSK) برای همه. حساب جدا، حجم و تاریخ انقضا برای هر کاربر ندارد. کلاینت لازم دارد: Surge، Shadowrocket، Stash یا Loon (Amnezia/HTTP Injector با آن کار نمی‌کنند). فایل snell-server بسته‌متن است و موقع نصب از سرور خود Surge دانلود می‌شود. به SSH و Dropbear دست نمی‌زند.</div>
-    <div id="snellStatus" style="font-size:.8rem;line-height:1.9;margin-bottom:.5rem"></div>
-    <div id="snellJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
-    <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.6rem">
-      <select id="snellVer" style="width:5.5rem"><option value="5">v5</option><option value="4">v4</option></select>
-      <button class="btn btn-s" id="snellInst" onclick="snellInstall()">نصب Snell</button>
-      <input id="snellPort" type="number" min="1024" max="65535" style="width:6rem" placeholder="TCP port">
-      <select id="snellObfs" style="width:5.5rem"><option value="off">obfs off</option><option value="http">http</option><option value="tls">tls</option></select>
-      <button class="btn btn-s" id="snellTog" onclick="snellToggle()">فعال‌سازی</button>
-    </div>
-    <pre id="snellLine" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;user-select:all"></pre>
-    <div id="snellAccts" style="margin:.6rem 0;overflow-x:auto"></div>
-    <a href="#" id="snellRegen" style="display:none;font-size:.74rem" onclick="snellRegen();return false">کلید جدید (PSK)</a>
-  </div>
-
   <div class="g2">
     <div class="card">
       <h3 style="margin-bottom:.7rem;color:var(--pr)">🌐 وضعیت تانل</h3>
@@ -3977,6 +3961,25 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
     <div style="font-size:.72rem;color:var(--mu);margin-top:.3rem">آبی: CPU · نارنجی: RAM</div></div>
   <div class="card"><h3 style="margin-bottom:.4rem;color:var(--pr)">📊 مصرف روزانه‌ی کل (۱۴ روز)</h3><canvas id="cDay" style="width:100%;display:block"></canvas></div>
   <div class="card" style="overflow-x:auto"><h3 style="margin-bottom:.4rem;color:var(--pr)">🏆 پرمصرف‌ترین کاربران (۷ روز)</h3><div id="hTop"></div></div>
+</div>
+
+<div id="secN" class="hid">
+  <div class="card" id="snellCard">
+    <h3 style="margin-bottom:.6rem;color:var(--pr)">🐚 Snell (پروتکل Surge)</h3>
+    <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">یک پراکسی جدا از SSH با یک کلید مشترک (PSK) برای همه. حساب جدا، حجم و تاریخ انقضا برای هر کاربر ندارد. کلاینت لازم دارد: Surge، Shadowrocket، Stash یا Loon (Amnezia/HTTP Injector با آن کار نمی‌کنند). فایل snell-server بسته‌متن است و موقع نصب از سرور خود Surge دانلود می‌شود. به SSH و Dropbear دست نمی‌زند.</div>
+    <div id="snellStatus" style="font-size:.8rem;line-height:1.9;margin-bottom:.5rem"></div>
+    <div id="snellJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.6rem">
+      <select id="snellVer" style="width:5.5rem"><option value="5">v5</option><option value="4">v4</option></select>
+      <button class="btn btn-s" id="snellInst" onclick="snellInstall()">نصب Snell</button>
+      <input id="snellPort" type="number" min="1024" max="65535" style="width:6rem" placeholder="TCP port">
+      <select id="snellObfs" style="width:5.5rem"><option value="off">obfs off</option><option value="http">http</option><option value="tls">tls</option></select>
+      <button class="btn btn-s" id="snellTog" onclick="snellToggle()">فعال‌سازی</button>
+    </div>
+    <pre id="snellLine" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;user-select:all"></pre>
+    <div id="snellAccts" style="margin:.6rem 0;overflow-x:auto"></div>
+    <a href="#" id="snellRegen" style="display:none;font-size:.74rem" onclick="snellRegen();return false">کلید جدید (PSK)</a>
+  </div>
 </div>
 
 <div id="secS" class="hid">
@@ -4159,7 +4162,7 @@ function setLang(l,init){
   if(l==="en"){trTree(document.body); MO.observe(document.body,MOopt)} else revert();
   document.querySelectorAll(".langBtn").forEach(b=>b.textContent=l==="en"?"FA":"EN");
   if(!init&&tok&&$("lBox").classList.contains("hid")){
-    load(1); if(!$("secT").classList.contains("hid")) loadTun(); if(!$("secL").classList.contains("hid")) loadTls(true); if(!$("secH").classList.contains("hid")){loadHist();loadNet();loadUdp()} if(!$("secS").classList.contains("hid")){loadCert();loadTg()}
+    load(1); if(!$("secT").classList.contains("hid")) loadTun(); if(!$("secL").classList.contains("hid")) loadTls(true); if(!$("secH").classList.contains("hid")){loadHist();loadNet();loadUdp()} if(!$("secN").classList.contains("hid")) loadSnell(); if(!$("secS").classList.contains("hid")){loadCert();loadTg()}
   }
 }
 function toggleLang(){setLang(LANG==="en"?"fa":"en")}
@@ -4170,11 +4173,12 @@ function lsSet(k,v){try{localStorage.setItem(k,v)}catch(e){}}
 function lsDel(k){try{localStorage.removeItem(k)}catch(e){}}
 let stLast={}, tok=lsGet("tok")||"", ul=[], pCfg={ssh:22,ssh2:0,db:[]}, bv={}, bbrOn=false, lastSig="", tlsB={}, tlsS={};
 function swTab(t){
-  const T={u:"secU",t:"secT",l:"secL",h:"secH",s:"secS"}, B={u:"bTabU",t:"bTabT",l:"bTabL",h:"bTabH",s:"bTabS"};
+  const T={u:"secU",t:"secT",l:"secL",h:"secH",n:"secN",s:"secS"}, B={u:"bTabU",t:"bTabT",l:"bTabL",h:"bTabH",n:"bTabN",s:"bTabS"};
   Object.keys(T).forEach(k=>{$(T[k]).classList.toggle("hid",k!==t); $(B[k]).classList.toggle("act",k===t)});
   if(t==="t") loadTun();
   if(t==="l") loadTls(true);
   if(t==="h"){loadHist();loadNet();loadUdp()}
+  if(t==="n") loadSnell();
   if(t==="s"){loadCert();loadTg()}
 }
 function srvName(v){return v==="B"?"S2":"S1"}
@@ -4332,7 +4336,7 @@ async function saveUser(edit){
               :{edit:0,u:$("nu").value,pw:$("npw").value,pt:$("npt").value,en:$("nen").value,tm:$("nex").value==="B"?"tunnel":"direct",cx:$("ncx").value,q:$("nq").value,l:$("nl").value,d:$("nd").value};
   if(!edit&&b.cx==="snell"){
     const r=await api("/api/snell/acct","POST",{u:b.u,q:b.q,l:b.l,d:b.d});
-    if(r.ok){$("nu").value="";load(0);loadSnell();alert(L("اکانت Snell ساخته شد؛ خط اتصال در تنظیمات ← Snell است.","Snell account created; its client line is in Settings > Snell."))} else alert(r.msg||"Error"); return}
+    if(r.ok){$("nu").value="";load(0);loadSnell();alert(L("اکانت Snell ساخته شد؛ خط اتصال در تب Snell است.","Snell account created; its client line is in the Snell tab."))} else alert(r.msg||"Error"); return}
   const r=await api("/api/user/save","POST",b);
   if(r.ok){$("eBox").classList.add("hid");$("nu").value="";$("npw").value="";load(0); if(r.warn==="tls_off") alert(L("حساب ذخیره شد، ولی SSH روی TLS هنوز روشن نیست (تب «TLS و دامنه»).","Account saved, but SSH over TLS is not switched on yet (TLS & Domain tab)."))}else alert(r.msg||"Error");
 }
@@ -4495,7 +4499,7 @@ async function saveAllow(){
   const r=await api("/api/allow","POST",{list:$("alwList").value});
   alert(r.ok?(r.list.length?L("ذخیره شد. فقط این آدرس‌ها به پنل می‌رسند.","Saved. Only these addresses can reach the panel."):L("ذخیره شد: همه‌ی آدرس‌ها مجازند.","Saved: every address is allowed.")):(r.msg||"Error")); loadAllow()
 }
-async function loadCert(){loadAllow(); loadGame(); loadSnell(); const d=await api("/api/cert"); $("plainSub").checked=!!d.plain_sub; $("certInfo").innerText=(d.https?"HTTPS: ON":L("HTTPS: OFF (HTTP ساده)","HTTPS: OFF (plain HTTP)"))+"\n"+(d.info||"")}
+async function loadCert(){loadAllow(); loadGame(); const d=await api("/api/cert"); $("plainSub").checked=!!d.plain_sub; $("certInfo").innerText=(d.https?"HTTPS: ON":L("HTTPS: OFF (HTTP ساده)","HTTPS: OFF (plain HTTP)"))+"\n"+(d.info||"")}
 async function saveCert(){
   const dom=$("tlsUpDom").value.trim();
   const r=await api("/api/cert","POST",{cert:$("certPem").value,key:$("certKey").value});
