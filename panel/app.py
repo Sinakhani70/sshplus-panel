@@ -429,7 +429,8 @@ def snell_state(host=""):
   up=cmd(["systemctl","is-active","sshplus-snell"])[0]==0
   return {"installed":os.path.exists(SNELL_BIN),"on":c["on"],"up":up,"port":c["port"],"obfs":c["obfs"],"ver":c["ver"],"psk":c["psk"],"fw":fw_kind(),"job":job,
           "line":snell_client_line(c,h or pub_ip()[0] or "SERVER_IP") if c["psk"] else "",
-          "accts":[snell_acct_row(a,h or pub_ip()[0] or "SERVER_IP") for a in snell_accts()],"kill_ok":SNELL_LIM["kill_ok"]}
+          "accts":[snell_acct_row(a,h or pub_ip()[0] or "SERVER_IP") for a in snell_accts()],
+          "keys":[{"id":k["id"],"port":k["port"],"obfs":k["obfs"],"ver":k["ver"],"acct":next((a["name"] for a in snell_accts() if a["key"]==k["id"]),"")} for k in snell_keys()],"kill_ok":SNELL_LIM["kill_ok"]}
 
 def snell_install_job(ver):
   def step(label,ok,txt=""):
@@ -511,11 +512,47 @@ def snell_accts():
     psk=dec(a.get("psk",""))
     if not SNELL_PSK_RE.match(psk) or not to_port(a.get("port")): continue
     out.append({"name":a["name"],"port":to_port(a["port"]),"psk":psk,"q":max(0.0,float(a.get("q",0) or 0)),"exp":int(a.get("exp",0) or 0),
-                "lim":max(1,int(a.get("lim",1) or 1)),"used":int(a.get("used",0) or 0)})
+                "lim":max(1,int(a.get("lim",1) or 1)),"used":int(a.get("used",0) or 0),"key":str(a.get("key","")),
+                "obfs":a.get("obfs") if a.get("obfs") in SNELL_OBFS else snell_cfg()["obfs"],"ver":a.get("ver") if a.get("ver") in SNELL_VERS else snell_cfg()["ver"]})
   return out
 
+# Keys: ready-made (port, PSK, obfs, version) sets the admin creates first; an account is then made on one free key.
+# One key serves exactly one account: Snell has no users, so the key's own process is what carries that account's volume, expiry and device limit.
+SNELL_KEY_RE=re.compile(r"^k[0-9]{1,4}\Z")
+def snell_keys():
+  out=[]
+  for k in rjson(SNELLF,{}).get("keys",[]):
+    if not isinstance(k,dict) or not SNELL_KEY_RE.match(str(k.get("id",""))): continue
+    psk=dec(k.get("psk",""))
+    if SNELL_PSK_RE.match(psk) and to_port(k.get("port")):
+      out.append({"id":k["id"],"port":to_port(k["port"]),"psk":psk,"obfs":k.get("obfs") if k.get("obfs") in SNELL_OBFS else "off","ver":k.get("ver") if k.get("ver") in SNELL_VERS else "5"})
+  return out
+
+def snell_keys_save(keys):
+  d=rjson(SNELLF,{}); d["keys"]=[{"id":k["id"],"port":k["port"],"psk":enc(k["psk"]),"obfs":k["obfs"],"ver":k["ver"]} for k in keys]; wjson(SNELLF,d)
+
+def snell_key_add(d):
+  if not os.path.exists(SNELL_BIN): return 400,{"ok":0,"msg":"snell-server is not installed (Snell tab > Install)"}
+  keys=snell_keys(); accts=snell_accts()
+  ob=str(d.get("obfs","off")); ver=str(d.get("ver","5"))
+  if ob not in SNELL_OBFS or ver not in SNELL_VERS: return 400,{"ok":0,"msg":"Invalid obfs or version"}
+  if len(keys)>=200: return 400,{"ok":0,"msg":"Too many keys"}
+  pt=to_port(d.get("port")) if str(d.get("port","")).strip() else snell_acct_free_port(accts,keys)
+  if not pt: return 400,{"ok":0,"msg":"No free port in 21000-21999" if not str(d.get("port","")).strip() else "Invalid port"}
+  if pt<1024 or snell_port_taken(pt) or pt==snell_cfg()["port"] or pt in {a["port"] for a in accts}|{k["port"] for k in keys} or pt in listen_ports():
+    return 400,{"ok":0,"msg":"Port must be 1024 or higher and not in use"}
+  n=1+max([int(k["id"][1:]) for k in keys]+[0])
+  keys.append({"id":"k%d"%n,"port":pt,"psk":secrets.token_hex(16),"obfs":ob,"ver":ver}); snell_keys_save(keys); snell_fw(pt,True)
+  return 200,{"ok":1,"id":"k%d"%n}
+
+def snell_key_del(d):
+  keys=snell_keys(); k=next((x for x in keys if x["id"]==str(d.get("id",""))),None)
+  if not k: return 404,{"ok":0,"msg":"Not found"}
+  if any(a["key"]==k["id"] for a in snell_accts()): return 400,{"ok":0,"msg":"This key belongs to an account: delete the account first"}
+  keys.remove(k); snell_keys_save(keys); snell_fw(k["port"],False); return 200,{"ok":1}
+
 def snell_accts_save(accts):
-  d=rjson(SNELLF,{}); d["accts"]=[{"name":a["name"],"port":a["port"],"psk":enc(a["psk"]),"q":a["q"],"exp":a["exp"],"lim":a["lim"],"used":a["used"]} for a in accts]
+  d=rjson(SNELLF,{}); d["accts"]=[{"name":a["name"],"port":a["port"],"psk":enc(a["psk"]),"q":a["q"],"exp":a["exp"],"lim":a["lim"],"used":a["used"],"key":a.get("key",""),"obfs":a["obfs"],"ver":a["ver"]} for a in accts]
   wjson(SNELLF,d)
 
 def snell_acct_over(a,today=None):
@@ -523,7 +560,7 @@ def snell_acct_over(a,today=None):
   return (a["q"]>0 and a["used"]>=int(a["q"]*1073741824)) or (a["exp"]>0 and a["exp"]<=today)
 
 def snell_acct_conf(a,c):
-  return snell_conf_text(dict(c,port=a["port"],psk=a["psk"]))
+  return snell_conf_text(dict(c,port=a["port"],psk=a["psk"],obfs=a["obfs"],ver=a["ver"]))
 
 def snell_acct_write(a,c):
   os.makedirs(SNELL_DIR,exist_ok=True); os.chmod(SNELL_DIR,0o750); cmd(["chgrp","nogroup",SNELL_DIR])
@@ -532,8 +569,8 @@ def snell_acct_write(a,c):
   finally: os.umask(old)
   cmd(["chgrp","nogroup",p]); os.chmod(p,0o640)
 
-def snell_acct_free_port(accts):
-  taken={a["port"] for a in accts}|set(listen_ports())
+def snell_acct_free_port(accts,keys=None):
+  taken={a["port"] for a in accts}|{k["port"] for k in (snell_keys() if keys is None else keys)}|set(listen_ports())
   for p in SNELL_PORTS:
     if p not in taken and not snell_port_taken(p) and p!=snell_cfg()["port"]: return p
   return 0
@@ -595,7 +632,7 @@ def snell_acct_row(a,host):
   ips=snell_client_ips(a["port"]) if a["used"] is not None else []
   left=max(0,a["exp"]-int(time.time()//86400)) if a["exp"] else 0
   return {"u":a["name"],"port":a["port"],"q":a["q"],"ugb":fmt_traffic(a["used"]),"exp":(datetime(1970,1,1)+timedelta(days=a["exp"])).strftime("%Y-%m-%d") if a["exp"] else "Never",
-          "dl":left,"lim":a["lim"],"ips":ips,"over":snell_acct_over(a),"line":snell_client_line(dict(snell_cfg(),port=a["port"],psk=a["psk"]),host).replace("CK-Snell","CK-"+a["name"],1)}
+          "dl":left,"lim":a["lim"],"ips":ips,"over":snell_acct_over(a),"key":a["key"],"line":snell_client_line(dict(snell_cfg(),port=a["port"],psk=a["psk"],obfs=a["obfs"],ver=a["ver"]),host).replace("CK-Snell","CK-"+a["name"],1)}
 
 def snell_acct_save(d):
   n=str(d.get("u","")).strip(); edit=bool(d.get("edit")); accts=snell_accts(); a=next((x for x in accts if x["name"]==n),None); c=snell_cfg()
@@ -604,9 +641,16 @@ def snell_acct_save(d):
   if not edit:
     if not SNELL_NAME_RE.match(n): return 400,{"ok":0,"msg":"Name: letters, digits, _ and - (starts with a letter, max 24)"}
     if a: return 400,{"ok":0,"msg":"An account with this name exists"}
-    pt=snell_acct_free_port(accts)
-    if not pt: return 400,{"ok":0,"msg":"No free port in 21000-21999"}
-    a={"name":n,"port":pt,"psk":secrets.token_hex(16),"q":0.0,"exp":0,"lim":1,"used":0}; accts.append(a)
+    kid=str(d.get("key","")); keys=snell_keys()
+    if kid:
+      k=next((x for x in keys if x["id"]==kid),None)
+      if not k: return 400,{"ok":0,"msg":"Key not found"}
+      if any(x["key"]==kid for x in accts): return 400,{"ok":0,"msg":"This key already has an account; choose a free key"}
+    else:                                                                    # no key chosen: make a fresh one with the default settings
+      rc,r=snell_key_add({"obfs":snell_cfg()["obfs"],"ver":snell_cfg()["ver"]})
+      if rc!=200: return rc,r
+      k=next(x for x in snell_keys() if x["id"]==r["id"])
+    a={"name":n,"port":k["port"],"psk":k["psk"],"q":0.0,"exp":0,"lim":1,"used":0,"key":k["id"],"obfs":k["obfs"],"ver":k["ver"]}; accts.append(a)
   try:
     if str(d.get("q","")).strip()!="": a["q"]=min(max(float(d["q"]),0.0),100000.0)
     if str(d.get("l","")).strip()!="": a["lim"]=min(max(int(float(d["l"])),1),50)
@@ -616,7 +660,7 @@ def snell_acct_save(d):
   if days>0: a["exp"]=int(time.time()//86400)+min(days,36500)
   if d.get("rst"): a["used"]=0; SNELL_LASTC.pop(n,None)
   snell_accts_save(accts); snell_acct_write(a,c)
-  if not edit: snell_fw(a["port"],True)
+  if not edit and not a["key"]: snell_fw(a["port"],True)
   if not snell_acct_over(a): cmd(["systemctl","restart" if edit else "start",SNELL_UNIT+n+".service"],60)
   else: cmd(["systemctl","stop",SNELL_UNIT+n+".service"])
   return 200,{"ok":1,"u":n}
@@ -624,7 +668,8 @@ def snell_acct_save(d):
 def snell_acct_del(d):
   n=str(d.get("u","")); accts=snell_accts(); a=next((x for x in accts if x["name"]==n),None)
   if not a: return 404,{"ok":0,"msg":"Not found"}
-  cmd(["systemctl","disable","--now",SNELL_UNIT+n+".service"],60); snell_fw(a["port"],False)
+  cmd(["systemctl","disable","--now",SNELL_UNIT+n+".service"],60)
+  if not a.get("key"): snell_fw(a["port"],False)                              # accounts made before keys existed own their port; a key keeps its (open) port for the next account
   try: os.remove("%s/%s.conf"%(SNELL_DIR,n))
   except OSError: pass
   accts.remove(a); snell_accts_save(accts); SNELL_LASTC.pop(n,None); SNELL_SEEN.pop(n,None)
@@ -2776,6 +2821,8 @@ class H(BaseHTTPRequestHandler):
       elif p=="/api/snell/install": c,r=snell_install(d); s.js(r,c)
       elif p=="/api/snell": c,r=snell_toggle(d); s.js(r,c)
       elif p=="/api/snell/regen": c,r=snell_regen(); s.js(r,c)
+      elif p=="/api/snell/key": c,r=snell_key_add(d); s.js(r,c)
+      elif p=="/api/snell/key/del": c,r=snell_key_del(d); s.js(r,c)
       elif p=="/api/snell/acct": c,r=snell_acct_save(d); s.js(r,c)
       elif p=="/api/snell/acct/del": c,r=snell_acct_del(d); s.js(r,c)
       elif p=="/api/game/sshd": c,r=game_sshd_apply(d); s.js(r,c)

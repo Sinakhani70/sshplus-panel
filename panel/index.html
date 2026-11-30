@@ -125,11 +125,13 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
       <button class="btn btn-s btn-e" onclick="delTpl()">🗑️</button>
     </div>
     <div class="row">
+      <div><label>نوع اکانت</label><select id="ntype" onchange="ntypeSw()"><option value="ssh">SSH</option><option value="snell">🐚 Snell</option></select></div>
+      <div id="nkeyBox" class="hid"><label>کلید Snell (آزاد)</label><select id="nkey"></select></div>
       <div><label>نام کاربری (انگلیسی)</label><input id="nu" placeholder="user1" autocapitalize="none"></div>
       <div><label>رمز عبور</label><input id="npw" placeholder="123456" autocapitalize="none"></div>
       <div><label><bdi dir="ltr">In</bdi> — به کدام سرور وصل شود</label><select id="nen" onchange="fillPorts()"><option value="A">سرور ۱ (این سرور)</option><option value="B">سرور ۲ (سرور تانل)</option></select></div>
       <div><label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="nex" onchange="fillPorts()"><option value="A">سرور ۱ (این سرور)</option><option value="B">سرور ۲ (سرور تانل)</option></select></div>
-      <div><label>نوع اتصال</label><select id="ncx" onchange="fillPorts()"><option value="both">معمولی + TLS</option><option value="normal">فقط معمولی</option><option value="tls">فقط TLS</option><option value="game">🎮 Game (پورت جدا)</option><option value="snell">🐚 Snell (پورت و کلید جدا)</option></select></div>
+      <div><label>نوع اتصال</label><select id="ncx" onchange="fillPorts()"><option value="both">معمولی + TLS</option><option value="normal">فقط معمولی</option><option value="tls">فقط TLS</option><option value="game">🎮 Game (پورت جدا)</option></select></div>
       <div><label>پورت پیشنهادی</label><select id="npt"></select></div>
       <div><label>حجم (GB | 0=نامحدود)</label><input id="nq" type="number" step="0.5" value="0" min="0"></div>
       <div><label>روز اعتبار</label><input id="nd" type="number" value="30" min="1"></div>
@@ -325,6 +327,18 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
       <button class="btn btn-s" id="snellTog" onclick="snellToggle()">فعال‌سازی</button>
     </div>
     <pre id="snellLine" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;user-select:all"></pre>
+    <div style="border-top:1px solid var(--bd);padding-top:.6rem;margin-top:.4rem">
+      <b style="font-size:.85rem">کلیدها (پورت + PSK)</b>
+      <div style="font-size:.74rem;color:var(--mu);line-height:1.8;margin:.3rem 0">هر کلید یک پورت و یک PSK جدا دارد و فقط به یک اکانت داده می‌شود (Snell کاربر ندارد؛ حجم و زمان هر اکانت از همین کلید شمرده می‌شود). اول کلید بساز، بعد هنگام ساخت کاربر یکی از کلیدهای آزاد را انتخاب کن.</div>
+      <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.4rem">
+        <input id="skPort" type="number" min="1024" max="65535" style="width:6.5rem" placeholder="Port (auto)">
+        <select id="skObfs" style="width:5.5rem"><option value="off">obfs off</option><option value="http">http</option><option value="tls">tls</option></select>
+        <select id="skVer" style="width:4.5rem"><option value="5">v5</option><option value="4">v4</option></select>
+        <input id="skCount" type="number" min="1" max="20" value="1" style="width:4rem" title="count">
+        <button class="btn btn-s" onclick="snellKeyAdd()">ساخت کلید</button>
+      </div>
+      <div id="snellKeys" style="font-size:.78rem"></div>
+    </div>
     <div id="snellAccts" style="margin:.6rem 0;overflow-x:auto"></div>
     <a href="#" id="snellRegen" style="display:none;font-size:.74rem" onclick="snellRegen();return false">کلید جدید (PSK)</a>
   </div>

@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.9.2 — Snell keys, and a type choice in the new-user form
+### Added
+- **Snell tab > Keys**: create any number of keys (each its own port, PSK, obfs and version; several at once, port optional). A key serves **one** account: Snell has no users, so the key's own process is what carries that account's volume, expiry and device limit. A key can be deleted while it is free; deleting an account returns its key to the pool.
+- **New-user form**: first choose the account type **SSH or Snell**; for Snell the SSH-only fields are hidden and a list of free keys appears. The account is created on the chosen key (volume, days and IP limit from the form).
+- Accounts made in v1.9.1 keep working unchanged (they own their port); an account created without a key still gets a fresh key automatically (API).
+### Not verified
+- Same as v1.9.0/1.9.1: not run against the real `snell-server` and a client. Several accounts cannot share one key by design (their traffic could not be told apart).
+
 ## v1.9.1 — Snell accounts (volume, expiry, device limit)
 ### Added
 - **New-user form: connection type "Snell"** creates a Snell account with its own port (21000-21999) and its own PSK, the volume (GB), days and simultaneous-IP fields of the form apply. Snell has no accounts of its own, so each account is a separate `snell-server` process (`sshplus-snell@<name>`, unprivileged, systemd IP accounting on): the panel counts its bytes every 10 s, **stops the process when the volume is used up or the date passes**, starts it again after a renewal/reset, and keeps the newest over-limit client addresses out (`ss -K`; the panel says so when the kernel cannot kill sockets selectively). The Snell tab lists the accounts (used / volume, expiry, IPs / limit), shows each client line, and edits (volume, limit, renew, reset usage) or deletes them. The shared single-PSK server of v1.9.0 stays as it was.
