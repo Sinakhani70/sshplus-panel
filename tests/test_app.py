@@ -936,6 +936,64 @@ class Translations(unittest.TestCase):
         with open(os.path.join(ROOT, "panel", "index.html"), encoding="utf-8") as f: P().feed(f.read())
         self.assertEqual(missing, [], "Persian text without an English translation")
 
+class AmneziaWG(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.mkdtemp()
+        self.keep = {k: getattr(app, k) for k in ("AWGF", "AWG_CONF", "AWG_ENV", "awg_bin", "cmd", "enc", "dec", "awg_fw", "awg_keypair")}
+        app.AWGF = self.d + "/awg.json"; app.AWG_CONF = self.d + "/awg0.conf"; app.AWG_ENV = self.d + "/awg.env"
+        app.enc = lambda x: x; app.dec = lambda x: x; app.awg_bin = lambda: "/bin/true"
+        app.cmd = lambda c, *a, **k: (1, "", "")
+        self.n = [0]
+        def kp():
+            self.n[0] += 1; return ("%043d=" % self.n[0], "P%042d=" % self.n[0], "")
+        app.awg_keypair = kp
+    def tearDown(self):
+        for k, v in self.keep.items(): setattr(app, k, v)
+
+    def test_new_params_are_valid_and_random(self):
+        a = app.awg_params_new(); self.assertEqual(app.awg_params_ok(a)[1], ""); self.assertNotEqual(a, app.awg_params_new())
+        for _ in range(200): self.assertEqual(app.awg_params_ok(app.awg_params_new())[1], "")
+
+    def test_param_rules(self):
+        a = app.awg_params_new()
+        for k, v in (("jmin", a["jmax"]), ("jmax", 2000), ("jc", 0), ("h2", a["h1"]), ("h3", 3)):
+            self.assertIsNotNone(app.awg_params_ok(dict(a, **{k: v}))[1] or None, k)
+        self.assertIn("S1+56", app.awg_params_ok(dict(a, s1=20, s2=76))[1])
+        self.assertIsNone(app.awg_params_ok({})[0])
+
+    def test_server_and_client_config_carry_the_same_parameters(self):
+        c = app.awg_cfg(); c.update(spriv="S" * 43 + "=", spub="U" * 43 + "=", params=app.awg_params_new(), port=51821)
+        c["peers"] = [{"name": "ph", "pub": "A" * 43 + "=", "priv": "B" * 43 + "=", "ip": "10.77.0.2"}]
+        srv = app.awg_server_conf(c); cli = app.awg_client_conf(c, c["peers"][0], "203.0.113.5")
+        for k, n in app.AWG_KEYS:
+            line = "%s = %d" % (n, c["params"][k]); self.assertIn(line, srv); self.assertIn(line, cli)
+        self.assertIn("AllowedIPs = 10.77.0.2/32", srv); self.assertNotIn("Address", srv)
+        self.assertIn("Endpoint = 203.0.113.5:51821", cli); self.assertIn("PublicKey = " + "U" * 43 + "=", cli)
+        self.assertNotIn("PrivateKey = " + "S" * 43, cli)                                       # the client never gets the server key
+
+    def test_peers_add_delete_and_addresses(self):
+        c = app.awg_cfg(); c.update(spriv="x", spub="U" * 43 + "=", params=app.awg_params_new()); app.awg_save(c)
+        self.assertEqual(app.awg_peer_add({"name": "a"})[0], 200); self.assertEqual(app.awg_peer_add({"name": "b"})[0], 200)
+        self.assertEqual(app.awg_peer_add({"name": "a"})[0], 400); self.assertEqual(app.awg_peer_add({"name": "bad name"})[0], 400)
+        ps = app.awg_cfg()["peers"]; self.assertEqual([p["ip"] for p in ps], ["10.77.0.2", "10.77.0.3"])
+        self.assertEqual(app.awg_peer_del({"name": "a"})[0], 200)
+        self.assertEqual(app.awg_peer_add({"name": "c"})[0], 200); self.assertEqual(app.awg_cfg()["peers"][-1]["ip"], "10.77.0.2")   # freed address is reused
+        self.assertIn("PublicKey", open(app.AWG_CONF).read()); self.assertEqual(oct(os.stat(app.AWG_CONF).st_mode & 0o777), "0o600")
+        self.assertIn("Endpoint = 198.51.100.7:", app.awg_peer_conf("c", "198.51.100.7:2053"))
+        self.assertIsNone(app.awg_peer_conf("nope", "x"))
+
+    def test_peer_needs_a_first_enable(self):
+        self.assertEqual(app.awg_peer_add({"name": "a"})[0], 400)
+
+    def test_port_must_not_clash_with_ssh_ports(self):
+        app.awg_save(dict(app.awg_cfg(), params=None))
+        self.assertEqual(app.awg_toggle({"on": 1, "port": 7300})[0], 400)
+        self.assertEqual(app.awg_toggle({"on": 1, "port": 2053})[0], 400)
+        app.awg_bin = lambda: ""
+        self.assertEqual(app.awg_toggle({"on": 1, "port": 51821})[0], 400)                      # not installed
+
+
 
 if __name__ == "__main__":
     unittest.main()

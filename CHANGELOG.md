@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.9.0 — AmneziaWG (opt-in)
+### Added
+- **Settings > AmneziaWG**: an obfuscated WireGuard server over UDP for end users, next to the SSH services (the Game Profile and game accounts stay). One button installs it from the official Amnezia PPA (`ppa:amnezia/ppa`, packages `amneziawg` + `amneziawg-tools`, kernel module through DKMS; progress is shown step by step), one button enables it on a UDP port, and each device gets its own key pair, address (`10.77.0.0/24`) and a client config to import in the Amnezia VPN app (copied to the clipboard). Unlike SSH it carries all of the phone's traffic (UDP, ICMP). NAT/forwarding rules live only while the service runs; the UDP port is opened in ufw/firewalld (the provider's own firewall must be opened by the admin). Devices can be added/removed while it runs (`awg set`, no restart); "new parameters" regenerates the obfuscation values.
+- Nothing is installed or opened until the buttons are pressed; SSH, Dropbear and UDPGW are untouched. The installer only restarts the service after an update if it was enabled.
+### Not verified (read this)
+- Not tested against a real AmneziaWG kernel module (the build sandbox has none): config generation, validation, peers, ports and the install steps are unit-tested; `scripts/start-awg.sh`, the PPA install and a real handshake have to be checked on the server.
+- The obfuscation parameters are the **1.x style** (Jc, Jmin, Jmax, S1, S2, H1-H4 as single numbers). AmneziaWG 2.0/3.x use more keys (S3/S4, H ranges, I1-I5) and are not generated; the official docs were not reachable from the build sandbox, so the value ranges are from memory. If the Amnezia VPN app rejects the config, report its exact message and version.
+
 ## v1.8.10 — Connection limit: a reconnect is no longer cut
 ### Fixed
 - Since v1.8.1 an account over its device limit lost the **newest** IP. When a phone switches Wi-Fi <-> mobile data (or its IP changes) the old connection is dead but still open for a while, so the client's fresh reconnect was the one cut, again and again, and the client showed connection errors. Now a device whose connections have been silent for more than 45 s (`lastrcv` from `ss -ti`; Dropbear keepalive is 30 s) is cut first; if every device is alive the older device still stays and the newer one goes. Unit-tested (dead old connection, both alive, both silent).
