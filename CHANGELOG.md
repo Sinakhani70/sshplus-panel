@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.9.7 — Snell v1-v3 with open-snell (tested with a real client) and PSK diagnosis
+### Added
+- **Snell v1, v2 and v3 now work through [open-snell](https://github.com/icpz/open-snell)** (GPLv3, downloaded from its release page at install time; default release `v3.0.1`; one `snell-server-v3` binary serves v1, v2 and v3 clients; only the amd64 asset name is known, other CPUs are refused). The account wrapper picks it for keys of version 1-3; v4/v5 keep using Surge's official server (v5.0.1 / v4.1.1).
+- **The 🔍 connection test now reads the account's server log**: open-snell prints `message authentication failed` when the client's PSK (or obfs) is wrong, and the panel reports that as the verdict "PSK / obfs differs (not the version)". Surge's official server prints nothing, so for v4/v5 only the packet verdict is available.
+### Verified here (real binaries)
+- open-snell `v3.0.1` server + a real Snell client built from the same source: an account made by the panel code (key with tls obfs, version 2, started through `sshplus-snell-run`) carried an HTTP request (200); a client with a wrong PSK was rejected and the server logged the authentication failure.
+### Not verified
+- Surge's official v4/v5 server could not be downloaded in the build sandbox, so nothing about it was run here; mihomo's docs say v5 servers accept v4 clients, and the old working profile of the admin was a v3 server on the same IP. Clash/Mihomo Windows cores that only speak up to v3 are the likely reason for v4/v5 timeouts (hypothesis).
+
 ## v1.9.6 — Snell versions 1-6 and a data-loss fix
 ### Fixed
 - **Pressing Install, Enable/Disable or "new key (PSK)" of the shared Snell server rewrote `snell.json` and deleted every Snell key and account** (since v1.9.1). The shared-server settings are now merged into the file; a regression test covers it. If accounts disappeared from the Snell tab after one of those buttons, the services `sshplus-snell@<name>` may still be running (`systemctl list-units 'sshplus-snell@*'`): recreate the account with the same name on a new key.

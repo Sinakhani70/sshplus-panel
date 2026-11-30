@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-#  SSH Plus Panel v1.9.6  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
+#  SSH Plus Panel v1.9.7  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
 #                            + Tunnel (SSH tun to an exit server, one-click)
 #                            + SSH over TLS (stunnel, domain + Let's Encrypt from the panel)
 #  Target: Ubuntu 22.04 / 24.04 (fresh server), run as root.
@@ -15,7 +15,7 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="1.9.6"
+VERSION="1.9.7"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
@@ -476,6 +476,7 @@ cat > /usr/local/bin/sshplus-snell-run <<'EOF'
 N="$1"; D=/etc/SSHPlus/snell
 [[ "$N" =~ ^[A-Za-z][A-Za-z0-9_-]{0,23}$ ]] || { echo "bad account name"; exit 1; }
 V=$(head -1 "$D/$N.ver" 2>/dev/null); [[ "$V" =~ ^[1-6]$ ]] || V=""
+[ -n "$V" ] && [ "$V" -le 3 ] && V=3                  # Snell v1-v3 clients: the open-snell binary (installed as snell-server-v3)
 B=/usr/local/bin/snell-server-v$V
 [ -n "$V" ] && [ -x "$B" ] || B=/usr/local/bin/snell-server
 exec "$B" -c "$D/$N.conf"
@@ -1205,11 +1206,14 @@ SNELLF="/etc/SSHPlus/snell.json"; SNELL_CONF="/etc/SSHPlus/snell-server.conf"; S
 SNELL_DEF_PORT=20443; SNELL_VERS=("1","2","3","4","5","6"); SNELL_OBFS=("off","http","tls")
 SNELLS={"run":False,"steps":[],"ok":None}; SNELLL=threading.Lock()
 SNELL_DL="https://dl.nssurge.com/snell/snell-server-%s-linux-%s.zip"          # %s = v5.0.1 style version, %s = amd64 | aarch64 (as used by the common install scripts; not verified against Surge's docs)
-SNELL_REL={"5":"v5.0.1","4":"v4.1.1"}                                       # only these two releases are known to me; any other version needs the exact release typed in (v1-v3: no official notes found, v6: a beta seen in third-party docs)
+SNELL_REL={"5":"v5.0.1","4":"v4.1.1","3":"v3.0.1","2":"v3.0.1","1":"v3.0.1"}                                       # only these two releases are known to me; any other version needs the exact release typed in (v1-v3: no official notes found, v6: a beta seen in third-party docs)
 SNELL_REL_RE=re.compile(r"^v[0-9]{1,2}(\.[0-9]{1,3}){1,2}[A-Za-z0-9.-]{0,12}\Z")
 def snell_bin_for(ver):
-  b="/usr/local/bin/snell-server-v%s"%ver
+  b="/usr/local/bin/snell-server-v%s"%("3" if ver in SNELL_OSS else ver)
   return b if os.path.exists(b) else SNELL_BIN                                           # exact releases to download per major version (not verified: change here if Surge moved them)
+# Snell v1-v3: Surge never published a Linux server for them that the panel could rely on; the open source port "open-snell" (GPLv3, icpz) serves v1, v2 and v3
+# clients with the same ini file. It is downloaded at install time like the official server. Only the amd64 asset name is known.
+SNELL_OSS=("1","2","3"); SNELL_OSS_DL="https://github.com/icpz/open-snell/releases/download/%s/snell-server-linux-%s.zip"
 SNELL_ARCH={"x86_64":"amd64","amd64":"amd64","aarch64":"aarch64","arm64":"aarch64"}
 SNELL_PSK_RE=re.compile(r"^[A-Za-z0-9]{16,64}\Z")
 
@@ -1264,22 +1268,23 @@ def snell_install_job(ver,rel):
     except Exception as e: ok=False; out=str(e)
     step(label,ok,out); return ok
   try:
-    arch=SNELL_ARCH.get(cmd(["uname","-m"])[1])
+    arch=SNELL_ARCH.get(cmd(["uname","-m"])[1]); oss=ver in SNELL_OSS
     if not arch: step("unsupported CPU: "+cmd(["uname","-m"])[1],False); return
+    if oss and arch!="amd64": step("open-snell (Snell v1-v3): only the amd64 download is known to the panel, this CPU is "+arch,False); return
     if not shutil.which("unzip",path=ENV["PATH"]) and not run("install unzip",["apt-get","install","-y","-qq","unzip"]): return
     import tempfile
     tmp=tempfile.mkdtemp(prefix="snell")
     try:
       z=tmp+"/s.zip"
-      if not run("download snell-server "+rel+" ("+arch+")",["curl","-fsSL","--max-time","120","-o",z,SNELL_DL%(rel,arch)]): return
+      if not run("download "+("open-snell " if oss else "snell-server ")+rel+" ("+arch+")",["curl","-fsSL","--max-time","120","-o",z,(SNELL_OSS_DL if oss else SNELL_DL)%(rel,arch)]): return
       if not run("unpack",["unzip","-o","-q",z,"-d",tmp]): return
       src=tmp+"/snell-server"
       if not os.path.exists(src): step("snell-server is not inside the archive",False); return
-      os.chmod(src,0o755); vb="/usr/local/bin/snell-server-v%s"%ver
+      os.chmod(src,0o755); vb="/usr/local/bin/snell-server-v%s"%("3" if oss else ver)
       shutil.copy(src,vb+".new"); os.replace(vb+".new",vb)                         # one binary per major version: a key of that version runs it
-      if ver=="5" or not os.path.exists(SNELL_BIN): shutil.copy(vb,SNELL_BIN+".new"); os.replace(SNELL_BIN+".new",SNELL_BIN)   # the default one (shared server, fallback)
+      if (ver=="5" or not os.path.exists(SNELL_BIN)) and not oss: shutil.copy(vb,SNELL_BIN+".new"); os.replace(SNELL_BIN+".new",SNELL_BIN)   # the default one (shared server, fallback)
     finally: shutil.rmtree(tmp,ignore_errors=True)
-    step("snell-server %s installed at /usr/local/bin/snell-server-v%s"%(rel,ver),True)
+    step("snell-server %s installed at %s"%(rel,"/usr/local/bin/snell-server-v3 (serves Snell v1, v2 and v3 clients)" if oss else "/usr/local/bin/snell-server-v"+ver),True)
   finally:
     with SNELLL: SNELLS["run"]=False; SNELLS["ok"]=bool(SNELLS["steps"]) and all(s["ok"] for s in SNELLS["steps"])
 
@@ -1550,6 +1555,14 @@ def snell_capture(port,secs=10):
   rows=[dict(ip=k[0],port=k[1],**v) for k,v in agg.items()]; rows.sort(key=lambda r:-(r["c2s"]+r["s2c"]))
   return 200,{"ok":1,"secs":secs,"conns":len(rows),"verdict":snell_verdict(rows),"rows":rows[:20]}
 
+def snell_psk_mismatch(lines):
+  return any("message authentication failed" in l for l in lines)
+
+def snell_server_log(name):
+  # last server log lines of an account's process; open-snell prints handshake failures, the official server prints nothing
+  _,o,_=cmd(["journalctl","-u",SNELL_UNIT+name+".service","-n","20","--no-pager","-o","cat"])
+  return [l[:160] for l in o.splitlines() if re.search(r"handshake|fail|error|auth",l,re.I)][-5:]
+
 def snell_verdict(rows):
   # plain-language reading of a capture (an interpretation, not proof)
   if not rows: return "none"                                   # nothing reached the port: the client did not connect (or something in between blocks it)
@@ -1561,7 +1574,11 @@ def snell_capture_api(d):
   a=next((x for x in snell_accts() if x["name"]==str(d.get("u",""))),None)
   port=a["port"] if a else (snell_cfg()["port"] if str(d.get("u",""))=="" else 0)
   if not port: return 404,{"ok":0,"msg":"Not found"}
-  return snell_capture(port,d.get("secs",10))
+  c,r=snell_capture(port,d.get("secs",10))
+  if c==200 and a:
+    r["log"]=snell_server_log(a["name"])
+    if snell_psk_mismatch(r["log"]): r["verdict"]="psk"                                  # open-snell logs "message authentication failed" when the PSK (or the obfs) is wrong
+  return c,r
 
 def snell_acct_save(d):
   n=str(d.get("u","")).strip(); edit=bool(d.get("edit")); accts=snell_accts(); a=next((x for x in accts if x["name"]==n),None); c=snell_cfg()
@@ -4173,7 +4190,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
     <div id="snellStatus" style="font-size:.8rem;line-height:1.9;margin-bottom:.5rem"></div>
     <div id="snellJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.6rem">
-      <select id="snellVer" style="width:6.5rem" onchange="snellRelSw()"><option value="1">v1</option><option value="2">v2</option><option value="3">v3</option><option value="4">v4</option><option value="5" selected>v5</option><option value="6">v6 (beta?)</option></select>
+      <select id="snellVer" style="width:6.5rem" onchange="snellRelSw()"><option value="1">v1 (open-snell)</option><option value="2">v2 (open-snell)</option><option value="3">v3 (open-snell)</option><option value="4">v4</option><option value="5" selected>v5</option><option value="6">v6 (beta?)</option></select>
       <input id="snellRel" class="hid" style="width:7rem" placeholder="v3.0.1">
       <button class="btn btn-s" id="snellInst" onclick="snellInstall()">نصب Snell</button>
       <input id="snellPort" type="number" min="1024" max="65535" style="width:6rem" placeholder="TCP port">
@@ -4187,7 +4204,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
       <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.4rem">
         <input id="skPort" type="number" min="1024" max="65535" style="width:6.5rem" placeholder="Port (auto)">
         <select id="skObfs" style="width:5.5rem"><option value="off">obfs off</option><option value="http">http</option><option value="tls">tls</option></select>
-        <select id="skVer" style="width:6.5rem"><option value="1">v1</option><option value="2">v2</option><option value="3">v3</option><option value="4">v4</option><option value="5" selected>v5</option><option value="6">v6 (beta?)</option></select>
+        <select id="skVer" style="width:6.5rem"><option value="1">v1 (open-snell)</option><option value="2">v2 (open-snell)</option><option value="3">v3 (open-snell)</option><option value="4">v4</option><option value="5" selected>v5</option><option value="6">v6 (beta?)</option></select>
         <input id="skCount" type="number" min="1" max="20" value="1" style="width:4rem" title="count">
         <button class="btn btn-s" onclick="snellKeyAdd()">ساخت کلید</button>
       </div>
@@ -4692,7 +4709,7 @@ async function loadSnell(){
   if(j.run&&!snellPoll) snellPoll=setInterval(loadSnell,3000);
   if(!j.run&&snellPoll){clearInterval(snellPoll); snellPoll=null}
 }
-function snellRelSw(){const v=$("snellVer").value, known=v==="4"||v==="5"; $("snellRel").classList.toggle("hid",known);
+function snellRelSw(){const v=$("snellVer").value, known=v==="1"||v==="2"||v==="3"||v==="4"||v==="5"; $("snellRel").classList.toggle("hid",known);
   if(known) $("snellRel").value=""}
 async function snellInstall(){
   if(!confirm(L("snell-server از سرور رسمی Surge دانلود می‌شود. SSH و Dropbear تغییری نمی‌کنند. ادامه؟","snell-server will be downloaded from Surge's own server. SSH and Dropbear are not changed. Continue?"))) return;
@@ -4725,8 +4742,9 @@ async function snellCap(u){
   const V={none:L("هیچ بسته‌ای به این پورت نرسید: کلاینت وصل نشد یا چیزی در مسیر بسته است (فایروال هاست، IP/پورت اشتباه).","No packet reached this port: the client did not connect, or something on the way blocks it (provider firewall, wrong IP/port)."),
     no_data:L("اتصال TCP برقرار شد ولی کلاینت چیزی نفرستاد.","TCP connected but the client sent nothing."),
     silent:L("کلاینت داده فرستاد ولی سرور هیچ جوابی نداد. معمولاً یعنی PSK، obfs یا نسخهٔ پروتکل کلاینت با سرور نمی‌خواند (Snell بی‌صدا رد می‌کند). این تفسیر است نه اثبات.","The client sent data but the server answered nothing. Usually the PSK, obfs or protocol version of the client does not match the server (Snell drops silently). An interpretation, not proof."),
+    psk:L("سرور لاگ کرد «message authentication failed»: PSK یا obfs کلاینت با سرور فرق دارد (نه نسخه).","The server logged “message authentication failed”: the client's PSK or obfs differs from the server's (not the version)."),
     answered:L("سرور جواب داد: handshake رد نشده؛ مشکل جای دیگری است (مسیر برگشت، کلاینت).","The server answered: the handshake was not rejected; the problem is elsewhere (return path, client).")}[r.verdict];
-  e.innerText=V+"\n"+(r.rows||[]).map(x=>`${x.ip}:${x.port}  → ${x.c2s} B (${x.pk_c2s} pk)  ← ${x.s2c} B (${x.pk_s2c} pk)${x.syn?" SYN":""}${x.fin_srv?" server-FIN":""}${x.rst_srv?" server-RST":""}`).join("\n")
+  e.innerText=V+"\n"+(r.log&&r.log.length?"server log: "+r.log.join(" | ")+"\n":"")+(r.rows||[]).map(x=>`${x.ip}:${x.port}  → ${x.c2s} B (${x.pk_c2s} pk)  ← ${x.s2c} B (${x.pk_s2c} pk)${x.syn?" SYN":""}${x.fin_srv?" server-FIN":""}${x.rst_srv?" server-RST":""}`).join("\n")
 }
 async function snellDl(u){
   const fmt=$("snFmt").value, ver=$("snFver").value;

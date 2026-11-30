@@ -1081,10 +1081,12 @@ class SnellAccounts(unittest.TestCase):
         self.assertEqual([k["ver"] for k in app.snell_keys()], list("123456"))
         started = []; keep = app.snell_install_job; app.snell_install_job = lambda v, r: started.append((v, r))
         try:
-            self.assertEqual(app.snell_install({"ver": "3"})[0], 400)                                 # no known release for v3: it must be typed
+            self.assertEqual(app.snell_install({"ver": "6"})[0], 400)                                 # no known release for v6: it must be typed
             self.assertEqual(app.snell_install({"ver": "3", "rel": "3.0.1; rm -rf /"})[0], 400)
-            self.assertEqual(app.snell_install({"ver": "3", "rel": "v3.0.1"})[0], 200)
+            self.assertEqual(app.snell_install({"ver": "3"})[0], 200)                                 # v1-v3 default: open-snell v3.0.1
             import time as _t; _t.sleep(0.2); self.assertEqual(started, [("3", "v3.0.1")])
+            app.SNELLS["run"] = False; self.assertEqual(app.snell_install({"ver": "2"})[0], 200); _t.sleep(0.2); self.assertEqual(started[-1], ("2", "v3.0.1"))
+            app.SNELLS["run"] = False
             app.SNELLS["run"] = False
             self.assertEqual(app.snell_install({"ver": "5"})[0], 200); _t.sleep(0.2); self.assertEqual(started[-1], ("5", "v5.0.1"))
         finally: app.snell_install_job = keep; app.SNELLS["run"] = False
@@ -1104,6 +1106,7 @@ class SnellAccounts(unittest.TestCase):
         self.assertEqual(run("a", "3"), "snell-server-v3 -c %s/snell/a.conf" % d)
         self.assertTrue(run("b", "5").startswith("snell-server -c"))                                # no v5 binary: the default one
         self.assertTrue(run("c", None).startswith("snell-server -c"))
+        self.assertTrue(run("d", "1").startswith("snell-server-v3 -c")); self.assertTrue(run("e", "2").startswith("snell-server-v3 -c"))   # v1/v2 clients: the open-snell binary
         self.assertEqual(subprocess.run([d + "/run", "bad;name"], capture_output=True, text=True).returncode, 1)
 
     def test_shared_server_settings_do_not_wipe_keys_and_accounts(self):
@@ -1115,6 +1118,12 @@ class SnellAccounts(unittest.TestCase):
         try: app.snell_install({"ver": "5"})
         finally: app.snell_install_job = keep; app.SNELLS["run"] = False
         self.assertEqual([a["name"] for a in app.snell_accts()], ["ali"]); self.assertEqual(len(app.snell_keys()), 1)
+
+    def test_psk_mismatch_is_read_from_the_server_log(self):
+        log = "I1130 main.go:48] Open-snell server, version: v3.0.1\nW1130 server.go:130] Failed to handshake from 1.2.3.4:5: chacha20poly1305: message authentication failed\n"
+        app.cmd = lambda c, *a, **k: (0, log, "")
+        lines = app.snell_server_log("ali"); self.assertEqual(len(lines), 1); self.assertTrue(app.snell_psk_mismatch(lines))
+        self.assertFalse(app.snell_psk_mismatch(["I1130 started"])); self.assertEqual(app.snell_server_log("ali")[0][:1], "W")
 
     def test_over_quota_or_expired(self):
         a = {"name": "x", "port": 21001, "psk": "a" * 32, "q": 1.0, "exp": 0, "lim": 1, "used": 0}
