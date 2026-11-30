@@ -4,6 +4,7 @@
 N="$1"; D=/etc/SSHPlus/snell
 [[ "$N" =~ ^[A-Za-z][A-Za-z0-9_-]{0,23}$ ]] || { echo "bad account name"; exit 1; }
 V=$(head -1 "$D/$N.ver" 2>/dev/null); [[ "$V" =~ ^[1-6]$ ]] || V=""
+[ -n "$V" ] && [ "$V" -le 3 ] && V=3                  # Snell v1-v3 clients: the open-snell binary (installed as snell-server-v3)
 B=/usr/local/bin/snell-server-v$V
 [ -n "$V" ] && [ -x "$B" ] || B=/usr/local/bin/snell-server
 exec "$B" -c "$D/$N.conf"

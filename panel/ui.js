@@ -358,7 +358,7 @@ async function loadSnell(){
   if(j.run&&!snellPoll) snellPoll=setInterval(loadSnell,3000);
   if(!j.run&&snellPoll){clearInterval(snellPoll); snellPoll=null}
 }
-function snellRelSw(){const v=$("snellVer").value, known=v==="4"||v==="5"; $("snellRel").classList.toggle("hid",known);
+function snellRelSw(){const v=$("snellVer").value, known=v==="1"||v==="2"||v==="3"||v==="4"||v==="5"; $("snellRel").classList.toggle("hid",known);
   if(known) $("snellRel").value=""}
 async function snellInstall(){
   if(!confirm(L("snell-server از سرور رسمی Surge دانلود می‌شود. SSH و Dropbear تغییری نمی‌کنند. ادامه؟","snell-server will be downloaded from Surge's own server. SSH and Dropbear are not changed. Continue?"))) return;
@@ -391,8 +391,9 @@ async function snellCap(u){
   const V={none:L("هیچ بسته‌ای به این پورت نرسید: کلاینت وصل نشد یا چیزی در مسیر بسته است (فایروال هاست، IP/پورت اشتباه).","No packet reached this port: the client did not connect, or something on the way blocks it (provider firewall, wrong IP/port)."),
     no_data:L("اتصال TCP برقرار شد ولی کلاینت چیزی نفرستاد.","TCP connected but the client sent nothing."),
     silent:L("کلاینت داده فرستاد ولی سرور هیچ جوابی نداد. معمولاً یعنی PSK، obfs یا نسخهٔ پروتکل کلاینت با سرور نمی‌خواند (Snell بی‌صدا رد می‌کند). این تفسیر است نه اثبات.","The client sent data but the server answered nothing. Usually the PSK, obfs or protocol version of the client does not match the server (Snell drops silently). An interpretation, not proof."),
+    psk:L("سرور لاگ کرد «message authentication failed»: PSK یا obfs کلاینت با سرور فرق دارد (نه نسخه).","The server logged “message authentication failed”: the client's PSK or obfs differs from the server's (not the version)."),
     answered:L("سرور جواب داد: handshake رد نشده؛ مشکل جای دیگری است (مسیر برگشت، کلاینت).","The server answered: the handshake was not rejected; the problem is elsewhere (return path, client).")}[r.verdict];
-  e.innerText=V+"\n"+(r.rows||[]).map(x=>`${x.ip}:${x.port}  → ${x.c2s} B (${x.pk_c2s} pk)  ← ${x.s2c} B (${x.pk_s2c} pk)${x.syn?" SYN":""}${x.fin_srv?" server-FIN":""}${x.rst_srv?" server-RST":""}`).join("\n")
+  e.innerText=V+"\n"+(r.log&&r.log.length?"server log: "+r.log.join(" | ")+"\n":"")+(r.rows||[]).map(x=>`${x.ip}:${x.port}  → ${x.c2s} B (${x.pk_c2s} pk)  ← ${x.s2c} B (${x.pk_s2c} pk)${x.syn?" SYN":""}${x.fin_srv?" server-FIN":""}${x.rst_srv?" server-RST":""}`).join("\n")
 }
 async function snellDl(u){
   const fmt=$("snFmt").value, ver=$("snFver").value;
