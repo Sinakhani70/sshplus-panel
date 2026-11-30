@@ -436,12 +436,35 @@ def snell_state(host=""):
   c=snell_cfg(); h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else ""
   with SNELLL: job=json.loads(json.dumps(SNELLS))
   up=cmd(["systemctl","is-active","sshplus-snell"])[0]==0
-  return {"installed":os.path.exists(SNELL_BIN),"on":c["on"],"up":up,"port":c["port"],"obfs":c["obfs"],"ver":c["ver"],"psk":c["psk"],"fw":fw_kind(),"job":job,
+  return {"installed":os.path.exists(SNELL_BIN),"on":c["on"],"up":up,"port":c["port"],"obfs":c["obfs"],"ver":c["ver"],"psk":c["psk"],"fw":fw_kind(),"job":job,"bins":{v:snell_exact_bin(v) for v in SNELL_VERS},
           "line":snell_client_line(c,h or pub_ip()[0] or "SERVER_IP") if c["psk"] else "",
           "accts":[snell_acct_row(a,h or pub_ip()[0] or "SERVER_IP") for a in snell_accts()],
           "keys":[{"id":k["id"],"port":k["port"],"obfs":k["obfs"],"ver":k["ver"],"exact":snell_exact_bin(k["ver"]),"acct":next((a["name"] for a in snell_accts() if a["key"]==k["id"]),"")} for k in snell_keys()],"kill_ok":SNELL_LIM["kill_ok"]}
 
-def snell_install_job(ver,rel):
+SNELL_ALL=(("5","v5.0.1"),("4","v4.1.1"),("3","v3.0.1"))      # "install all": v5 (default server), v4, and open-snell for v1-v3 side by side (v6 needs a typed release, so it is not in here)
+
+def snell_install_one(ver,rel,step,run):
+  # installs ONE server binary: /usr/local/bin/snell-server-v<N> (open-snell serves v1, v2 and v3 as snell-server-v3). Returns True when it is in place
+  arch=SNELL_ARCH.get(cmd(["uname","-m"])[1]); oss=ver in SNELL_OSS
+  if not arch: step("unsupported CPU: "+cmd(["uname","-m"])[1],False); return False
+  if oss and arch!="amd64": step("open-snell (Snell v1-v3): only the amd64 download is known to the panel, this CPU is "+arch,False); return False
+  if not shutil.which("unzip",path=ENV["PATH"]) and not run("install unzip",["apt-get","install","-y","-qq","unzip"]): return False
+  import tempfile
+  tmp=tempfile.mkdtemp(prefix="snell")
+  try:
+    z=tmp+"/s.zip"
+    if not run("download "+("open-snell " if oss else "snell-server ")+rel+" ("+arch+")",["curl","-fsSL","--max-time","120","-o",z,(SNELL_OSS_DL if oss else SNELL_DL)%(rel,arch)]): return False
+    if not run("unpack",["unzip","-o","-q",z,"-d",tmp]): return False
+    src=tmp+"/snell-server"
+    if not os.path.exists(src): step("snell-server is not inside the archive",False); return False
+    os.chmod(src,0o755); vb="/usr/local/bin/snell-server-v%s"%("3" if oss else ver)
+    shutil.copy(src,vb+".new"); os.replace(vb+".new",vb)                         # one binary per major version: a key of that version runs it
+    if (ver=="5" or not os.path.exists(SNELL_BIN)) and not oss: shutil.copy(vb,SNELL_BIN+".new"); os.replace(SNELL_BIN+".new",SNELL_BIN)   # the default one (shared server, fallback)
+  finally: shutil.rmtree(tmp,ignore_errors=True)
+  step("snell-server %s installed at %s"%(rel,"/usr/local/bin/snell-server-v3 (serves Snell v1, v2 and v3 clients)" if oss else "/usr/local/bin/snell-server-v"+ver),True)
+  return True
+
+def _snell_job(pairs):
   def step(label,ok,txt=""):
     with SNELLL: SNELLS["steps"].append({"t":label,"ok":ok,"x":txt[-300:]})
   def run(label,c,t=300):
@@ -449,27 +472,22 @@ def snell_install_job(ver,rel):
     except Exception as e: ok=False; out=str(e)
     step(label,ok,out); return ok
   try:
-    arch=SNELL_ARCH.get(cmd(["uname","-m"])[1]); oss=ver in SNELL_OSS
-    if not arch: step("unsupported CPU: "+cmd(["uname","-m"])[1],False); return
-    if oss and arch!="amd64": step("open-snell (Snell v1-v3): only the amd64 download is known to the panel, this CPU is "+arch,False); return
-    if not shutil.which("unzip",path=ENV["PATH"]) and not run("install unzip",["apt-get","install","-y","-qq","unzip"]): return
-    import tempfile
-    tmp=tempfile.mkdtemp(prefix="snell")
-    try:
-      z=tmp+"/s.zip"
-      if not run("download "+("open-snell " if oss else "snell-server ")+rel+" ("+arch+")",["curl","-fsSL","--max-time","120","-o",z,(SNELL_OSS_DL if oss else SNELL_DL)%(rel,arch)]): return
-      if not run("unpack",["unzip","-o","-q",z,"-d",tmp]): return
-      src=tmp+"/snell-server"
-      if not os.path.exists(src): step("snell-server is not inside the archive",False); return
-      os.chmod(src,0o755); vb="/usr/local/bin/snell-server-v%s"%("3" if oss else ver)
-      shutil.copy(src,vb+".new"); os.replace(vb+".new",vb)                         # one binary per major version: a key of that version runs it
-      if (ver=="5" or not os.path.exists(SNELL_BIN)) and not oss: shutil.copy(vb,SNELL_BIN+".new"); os.replace(SNELL_BIN+".new",SNELL_BIN)   # the default one (shared server, fallback)
-    finally: shutil.rmtree(tmp,ignore_errors=True)
-    step("snell-server %s installed at %s"%(rel,"/usr/local/bin/snell-server-v3 (serves Snell v1, v2 and v3 clients)" if oss else "/usr/local/bin/snell-server-v"+ver),True)
+    for ver,rel in pairs:
+      try: snell_install_one(ver,rel,step,run)
+      except Exception as e: step("install of v%s failed: %s"%(ver,str(e)[:100]),False)       # the next version is still tried
   finally:
     with SNELLL: SNELLS["run"]=False; SNELLS["ok"]=bool(SNELLS["steps"]) and all(s["ok"] for s in SNELLS["steps"])
 
+def snell_install_job(ver,rel): _snell_job([(ver,rel)])
+def snell_install_all_job(): _snell_job(list(SNELL_ALL))
+
 def snell_install(d):
+  if str(d.get("ver",""))=="all":
+    with SNELLL:
+      if SNELLS["run"]: return 200,{"ok":1,"running":True}
+      SNELLS.update(run=True,steps=[],ok=None)
+    threading.Thread(target=snell_install_all_job,daemon=True).start()
+    return 200,{"ok":1}
   ver=str(d.get("ver","")) if str(d.get("ver","")) in SNELL_VERS else "5"
   rel=str(d.get("rel","")).strip() or SNELL_REL.get(ver,"")
   if not rel: return 400,{"ok":0,"msg":"No known release for this version: type the exact release (for example v3.0.1)"}

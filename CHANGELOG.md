@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.9.10 — install every Snell version side by side
+### Added
+- **"All (v1-v5 side by side)"** in the Snell install selector: installs v5.0.1 (the default server), v4.1.1 and open-snell v3.0.1 (it serves v1, v2 and v3) one after the other; a failing download does not stop the others and every step is listed. A row of ✅/▫️ marks shows which versions have a server binary of their own (v1-v3 share one). Every key then runs the server of its own version next to the others. v6 is left out of "all" because its release has to be typed in.
+- Run for real in the build sandbox: the open-snell v3.0.1 download, unpack and install worked; the Surge download failed there only because that host is blocked in the sandbox, and the run went on as designed.
+
 ## v1.9.9 — warning when a key's Snell version has no binary of its own
 ### Added
 - The key list shows ⚠️ when the binary of the key's version is not installed: the account then runs on the default server (v5) instead of a server of its own version (v1-v3 need the open-snell install, v4 needs the v4 install). Field report that led to it: v3 (open-snell) worked completely with Clash/CK Client, a v4 account on the official server was closed by the server ("PSK, obfs or version does not match") — the panel's PSK path is the same for both, so the v4 failure points to the version/binary pairing or the client's v4 handshake, not to the panel's configuration.

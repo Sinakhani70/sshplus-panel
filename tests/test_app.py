@@ -1144,6 +1144,28 @@ class SnellAccounts(unittest.TestCase):
         try: self.assertTrue(app.snell_exact_bin("4")); self.assertTrue(app.snell_exact_bin("1")); self.assertTrue(app.snell_exact_bin("2"))
         finally: app.os.path.exists = keep
 
+    def test_install_all_versions_side_by_side(self):
+        started = []; keep = (app.snell_install_all_job, app.snell_install_job)
+        app.snell_install_all_job = lambda: started.append("all"); app.snell_install_job = lambda v, r: started.append((v, r))
+        try:
+            import time as _t
+            self.assertEqual(app.snell_install({"ver": "all"})[0], 200); _t.sleep(0.2); self.assertEqual(started, ["all"])
+        finally: app.snell_install_all_job, app.snell_install_job = keep; app.SNELLS["run"] = False
+        self.assertEqual([v for v, _ in app.SNELL_ALL], ["5", "4", "3"])
+        calls = []
+        def fake_one(ver, rel, step, run):
+            calls.append(ver)
+            if ver == "4": raise RuntimeError("boom")
+            step("ok " + ver, True); return True
+        keep1 = app.snell_install_one; app.snell_install_one = fake_one
+        try:
+            app.SNELLS.update(run=True, steps=[], ok=None); app._snell_job(list(app.SNELL_ALL))
+        finally: app.snell_install_one = keep1
+        self.assertEqual(calls, ["5", "4", "3"])                                                   # a failing version does not stop the others
+        self.assertFalse(app.SNELLS["run"]); self.assertFalse(app.SNELLS["ok"]); self.assertTrue(any(not x["ok"] for x in app.SNELLS["steps"]))
+        app.SNELLS.update(run=False, steps=[], ok=None)
+        app.cmd = lambda c, *a, **k: (0, "", ""); st = app.snell_state("h"); self.assertEqual(set(st["bins"]), set("123456"))
+
     def test_over_quota_or_expired(self):
         a = {"name": "x", "port": 21001, "psk": "a" * 32, "q": 1.0, "exp": 0, "lim": 1, "used": 0}
         self.assertFalse(app.snell_acct_over(a)); a["used"] = 1073741824; self.assertTrue(app.snell_acct_over(a))
