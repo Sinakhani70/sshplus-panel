@@ -575,19 +575,30 @@ func (g *gui) edit(p *Profile) {
 	dlg.SetBackground(brush(cBG))
 	dlg.SetIcon(g.mw.Icon())
 	vl := walk.NewVBoxLayout()
-	vl.SetMargins(walk.Margins{HNear: 18, VNear: 16, HFar: 18, VFar: 16})
-	vl.SetSpacing(6)
+	vl.SetMargins(walk.Margins{HNear: 14, VNear: 12, HFar: 8, VFar: 12})
+	vl.SetSpacing(8)
 	dlg.SetLayout(vl)
 
+	// The fields live in a scrolling area: the form is long (and changes height when the protocol
+	// changes), and a fixed button bar below it must never stretch or leave stale paint behind.
+	scroll, _ := walk.NewScrollView(dlg)
+	scroll.SetBackground(brush(cBG))
+	scroll.SetScrollbars(false, true)
+	sl := walk.NewVBoxLayout()
+	sl.SetMargins(walk.Margins{HNear: 4, VNear: 0, HFar: 12, VFar: 4})
+	sl.SetSpacing(6)
+	scroll.SetLayout(sl)
+	darkControl(scroll, "DarkMode_Explorer")
+
 	label := func(t string) *walk.Label {
-		l, _ := walk.NewLabel(dlg)
+		l, _ := walk.NewLabel(scroll)
 		l.SetText(t)
 		l.SetTextColor(cMuted)
 		l.SetFont(font(9, 0))
 		return l
 	}
 	input := func(v string) *walk.LineEdit {
-		e, _ := walk.NewLineEdit(dlg)
+		e, _ := walk.NewLineEdit(scroll)
 		e.SetText(v)
 		e.SetBackground(brush(cInput))
 		e.SetTextColor(cText)
@@ -596,7 +607,7 @@ func (g *gui) edit(p *Profile) {
 		return e
 	}
 	combo := func(items []string, idx int) *walk.ComboBox {
-		c, _ := walk.NewComboBox(dlg)
+		c, _ := walk.NewComboBox(scroll)
 		c.SetFont(font(10, 0))
 		c.SetModel(items)
 		c.SetCurrentIndex(idx)
@@ -627,7 +638,7 @@ func (g *gui) edit(p *Profile) {
 	ePass.SetPasswordMode(true)
 	ssh(ePass)
 	ssh(label("Private key (optional, PEM text)"))
-	eKey, _ := walk.NewTextEdit(dlg)
+	eKey, _ := walk.NewTextEdit(scroll)
 	eKey.SetBackground(brush(cInput))
 	eKey.SetTextColor(cText)
 	eKey.SetFont(font(8, 0))
@@ -689,8 +700,9 @@ func (g *gui) edit(p *Profile) {
 
 	bar, _ := walk.NewComposite(dlg)
 	bar.SetBackground(brush(cBG))
+	bar.SetMinMaxSize(walk.Size{Height: 56}, walk.Size{Height: 56})
 	bl := walk.NewHBoxLayout()
-	bl.SetMargins(walk.Margins{VNear: 10})
+	bl.SetMargins(walk.Margins{VNear: 8, HFar: 6})
 	bl.SetSpacing(10)
 	bar.SetLayout(bl)
 	f := font(10, walk.FontBold)
@@ -777,7 +789,17 @@ func (g *gui) edit(p *Profile) {
 		fg.SetMinMaxSize(walk.Size{Height: 40}, walk.Size{Height: 40})
 	}
 
-	dlg.SetMinMaxSize(walk.Size{Width: 400}, walk.Size{Width: 400})
+	// a fixed width, and a height that fits the screen (the form scrolls inside)
+	dpi := dlg.DPI()
+	hDIP := int(win.GetSystemMetrics(win.SM_CYSCREEN))*96/dpi - 140
+	if hDIP > 720 {
+		hDIP = 720
+	}
+	if hDIP < 360 {
+		hDIP = 360
+	}
+	dlg.SetMinMaxSize(walk.Size{Width: 440, Height: 360}, walk.Size{Width: 440})
+	dlg.SetSize(walk.Size{Width: 440, Height: hDIP})
 	darkTitleBar(dlg)
 	dlg.Run()
 }
