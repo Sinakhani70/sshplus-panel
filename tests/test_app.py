@@ -999,6 +999,23 @@ class SnellAccounts(unittest.TestCase):
         self.assertEqual(app.snell_acct_del({"u": "ali"})[0], 200); self.assertEqual([x["name"] for x in app.snell_accts()], ["bob"])
         self.assertFalse(os.path.exists(app.SNELL_DIR + "/ali.conf"))
 
+    def test_keys_pool_one_key_one_account(self):
+        self.assertEqual(app.snell_key_add({"obfs": "bad"})[0], 400)
+        r1 = app.snell_key_add({"obfs": "tls", "ver": "4"}); r2 = app.snell_key_add({"port": "21500"}); self.assertEqual((r1[0], r2[0]), (200, 200))
+        ks = {k["id"]: k for k in app.snell_keys()}; self.assertEqual(len(ks), 2); self.assertEqual(ks["k2"]["port"], 21500)
+        self.assertNotEqual(ks["k1"]["port"], ks["k2"]["port"]); self.assertEqual(app.snell_key_add({"port": "21500"})[0], 400)   # port already a key
+        self.assertEqual(app.snell_key_add({"port": "80"})[0], 400)
+        self.assertEqual(app.snell_acct_save({"u": "ali", "key": "k9"})[0], 400)                    # unknown key
+        self.assertEqual(app.snell_acct_save({"u": "ali", "key": "k1"})[0], 200)
+        a = app.snell_accts()[0]; self.assertEqual((a["port"], a["psk"], a["obfs"], a["ver"], a["key"]), (ks["k1"]["port"], ks["k1"]["psk"], "tls", "4", "k1"))
+        self.assertIn("obfs = tls", open(app.SNELL_DIR + "/ali.conf").read())
+        self.assertEqual(app.snell_acct_save({"u": "bob", "key": "k1"})[0], 400)                    # key already used
+        self.assertEqual(app.snell_key_del({"id": "k1"})[0], 400)                                   # still assigned
+        self.assertEqual(app.snell_acct_del({"u": "ali"})[0], 200); self.assertEqual(len(app.snell_keys()), 2)   # the key goes back to the pool
+        self.assertEqual(app.snell_acct_save({"u": "bob", "key": "k1"})[0], 200)
+        self.assertEqual(app.snell_key_del({"id": "k2"})[0], 200); self.assertEqual([k["id"] for k in app.snell_keys()], ["k1"])
+        self.assertIn("version=4, obfs=tls", app.snell_acct_row(app.snell_accts()[0], "h")["line"])
+
     def test_over_quota_or_expired(self):
         a = {"name": "x", "port": 21001, "psk": "a" * 32, "q": 1.0, "exp": 0, "lim": 1, "used": 0}
         self.assertFalse(app.snell_acct_over(a)); a["used"] = 1073741824; self.assertTrue(app.snell_acct_over(a))
