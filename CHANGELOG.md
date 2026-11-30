@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.9.3 — Snell account editor and Clash file
+### Added
+- **Snell account editor** (replaces the three prompts): one dialog with the key (move the account to another free key: new port and PSK, the old key returns to the pool), volume, simultaneous IPs, renewal in days, "no expiry" and "reset used traffic".
+- **Download a Clash/Mihomo profile** per account ("⬇ YAML" in the Snell tab): `proxies` (type snell, server, port, psk, `obfs-opts` when obfs is on, version) + `proxy-groups` + `rules`, the same layout as the profiles people already use for Snell. The "Line" button keeps the Surge-style line.
+### Not verified
+- Clash/Mihomo support for Snell **v4/v5** depends on the core version (older cores speak v1-v3 only); the file carries the key's version number as is. Not tested with a real Clash core or `snell-server`. CK Client still timed out against v5.0.1 in the field (the panel and server side were checked: listening port and config are right), so that is a client-side question.
+
 ## v1.9.2 — Snell keys, and a type choice in the new-user form
 ### Added
 - **Snell tab > Keys**: create any number of keys (each its own port, PSK, obfs and version; several at once, port optional). A key serves **one** account: Snell has no users, so the key's own process is what carries that account's volume, expiry and device limit. A key can be deleted while it is free; deleting an account returns its key to the pool.

@@ -66,6 +66,21 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <div style="font-size:.7rem;color:var(--mu);margin-top:.5rem;line-height:1.7">اگر برنامه‌ی تانل لینک را نپذیرفت، یکی از حالت‌های دیگر را امتحان کن. برنامه‌هایی که گواهی self-signed را رد می‌کنند به گواهی معتبر نیاز دارند، یا لینک اشتراک را روی HTTP ساده فعال کن (تنظیمات ← HTTPS).</div>
 </div></div>
 
+<div id="snEdit" class="modal hid"><div class="card" style="width:100%;max-width:420px">
+  <h3 id="snETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت Snell</h3>
+  <input type="hidden" id="snEu">
+  <label>کلید (پورت + PSK)</label><select id="snEkey"></select>
+  <div style="display:flex;gap:.5rem">
+    <div style="flex:1"><label>حجم (GB | 0=نامحدود)</label><input id="snEq" type="number" step="0.5" min="0"></div>
+    <div style="flex:1"><label>تعداد IP همزمان</label><input id="snEl" type="number" min="1"></div>
+  </div>
+  <label>تمدید: اعتبار از امروز (روز) — خالی/۰ = بدون تغییر</label><input id="snEd" type="number" min="0" placeholder="0">
+  <div id="snEexp" style="font-size:.76rem;color:var(--mu);margin:-.2rem 0 .5rem"></div>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.4rem"><input type="checkbox" id="snEnever" style="width:auto;margin:0"> بدون انقضا</label>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.8rem;color:var(--wn)"><input type="checkbox" id="snErst" style="width:auto;margin:0"> صفر کردن ترافیک مصرفی</label>
+  <div style="display:flex;gap:.5rem"><button class="btn" style="flex:1" onclick="snellSave()">ذخیره</button><button class="btn btn-e" onclick="$('snEdit').classList.add('hid')">بستن</button></div>
+</div></div>
+
 <div id="eBox" class="modal hid"><div class="card" style="width:100%;max-width:420px">
   <h3 id="eTit" style="color:var(--pr);margin-bottom:.8rem">ویرایش کاربر</h3>
   <input type="hidden" id="eu">
