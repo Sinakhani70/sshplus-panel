@@ -428,7 +428,8 @@ def snell_state(host=""):
   with SNELLL: job=json.loads(json.dumps(SNELLS))
   up=cmd(["systemctl","is-active","sshplus-snell"])[0]==0
   return {"installed":os.path.exists(SNELL_BIN),"on":c["on"],"up":up,"port":c["port"],"obfs":c["obfs"],"ver":c["ver"],"psk":c["psk"],"fw":fw_kind(),"job":job,
-          "line":snell_client_line(c,h or pub_ip()[0] or "SERVER_IP") if c["psk"] else ""}
+          "line":snell_client_line(c,h or pub_ip()[0] or "SERVER_IP") if c["psk"] else "",
+          "accts":[snell_acct_row(a,h or pub_ip()[0] or "SERVER_IP") for a in snell_accts()],"kill_ok":SNELL_LIM["kill_ok"]}
 
 def snell_install_job(ver):
   def step(label,ok,txt=""):
@@ -494,6 +495,140 @@ def snell_regen():
   if not c["on"]: return 400,{"ok":0,"msg":"Enable Snell first"}
   c["psk"]=secrets.token_hex(16); snell_save(c); snell_write(c); cmd(["systemctl","restart","sshplus-snell"],60)
   return 200,dict(snell_state(),ok=1)
+
+
+# ---- Snell accounts: one snell-server process per account (own port and PSK) so that volume, expiry and a device limit can be enforced.
+# Snell itself has no accounts; the panel counts the bytes of each process (systemd IP accounting) and stops it when the account is over.
+SNELL_DIR="/etc/SSHPlus/snell"; SNELL_UNIT="sshplus-snell@"
+SNELL_PORTS=range(21000,22000)
+SNELL_USED={}; SNELL_LASTC={}; SNELL_SEEN={}; SNELL_LIM={"kill_ok":None}
+SNELL_NAME_RE=re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,23}\Z")
+
+def snell_accts():
+  out=[]
+  for a in rjson(SNELLF,{}).get("accts",[]):
+    if not isinstance(a,dict) or not SNELL_NAME_RE.match(str(a.get("name",""))): continue
+    psk=dec(a.get("psk",""))
+    if not SNELL_PSK_RE.match(psk) or not to_port(a.get("port")): continue
+    out.append({"name":a["name"],"port":to_port(a["port"]),"psk":psk,"q":max(0.0,float(a.get("q",0) or 0)),"exp":int(a.get("exp",0) or 0),
+                "lim":max(1,int(a.get("lim",1) or 1)),"used":int(a.get("used",0) or 0)})
+  return out
+
+def snell_accts_save(accts):
+  d=rjson(SNELLF,{}); d["accts"]=[{"name":a["name"],"port":a["port"],"psk":enc(a["psk"]),"q":a["q"],"exp":a["exp"],"lim":a["lim"],"used":a["used"]} for a in accts]
+  wjson(SNELLF,d)
+
+def snell_acct_over(a,today=None):
+  today=int(time.time()//86400) if today is None else today
+  return (a["q"]>0 and a["used"]>=int(a["q"]*1073741824)) or (a["exp"]>0 and a["exp"]<=today)
+
+def snell_acct_conf(a,c):
+  return snell_conf_text(dict(c,port=a["port"],psk=a["psk"]))
+
+def snell_acct_write(a,c):
+  os.makedirs(SNELL_DIR,exist_ok=True); os.chmod(SNELL_DIR,0o750); cmd(["chgrp","nogroup",SNELL_DIR])
+  p="%s/%s.conf"%(SNELL_DIR,a["name"]); old=os.umask(0o027)
+  try: open(p,"w").write(snell_acct_conf(a,c))
+  finally: os.umask(old)
+  cmd(["chgrp","nogroup",p]); os.chmod(p,0o640)
+
+def snell_acct_free_port(accts):
+  taken={a["port"] for a in accts}|set(listen_ports())
+  for p in SNELL_PORTS:
+    if p not in taken and not snell_port_taken(p) and p!=snell_cfg()["port"]: return p
+  return 0
+
+def snell_bytes(name):
+  _,o,_=cmd(["systemctl","show",SNELL_UNIT+name+".service","-p","IPIngressBytes","-p","IPEgressBytes"])
+  v=dict(l.split("=",1) for l in o.splitlines() if "=" in l)
+  try: return int(v.get("IPIngressBytes","")),int(v.get("IPEgressBytes",""))
+  except ValueError: return None
+
+def snell_client_ips(port):
+  # distinct client addresses connected to this account's port (oldest first by first sighting)
+  _,o,_=cmd(["ss","-tnH","state","established","sport","=",":%d"%port]); ips=[]
+  for l in o.splitlines():
+    f=l.split()
+    if len(f)>=4:
+      ip=f[3].rpartition(":")[0].strip("[]").replace("::ffff:","")
+      if ip and ip not in ips: ips.append(ip)
+  return ips
+
+def snell_limit_victims(ips,seen,lim):
+  # keep the `lim` addresses seen first, return the rest (newest first-sighting) to be cut
+  order=sorted(ips,key=lambda i:(seen.get(i,1<<62),i)); return order[max(1,lim):]
+
+def snell_acct_tick(a,c,now=None):
+  """one pass for one account: count bytes, stop/start the process, enforce the device limit. Returns True when `used` changed."""
+  n=a["name"]; unit=SNELL_UNIT+n+".service"; changed=False
+  b=snell_bytes(n)
+  if b is not None:
+    cur=b[0]+b[1]; prv=SNELL_LASTC.get(n)
+    d=cur-prv if prv is not None and cur>=prv else (cur if prv is not None else 0)       # counters restart with the process
+    SNELL_LASTC[n]=cur
+    if d>0: a["used"]+=d; changed=True
+  active=cmd(["systemctl","is-active",unit])[0]==0
+  if snell_acct_over(a):
+    if active: cmd(["systemctl","stop",unit])
+    return changed
+  if not active:
+    snell_acct_write(a,snell_cfg()); cmd(["systemctl","start",unit]); SNELL_LASTC.pop(n,None); return changed
+  ips=snell_client_ips(a["port"]); t=now or time.time(); seen=SNELL_SEEN.setdefault(n,{})
+  for i in ips: seen.setdefault(i,t)
+  for i in [i for i in seen if i not in ips]: seen.pop(i,None)
+  for ip in snell_limit_victims(ips,seen,a["lim"]):
+    rc=cmd(["ss","-K","state","established","sport","=",":%d"%a["port"],"dst",ip])[0]
+    SNELL_LIM["kill_ok"]=(rc==0)
+  return changed
+
+def snell_loop():
+  while True:
+    try:
+      accts=snell_accts(); c=snell_cfg(); ch=False
+      if os.path.exists(SNELL_BIN):
+        for a in accts: ch=snell_acct_tick(a,c) or ch
+        if ch: snell_accts_save(accts)
+    except Exception: pass
+    time.sleep(10)
+
+def snell_acct_row(a,host):
+  ips=snell_client_ips(a["port"]) if a["used"] is not None else []
+  left=max(0,a["exp"]-int(time.time()//86400)) if a["exp"] else 0
+  return {"u":a["name"],"port":a["port"],"q":a["q"],"ugb":fmt_traffic(a["used"]),"exp":(datetime(1970,1,1)+timedelta(days=a["exp"])).strftime("%Y-%m-%d") if a["exp"] else "Never",
+          "dl":left,"lim":a["lim"],"ips":ips,"over":snell_acct_over(a),"line":snell_client_line(dict(snell_cfg(),port=a["port"],psk=a["psk"]),host).replace("CK-Snell","CK-"+a["name"],1)}
+
+def snell_acct_save(d):
+  n=str(d.get("u","")).strip(); edit=bool(d.get("edit")); accts=snell_accts(); a=next((x for x in accts if x["name"]==n),None); c=snell_cfg()
+  if not os.path.exists(SNELL_BIN): return 400,{"ok":0,"msg":"snell-server is not installed (Snell tab > Install)"}
+  if edit and not a: return 404,{"ok":0,"msg":"Not found"}
+  if not edit:
+    if not SNELL_NAME_RE.match(n): return 400,{"ok":0,"msg":"Name: letters, digits, _ and - (starts with a letter, max 24)"}
+    if a: return 400,{"ok":0,"msg":"An account with this name exists"}
+    pt=snell_acct_free_port(accts)
+    if not pt: return 400,{"ok":0,"msg":"No free port in 21000-21999"}
+    a={"name":n,"port":pt,"psk":secrets.token_hex(16),"q":0.0,"exp":0,"lim":1,"used":0}; accts.append(a)
+  try:
+    if str(d.get("q","")).strip()!="": a["q"]=min(max(float(d["q"]),0.0),100000.0)
+    if str(d.get("l","")).strip()!="": a["lim"]=min(max(int(float(d["l"])),1),50)
+    days=int(float(d.get("d") or 0))
+  except (ValueError,TypeError): return 400,{"ok":0,"msg":"Invalid number"}
+  if not edit and days<=0: days=30
+  if days>0: a["exp"]=int(time.time()//86400)+min(days,36500)
+  if d.get("rst"): a["used"]=0; SNELL_LASTC.pop(n,None)
+  snell_accts_save(accts); snell_acct_write(a,c)
+  if not edit: snell_fw(a["port"],True)
+  if not snell_acct_over(a): cmd(["systemctl","restart" if edit else "start",SNELL_UNIT+n+".service"],60)
+  else: cmd(["systemctl","stop",SNELL_UNIT+n+".service"])
+  return 200,{"ok":1,"u":n}
+
+def snell_acct_del(d):
+  n=str(d.get("u","")); accts=snell_accts(); a=next((x for x in accts if x["name"]==n),None)
+  if not a: return 404,{"ok":0,"msg":"Not found"}
+  cmd(["systemctl","disable","--now",SNELL_UNIT+n+".service"],60); snell_fw(a["port"],False)
+  try: os.remove("%s/%s.conf"%(SNELL_DIR,n))
+  except OSError: pass
+  accts.remove(a); snell_accts_save(accts); SNELL_LASTC.pop(n,None); SNELL_SEEN.pop(n,None)
+  return 200,{"ok":1}
 
 
 # ---------- Network monitor: ping / jitter / loss from this server to chosen targets, plus per-session TCP stats ----------
@@ -2641,6 +2776,8 @@ class H(BaseHTTPRequestHandler):
       elif p=="/api/snell/install": c,r=snell_install(d); s.js(r,c)
       elif p=="/api/snell": c,r=snell_toggle(d); s.js(r,c)
       elif p=="/api/snell/regen": c,r=snell_regen(); s.js(r,c)
+      elif p=="/api/snell/acct": c,r=snell_acct_save(d); s.js(r,c)
+      elif p=="/api/snell/acct/del": c,r=snell_acct_del(d); s.js(r,c)
       elif p=="/api/game/sshd": c,r=game_sshd_apply(d); s.js(r,c)
       elif p=="/api/bbr" and rjson(GAMEF,{}).get("on"): s.js({"ok":0,"msg":"Game Profile controls BBR and the queue discipline; turn it off first"},400)
       elif p=="/api/bbr":
@@ -2689,6 +2826,7 @@ if __name__=="__main__":
   except Exception: pass
   threading.Thread(target=mon,daemon=True).start()
   threading.Thread(target=netmon_loop,daemon=True).start()
+  threading.Thread(target=snell_loop,daemon=True).start()
   threading.Thread(target=tg_poll,daemon=True).start()
   c=rjson(CFG,{})
   srv=Srv((str(c.get("bind","0.0.0.0")),int(c.get("port",2053))),H); SRV[0]=srv  # nosec B104 - the panel is meant to be reachable
