@@ -1172,17 +1172,55 @@ class SnellAccounts(unittest.TestCase):
         a.update(q=0.0, used=0, exp=100); self.assertTrue(app.snell_acct_over(a, today=100)); self.assertFalse(app.snell_acct_over(a, today=99))
 
     def test_tick_counts_bytes_and_stops_when_over(self):
-        a = {"name": "x", "port": 21001, "psk": "a" * 32, "q": 1.0, "exp": 0, "lim": 1, "used": 0}
-        vals = iter([(1000, 500), (2000, 1000), (50, 50)])
-        def fake(c, *x, **k):
-            if c[:2] == ["systemctl", "show"]: v = next(vals); return 0, "IPIngressBytes=%d\nIPEgressBytes=%d" % v, ""
-            self.log.append(c); return 0, "", ""
+        a = {"name": "x", "port": 21001, "psk": "a" * 32, "q": 1.0, "exp": 0, "lim": 1, "used": 0, "obfs": "off", "ver": "5"}
+        act = lambda b, on=True: {"active": on, "bytes": b}
+        self.assertEqual(app.snell_acct_tick(a, {}, act(1500), {}), 0); self.assertEqual(a["used"], 0)     # first sample is the baseline
+        self.assertEqual(app.snell_acct_tick(a, {}, act(3000), {}), 1500); self.assertEqual(a["used"], 1500)
+        self.assertEqual(app.snell_acct_tick(a, {}, act(100), {}), 100); self.assertEqual(a["used"], 1600)  # the process restarted: counter starts again
+        self.assertEqual(app.snell_acct_tick(a, {}, act(None), {}), 0)                                       # no accounting data: nothing is added
+        a["used"] = 1073741824; self.log.clear()
+        app.snell_acct_tick(a, {}, act(5), {}); self.assertIn(["systemctl", "stop", "sshplus-snell@x.service"], self.log)
+        self.log.clear(); a["used"] = 0; app.snell_acct_tick(a, app.snell_cfg(), act(5, False), {})                       # stopped but not over: started again
+        self.assertIn(["systemctl", "start", "sshplus-snell@x.service"], self.log)
+
+    def test_unit_info_one_call_for_all_accounts(self):
+        out = ("Id=sshplus-snell@ali.service\nActiveState=active\nIPIngressBytes=100\nIPEgressBytes=50\n\n"
+               "Id=sshplus-snell@bob.service\nActiveState=inactive\nIPIngressBytes=18446744073709551615\nIPEgressBytes=18446744073709551615\n\n"
+               "Id=sshplus-snell@cy.service\nActiveState=active\nIPIngressBytes=[not set]\nIPEgressBytes=[not set]\n")
+        calls = []
+        app.cmd = lambda c, *a, **k: (calls.append(c) or (0, out, ""))
+        info = app.snell_unit_info([{"name": "ali"}, {"name": "bob"}, {"name": "cy"}])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(info, {"ali": {"active": True, "bytes": 150}, "bob": {"active": False, "bytes": None}, "cy": {"active": True, "bytes": None}})
+        self.assertEqual(app.snell_unit_info([]), {})
+
+    def test_ips_by_port_single_ss_call(self):
+        out = ("0 0 10.0.0.1:21001 198.51.100.7:5000\n0 0 10.0.0.1:21001 198.51.100.7:5001\n0 0 10.0.0.1:21002 203.0.113.9:4000\n0 0 10.0.0.1:22 192.0.2.1:50\n")
+        self.assertEqual(app.snell_ips_by_port(out), {21001: ["198.51.100.7"], 21002: ["203.0.113.9"], 22: ["192.0.2.1"]})
+
+    def test_loop_does_not_overwrite_edits_made_meanwhile(self):
+        app.snell_key_add({}); app.snell_key_add({}); app.snell_acct_save({"u": "ali", "key": "k1"}); app.snell_acct_save({"u": "bob", "key": "k2"})
+        counters = iter([5000, 9000])
+        def fake(c, *a, **k):
+            if c[:2] == ["systemctl", "show"]:
+                v = next(counters)
+                return 0, "\n\n".join("Id=sshplus-snell@%s.service\nActiveState=active\nIPIngressBytes=%d\nIPEgressBytes=0" % (n, v) for n in ("ali", "bob")), ""
+            return 0, "", ""
         app.cmd = fake
-        app.snell_acct_tick(a, {}); self.assertEqual(a["used"], 0)                                 # first sample is the baseline
-        app.snell_acct_tick(a, {}); self.assertEqual(a["used"], 1500)
-        app.snell_acct_tick(a, {}); self.assertEqual(a["used"], 1600)                              # the process restarted: counter starts again
-        a["used"] = 1073741824; vals = iter([(0, 0)] * 3); self.log.clear()
-        app.snell_acct_tick(a, {}); self.assertIn(["systemctl", "stop", "sshplus-snell@x.service"], self.log)
+        app.snell_loop_once()                                                                       # baseline
+        orig = app.snell_acct_tick
+        def tick_then_edit(a, c, info, table, now=None):                                           # an edit and a delete land while the loop is working
+            d = orig(a, c, info, table, now)
+            if a["name"] == "bob": app.snell_acct_save({"edit": 1, "u": "ali", "q": "7"}); app.snell_acct_del({"u": "bob"})
+            return d
+        app.snell_acct_tick = tick_then_edit
+        try: app.snell_loop_once()
+        finally: app.snell_acct_tick = orig
+        accts = {x["name"]: x for x in app.snell_accts()}
+        self.assertEqual(list(accts), ["ali"]); self.assertEqual(accts["ali"]["q"], 7.0); self.assertEqual(accts["ali"]["used"], 4000)   # edit kept, deleted account not revived, bytes counted
+
+    def test_snell_state_is_part_of_the_backup(self):
+        self.assertIn(self.keep["SNELLF"], app.BK_FILES)
 
     def test_device_limit_keeps_the_first_addresses(self):
         seen = {"1.1.1.1": 10, "2.2.2.2": 20, "3.3.3.3": 30}

@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.9.11 — Snell review: lost updates, backup, load
+### Fixed
+- **Lost updates**: the 10-second Snell monitor read all accounts, worked for a while and then saved the whole list, so an edit, a renewal or a delete made in that moment could be overwritten (a deleted account could come back, a renewed one run out again). The loop now only adds the counted bytes to a freshly read file under a lock, and every Snell write (accounts, keys, shared server) takes the same lock. Unit-tested with an edit and a delete landing in the middle of a pass.
+- **Backup / restore ignored Snell**: `snell.json` (keys, accounts, volume used, shared-server settings) was not in the encrypted backup. It is now; after a restore the monitor rewrites each account's config and starts the services (the server binaries themselves are installed again from the Snell tab).
+- **Load**: every pass and every page load ran 2-3 commands per account. A pass is now one `systemctl show` for all accounts and one `ss` for all ports; the page load uses one `ss`.
+
 ## v1.9.10 — install every Snell version side by side
 ### Added
 - **"All (v1-v5 side by side)"** in the Snell install selector: installs v5.0.1 (the default server), v4.1.1 and open-snell v3.0.1 (it serves v1, v2 and v3) one after the other; a failing download does not stop the others and every step is listed. A row of ✅/▫️ marks shows which versions have a server binary of their own (v1-v3 share one). Every key then runs the server of its own version next to the others. v6 is left out of "all" because its release has to be typed in.
