@@ -1075,6 +1075,47 @@ class SnellAccounts(unittest.TestCase):
         self.assertEqual(app.snell_verdict([{"c2s": 100, "s2c": 40}]), "answered")
         self.assertEqual(app.snell_capture_api({"u": "nobody"})[0], 404)
 
+    def test_versions_1_to_6_and_installer_release_rules(self):
+        for v in "123456": self.assertEqual(app.snell_key_add({"ver": v})[0], 200, v)
+        self.assertEqual(app.snell_key_add({"ver": "7"})[0], 400); self.assertEqual(app.snell_key_add({"ver": "0"})[0], 400)
+        self.assertEqual([k["ver"] for k in app.snell_keys()], list("123456"))
+        started = []; keep = app.snell_install_job; app.snell_install_job = lambda v, r: started.append((v, r))
+        try:
+            self.assertEqual(app.snell_install({"ver": "3"})[0], 400)                                 # no known release for v3: it must be typed
+            self.assertEqual(app.snell_install({"ver": "3", "rel": "3.0.1; rm -rf /"})[0], 400)
+            self.assertEqual(app.snell_install({"ver": "3", "rel": "v3.0.1"})[0], 200)
+            import time as _t; _t.sleep(0.2); self.assertEqual(started, [("3", "v3.0.1")])
+            app.SNELLS["run"] = False
+            self.assertEqual(app.snell_install({"ver": "5"})[0], 200); _t.sleep(0.2); self.assertEqual(started[-1], ("5", "v5.0.1"))
+        finally: app.snell_install_job = keep; app.SNELLS["run"] = False
+        a = app.snell_accts()
+        app.snell_acct_save({"u": "ali", "key": "k3"}); self.assertEqual(open(app.SNELL_DIR + "/ali.ver").read().strip(), "3")
+
+    def test_run_wrapper_picks_the_binary_of_the_version(self):
+        import subprocess, tempfile, stat
+        d = tempfile.mkdtemp(); os.makedirs(d + "/bin"); os.makedirs(d + "/snell")
+        src = open(os.path.join(os.path.dirname(__file__), "..", "scripts", "sshplus-snell-run")).read().replace("/etc/SSHPlus/snell", d + "/snell").replace("/usr/local/bin", d + "/bin")
+        open(d + "/run", "w").write(src); os.chmod(d + "/run", 0o755)
+        for n in ("snell-server", "snell-server-v3"):
+            open(d + "/bin/" + n, "w").write("#!/bin/sh\necho %s \"$@\"\n" % n); os.chmod(d + "/bin/" + n, 0o755)
+        def run(name, ver):
+            if ver is not None: open("%s/snell/%s.ver" % (d, name), "w").write(ver + "\n")
+            return subprocess.run([d + "/run", name], capture_output=True, text=True).stdout.strip()
+        self.assertEqual(run("a", "3"), "snell-server-v3 -c %s/snell/a.conf" % d)
+        self.assertTrue(run("b", "5").startswith("snell-server -c"))                                # no v5 binary: the default one
+        self.assertTrue(run("c", None).startswith("snell-server -c"))
+        self.assertEqual(subprocess.run([d + "/run", "bad;name"], capture_output=True, text=True).returncode, 1)
+
+    def test_shared_server_settings_do_not_wipe_keys_and_accounts(self):
+        # regression: snell_save used to rewrite the whole file, so Install / Enable / new PSK deleted every key and account
+        app.snell_key_add({}); app.snell_acct_save({"u": "ali", "key": "k1"})
+        app.snell_toggle({"on": 1, "port": 20500}); app.snell_regen(); app.snell_toggle({"on": 0})
+        self.assertEqual([k["id"] for k in app.snell_keys()], ["k1"]); self.assertEqual([a["name"] for a in app.snell_accts()], ["ali"])
+        keep = app.snell_install_job; app.snell_install_job = lambda v, r: None
+        try: app.snell_install({"ver": "5"})
+        finally: app.snell_install_job = keep; app.SNELLS["run"] = False
+        self.assertEqual([a["name"] for a in app.snell_accts()], ["ali"]); self.assertEqual(len(app.snell_keys()), 1)
+
     def test_over_quota_or_expired(self):
         a = {"name": "x", "port": 21001, "psk": "a" * 32, "q": 1.0, "exp": 0, "lim": 1, "used": 0}
         self.assertFalse(app.snell_acct_over(a)); a["used"] = 1073741824; self.assertTrue(app.snell_acct_over(a))

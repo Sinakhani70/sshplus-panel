@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.9.6 — Snell versions 1-6 and a data-loss fix
+### Fixed
+- **Pressing Install, Enable/Disable or "new key (PSK)" of the shared Snell server rewrote `snell.json` and deleted every Snell key and account** (since v1.9.1). The shared-server settings are now merged into the file; a regression test covers it. If accounts disappeared from the Snell tab after one of those buttons, the services `sshplus-snell@<name>` may still be running (`systemctl list-units 'sshplus-snell@*'`): recreate the account with the same name on a new key.
+### Added
+- **Snell versions 1 to 6** in the install selector, the key form and the download selector. One `snell-server` binary per version (`/usr/local/bin/snell-server-v<N>`); an account runs the binary of its key's version through `sshplus-snell-run` (falls back to the default binary). Releases known to the panel: **v5.0.1 and v4.1.1** (the Surge release notes list v5.0.1 as the newest). For any other version the exact release must be typed in (e.g. `v3.0.1`): I found no official notes for v1-v3, and v6 appears only as a beta in third-party docs, so no download URL is guessed for them.
+### Not verified
+- Whether a given release exists at `dl.nssurge.com`, and whether a v5 server accepts v1-v3 clients (mihomo's docs say v5 servers accept v4 clients).
+
 ## v1.9.5 — Snell connection test (what happens on the wire)
 ### Added
 - **🔍 button on every Snell account**: listens for 10 s on that account's port with a packet socket (headers only, no payload is read) while you press Connect in the client, and shows per client connection: SYN seen, bytes/packets the client sent, bytes/packets the server sent back, server FIN/RST, with a plain verdict: *nothing arrived* (client did not connect or something blocks the path), *TCP but no data*, *client sent data but the server stayed silent* (PSK / obfs / protocol version mismatch is the usual reason: Snell drops silently), or *the server answered*. The verdict is an interpretation, not proof. Frame parsing and the verdict are unit-tested with built packets; not run against a real Snell client.
