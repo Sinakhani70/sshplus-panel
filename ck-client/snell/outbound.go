@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -42,10 +43,21 @@ func NewClient(cfg Config, pingTarget string, logf func(string, ...any)) *Client
 // Start proves that the server answers with this PSK/obfs (so a wrong secret is
 // reported at once, not as a silent stall) and starts the latency probe.
 func (c *Client) Start() error {
+	v := c.cfg.Version
+	if v != 4 {
+		v = 5
+	}
+	c.log("Snell v%d: speaking the v4 protocol (v4 and v5 servers accept it)", v)
 	target := c.probeTarget()
 	if _, err := c.measure(target, 15*time.Second); err != nil {
-		c.cancel()
-		return fmt.Errorf("the Snell server did not accept the connection (%v) - check the address, port, PSK, obfs and that the server is running", err)
+		var se *ServerError
+		if errors.As(err, &se) {
+			// the server answered with an error for the probe target: the PSK and obfs are right
+			c.log("Snell server reachable (it refused the probe target: %s)", se.Msg)
+		} else {
+			c.cancel()
+			return fmt.Errorf("%s", explain(err))
+		}
 	}
 	c.link.Store(true)
 	if c.pingTarget != "" && c.pingTarget != "off" {
@@ -155,3 +167,17 @@ func (c *Client) Up() int64       { return c.ctr.Up.Load() }
 func (c *Client) Down() int64     { return c.ctr.Down.Load() }
 func (c *Client) PingMs() int64   { return c.ping.Load() }
 func (c *Client) Connected() bool { return c.link.Load() }
+
+// explain turns a start-up failure into advice a user can act on.
+func explain(err error) string {
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "refused"):
+		return "connection refused - the Snell service is not running on that port (a CK.VPN account that expired or used up its volume is stopped by the panel), or the port is wrong"
+	case strings.Contains(msg, "timeout") || strings.Contains(msg, "deadline"):
+		return "the Snell server did not answer in time - check the address and port, the server firewall, or whether the PSK/obfs is right"
+	case strings.Contains(msg, "EOF") || strings.Contains(msg, "reset"):
+		return "the Snell server closed the connection - the PSK, obfs or version does not match the server"
+	}
+	return "the Snell server did not accept the connection (" + msg + ") - check address, port, PSK and obfs"
+}

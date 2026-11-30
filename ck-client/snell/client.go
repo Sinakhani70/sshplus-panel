@@ -22,6 +22,7 @@ type Config struct {
 	Port     int
 	DialAddr string // optional IP to connect to instead of resolving Host
 	PSK      string
+	Version  int    // 4 or 5 (informational: v5 servers accept the v4 protocol this client speaks)
 	Obfs     string // "", "off", "http" or "tls"
 	ObfsHost string // default "bing.com"
 }
@@ -42,6 +43,14 @@ func (c *Config) addr() string {
 	}
 	return net.JoinHostPort(h, strconv.Itoa(c.Port))
 }
+
+// ServerError is an error reply of the Snell server: it proves that the PSK was right.
+type ServerError struct {
+	Code int
+	Msg  string
+}
+
+func (e *ServerError) Error() string { return fmt.Sprintf("snell server error %d: %s", e.Code, e.Msg) }
 
 // Conn is a proxied TCP stream. The server's reply is consumed on the first Read.
 type Conn struct {
@@ -74,7 +83,7 @@ func (c *Conn) waitReady() error {
 		}
 		msg := make([]byte, h[1])
 		io.ReadFull(c.recConn, msg)
-		c.rerr = fmt.Errorf("snell server error %d: %s", h[0], msg)
+		c.rerr = &ServerError{Code: int(h[0]), Msg: string(msg)}
 	default:
 		c.rerr = fmt.Errorf("snell: unexpected reply %d", b[0])
 	}

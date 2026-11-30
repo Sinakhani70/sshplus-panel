@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -148,5 +149,43 @@ func TestParseSurge(t *testing.T) {
 		if _, err := ParseSurge(bad); err == nil {
 			t.Errorf("%q should fail", bad)
 		}
+	}
+}
+
+func TestParseVersions(t *testing.T) {
+	for _, v := range []string{"4", "5"} {
+		ps, err := ParseSurge("n = snell, h, 1000, psk=abcdefabcdefabcd, version=" + v)
+		if err != nil || ps[0].Version != func() int { n, _ := strconv.Atoi(v); return n }() {
+			t.Fatalf("v%s: %v %+v", v, err, ps)
+		}
+	}
+	ps, _ := ParseSurge("n = snell, h, 1000, psk=abcdefabcdefabcd") // the panel always writes it, default is 5
+	if ps[0].Version != 5 {
+		t.Fatalf("default version %d", ps[0].Version)
+	}
+	for _, v := range []string{"1", "2", "3", "6"} {
+		if _, err := ParseSurge("n = snell, h, 1000, psk=abcdefabcdefabcd, version=" + v); err == nil || !strings.Contains(err.Error(), "not supported") {
+			t.Errorf("version %s should be refused, got %v", v, err)
+		}
+	}
+}
+
+func TestStartAcceptsServerErrorReply(t *testing.T) {
+	// the probe target is unreachable: the server answers with an error reply, which still proves PSK/obfs are right
+	srv := startServer(t, "0123456789abcdef", map[string]string{"1.1.1.1:443": "127.0.0.1:1"})
+	c := NewClient(Config{Host: "127.0.0.1", Port: srv.port(), PSK: "0123456789abcdef", Version: 5}, "off", t.Logf)
+	if err := c.Start(); err != nil {
+		t.Fatalf("a server error reply must count as reachable: %v", err)
+	}
+	c.Stop()
+}
+
+func TestStartExplainsRefusedPort(t *testing.T) {
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close() // nothing listens any more
+	err := NewClient(Config{Host: "127.0.0.1", Port: port, PSK: "0123456789abcdef"}, "off", nil).Start()
+	if err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Fatalf("want advice about a stopped service, got %v", err)
 	}
 }

@@ -48,7 +48,7 @@ func (t *tunnel) counters() (int64, int64, int64, bool) {
 type snellOut struct{ c *snell.Client }
 
 func newSnellOut(p *profile, logf func(string, ...any)) *snellOut {
-	cfg := snell.Config{Host: p.Host, Port: p.Port, DialAddr: p.DialAddr, PSK: p.PSK, Obfs: p.Obfs, ObfsHost: p.ObfsHost}
+	cfg := snell.Config{Host: p.Host, Port: p.Port, DialAddr: p.DialAddr, PSK: p.PSK, Obfs: p.Obfs, ObfsHost: p.ObfsHost, Version: p.SnellVersion}
 	return &snellOut{c: snell.NewClient(cfg, p.PingTarget, logf)}
 }
 

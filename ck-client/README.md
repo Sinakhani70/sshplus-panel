@@ -39,7 +39,8 @@ choose *Protocol: Snell* in a profile, or copy the Surge-style line the panel sh
 (`CK-Snell = snell, HOST, PORT, psk=..., version=5, obfs=tls`) and press **Import**.
 
 * Implemented in `snell/` (Go): the v4 record layer (Argon2id key, AES-128-GCM, padded frames), TCP connect, UDP over TCP, `obfs=http|tls`. Snell **v5 servers accept v4 clients**, so profiles of both versions use this layer.
-* The panel's Snell server has **one shared PSK** (no per-user accounts, quotas or expiry).
+* **Same options as the panel** (Settings > Snell, and the Snell accounts/keys of panel v1.9.1+): version **5** (default) or **4**, obfs off/http/tls, the PSK and the port. The panel writes one Surge-style line per account (`CK-<name> = snell, HOST, PORT, psk=..., version=5, ...`, each with its own port and PSK); paste several lines at once and every account becomes a profile. Versions below 4 are refused (different encryption; the panel does not offer them).
+* A CK.VPN Snell account that expired or used up its volume is **stopped by the panel**; the app then reports "connection refused - the Snell service is not running ..." instead of a vague timeout. A reply of the server (even an error for the probe target) counts as "the PSK is right".
 * Every TCP flow and every UDP flow opens its own connection to the server. Ping = time to connect to the ping target through the server.
 * **Verified:** unit tests, and interoperability in both directions with an independent Snell implementation (mihomo) for TCP and UDP. **Not verified:** a real `snell-server` binary (Surge's download is not reachable from the build environment), `obfs` against the real server (the obfuscation code is the common simple-obfs one), and whether the server relays UDP. If the app says the server "did not accept the connection", check address, port, PSK, obfs and that the service runs.
 * iOS: the shared core already speaks Snell, the Swift UI has no Snell fields yet.

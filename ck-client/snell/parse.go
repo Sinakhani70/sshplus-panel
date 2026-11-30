@@ -79,8 +79,11 @@ func parseFields(name string, f []string) (Proxy, error) {
 			p.PSK = v
 		case "version":
 			n, err := strconv.Atoi(v)
-			if err != nil || n < 1 || n > 6 {
+			if err != nil || n < 1 || n > 9 {
 				return p, errors.New("bad version")
+			}
+			if n != 4 && n != 5 {
+				return p, fmt.Errorf("Snell v%d is not supported: this app speaks v4/v5, the versions of the CK.VPN panel", n)
 			}
 			p.Version = n
 		case "obfs":

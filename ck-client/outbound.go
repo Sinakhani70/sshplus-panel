@@ -46,7 +46,7 @@ func (t *Tunnel) Counters() (int64, int64) { return t.Up.Load(), t.Down.Load() }
 type snellOutbound struct{ c *snell.Client }
 
 func newSnellOutbound(p *Profile, logf func(string, ...any)) *snellOutbound {
-	cfg := snell.Config{Host: p.Host, Port: p.Port, DialAddr: p.dialAddr, PSK: p.PSK, Obfs: p.Obfs, ObfsHost: p.ObfsHost}
+	cfg := snell.Config{Host: p.Host, Port: p.Port, DialAddr: p.dialAddr, PSK: p.PSK, Obfs: p.Obfs, ObfsHost: p.ObfsHost, Version: p.SnellVersion}
 	return &snellOutbound{c: snell.NewClient(cfg, p.PingTarget, logf)}
 }
 

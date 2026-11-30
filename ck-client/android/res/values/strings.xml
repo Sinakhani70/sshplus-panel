@@ -71,4 +71,12 @@
     <string name="f_obfs">Obfuscation (must match the server)</string>
     <string name="f_obfs_host">Obfs host (default bing.com)</string>
     <string name="err_psk">Enter the Snell PSK.</string>
+    <string name="sec_server">Server</string>
+    <string name="sec_ssh_login">SSH login</string>
+    <string name="sec_ssh_conn">SSH connection</string>
+    <string name="sec_snell">Snell</string>
+    <string name="sec_network">Network</string>
+    <string name="f_snell_version">Snell version (as shown in the panel)</string>
+    <string name="hint_psk">Copy it from the panel (16-64 letters and digits), or import the account\'s line.</string>
+    <string name="hint_version">A v5 server accepts the v4 protocol this app speaks, so both versions work.</string>
 </resources>

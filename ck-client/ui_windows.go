@@ -355,7 +355,7 @@ func (g *gui) reloadProfiles(sel string) {
 	names := make([]string, len(g.profiles))
 	idx := 0
 	for i, p := range g.profiles {
-		names[i] = p.Name
+		names[i] = p.Name + "   ·   " + profileTag(p)
 		if p.Name == sel {
 			idx = i
 		}
@@ -393,6 +393,25 @@ func (g *gui) importClipboard() {
 			walk.MsgBox(g.mw, appName, fmt.Sprintf("Imported %d profile(s):\r\n%s", len(names), strings.Join(names, "\r\n")), walk.MsgBoxIconInformation)
 		})
 	}()
+}
+
+// profileTag is the short protocol label shown next to a profile's name.
+func profileTag(p *Profile) string {
+	switch {
+	case p.isSnell():
+		v := p.SnellVersion
+		if v != 4 {
+			v = 5
+		}
+		t := fmt.Sprintf("Snell v%d", v)
+		if p.Obfs != "" {
+			t += " " + p.Obfs
+		}
+		return t
+	case p.Transport == "tls":
+		return "SSH + TLS"
+	}
+	return "SSH"
 }
 
 func (g *gui) deleteSelected() {
@@ -618,18 +637,37 @@ func (g *gui) edit(p *Profile) {
 	var sshW, snellW []walk.Widget // shown depending on the protocol
 	ssh := func(ws ...walk.Widget) { sshW = append(sshW, ws...) }
 	snl := func(ws ...walk.Widget) { snellW = append(snellW, ws...) }
+	section := func(title string) *walk.Label { // small accent heading that groups the fields below it
+		l, _ := walk.NewLabel(scroll)
+		l.SetText(strings.ToUpper(title))
+		l.SetTextColor(cPrim)
+		l.SetFont(font(8, walk.FontBold))
+		return l
+	}
+	hint := func(t string) *walk.Label {
+		l, _ := walk.NewLabel(scroll)
+		l.SetText(t)
+		l.SetTextColor(cMuted)
+		l.SetFont(font(8, 0))
+		return l
+	}
 
+	// ---- profile
 	label("Profile name")
 	eName := input(p.Name)
 	eName.SetReadOnly(!isNew)
 	label("Protocol")
 	cType := combo([]string{"SSH (with UDPGW)", "Snell"}, map[bool]int{true: 1, false: 0}[p.isSnell()])
+
+	// ---- server
+	section("Server")
 	label("Server (IP or domain)")
 	eHost := input(p.Host)
-	label("Port (SSH or Snell)")
+	label("Port")
 	ePort := input(strconv.Itoa(p.Port))
 
 	// ---- SSH only
+	ssh(section("SSH login"))
 	ssh(label("Username"))
 	eUser := input(p.User)
 	ssh(eUser)
@@ -646,10 +684,34 @@ func (g *gui) edit(p *Profile) {
 	darkControl(eKey, "DarkMode_Explorer")
 	ssh(eKey)
 
-	// ---- Snell only
+	ssh(section("SSH connection"))
+	ssh(label("Transport"))
+	cTr := combo([]string{"SSH direct", "SSH over TLS (SNI)"}, map[bool]int{true: 1, false: 0}[p.Transport == "tls"])
+	ssh(cTr)
+	ssh(label("SNI (TLS only)"))
+	eSNI := input(p.SNI)
+	ssh(eSNI)
+	ssh(label("UDPGW (UDP for games, calls, DNS)"))
+	cGW := combo([]string{"Enabled", "Disabled"}, map[bool]int{true: 0, false: 1}[p.UdpgwEnabled])
+	ssh(cGW)
+	ssh(label("UDPGW address (as seen from the server)"))
+	eGW := input(p.UdpgwAddr)
+	ssh(eGW)
+
+	// ---- Snell only (same options as Settings > Snell / the Snell accounts of the CK.VPN panel)
+	snl(section("Snell"))
 	snl(label("PSK" + map[bool]string{true: " (leave empty to keep the saved one)", false: ""}[!isNew && p.PSK != ""]))
 	ePSK := input("")
 	snl(ePSK)
+	snl(hint("Copy it from the panel (16-64 letters and digits), or import the account's line."))
+	snl(label("Snell version (as shown in the panel)"))
+	verIdx := 0 // 5 is the panel's default
+	if p.SnellVersion == 4 {
+		verIdx = 1
+	}
+	cVer := combo([]string{"5", "4"}, verIdx)
+	snl(cVer)
+	snl(hint("A v5 server accepts the v4 protocol this app speaks, so both versions work."))
 	snl(label("Obfuscation (must match the server)"))
 	obfsItems := []string{"off", "http", "tls"}
 	obfsIdx := 0
@@ -664,21 +726,11 @@ func (g *gui) edit(p *Profile) {
 	eObfsHost := input(p.ObfsHost)
 	snl(eObfsHost)
 
+	// ---- network
+	section("Network")
 	label("Mode")
 	modes := []string{"VPN (all apps)", "SOCKS5 proxy only"}
 	cMode := combo(modes, map[bool]int{true: 1, false: 0}[p.Mode == "proxy"])
-	ssh(label("Transport"))
-	cTr := combo([]string{"SSH direct", "SSH over TLS (SNI)"}, map[bool]int{true: 1, false: 0}[p.Transport == "tls"])
-	ssh(cTr)
-	ssh(label("SNI (TLS only)"))
-	eSNI := input(p.SNI)
-	ssh(eSNI)
-	ssh(label("UDPGW"))
-	cGW := combo([]string{"Enabled", "Disabled"}, map[bool]int{true: 0, false: 1}[p.UdpgwEnabled])
-	ssh(cGW)
-	ssh(label("UDPGW address (as seen from the server)"))
-	eGW := input(p.UdpgwAddr)
-	ssh(eGW)
 	label("DNS servers (comma separated)")
 	eDNS := input(strings.Join(p.DNS, ","))
 	label("Ping target host:port (measured through the server; \"off\" = no ping)")
@@ -739,7 +791,7 @@ func (g *gui) edit(p *Profile) {
 			np.PSK = strings.TrimSpace(ePSK.Text())
 			np.Obfs = []string{"", "http", "tls"}[max(cObfs.CurrentIndex(), 0)]
 			np.ObfsHost = strings.TrimSpace(eObfsHost.Text())
-			np.SnellVersion = 5
+			np.SnellVersion = []int{5, 4}[max(cVer.CurrentIndex(), 0)]
 		} else {
 			np.Type = "ssh"
 		}
