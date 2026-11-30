@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.9.12 — Snell protocol differences (from the open source clients) applied to the panel
+Sources read: open-snell (server v1-v3) and mihomo `transport/snell` (interoperates with Surge's servers); the full table is in `docs/SNELL-PROTOCOL.md`.
+### Findings
+- v1 = ChaCha20-Poly1305, v2/v3 = AES-128-GCM (all Argon2id-derived keys); v4 has its own record layer whose first flight carries 256-511 random padding bytes; **v5 is v4 on the wire** (mihomo maps 5 to 4); v6 has traffic shaping instead of simple-obfs, a 12-255 byte PSK and a per-user ClientID; UDP exists from v3.
+### Changed
+- Clash / Stash YAML now says `version: 4` for a v5 key (older cores reject 5); Surge / Loon keep 5.
+- **v6 keys cannot have obfs** (form, API, server config and all downloads); the version dropdown switches the obfs select off for v6.
+- The plain-details file states UDP support per version.
+- The 🔍 test compares the client's generation (judged from the size of its first flight, obfs off only) with the key's version and warns on a mismatch. In the field capture (456 bytes from the client, nothing back) the client was speaking v4+.
+### Not verified
+- Surge's own server could not be run here; "v5 server accepts a v4 client" rests on mihomo's v5 == v4.
+
 ## v1.9.11 — Snell review: lost updates, backup, load
 ### Fixed
 - **Lost updates**: the 10-second Snell monitor read all accounts, worked for a while and then saved the whole list, so an edit, a renewal or a delete made in that moment could be overwritten (a deleted account could come back, a renewed one run out again). The loop now only adds the counted bytes to a freshly read file under a lock, and every Snell write (accounts, keys, shared server) takes the same lock. Unit-tested with an edit and a delete landing in the middle of a pass.

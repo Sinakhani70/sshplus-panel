@@ -394,7 +394,8 @@ async function snellCap(u){
     silent:L("کلاینت داده فرستاد ولی سرور هیچ جوابی نداد. معمولاً یعنی PSK، obfs یا نسخهٔ پروتکل کلاینت با سرور نمی‌خواند (Snell بی‌صدا رد می‌کند). این تفسیر است نه اثبات.","The client sent data but the server answered nothing. Usually the PSK, obfs or protocol version of the client does not match the server (Snell drops silently). An interpretation, not proof."),
     psk:L("سرور لاگ کرد «message authentication failed»: PSK یا obfs کلاینت با سرور فرق دارد (نه نسخه).","The server logged “message authentication failed”: the client's PSK or obfs differs from the server's (not the version)."),
     answered:L("سرور جواب داد: handshake رد نشده؛ مشکل جای دیگری است (مسیر برگشت، کلاینت).","The server answered: the handshake was not rejected; the problem is elsewhere (return path, client).")}[r.verdict];
-  e.innerText=V+"\n"+(r.log&&r.log.length?"server log: "+r.log.join(" | ")+"\n":"")+(r.rows||[]).map(x=>`${x.ip}:${x.port}  → ${x.c2s} B (${x.pk_c2s} pk)  ← ${x.s2c} B (${x.pk_s2c} pk)${x.syn?" SYN":""}${x.fin_srv?" server-FIN":""}${x.rst_srv?" server-RST":""}`).join("\n")
+  const G=r.gen_mismatch?L("⚠️ اندازهٔ بسته‌های کلاینت نشان می‌دهد نسخهٔ "+r.client_gen+" صحبت می‌کند ولی کلید این اکانت "+r.key_gen+" است (نسخهٔ کلاینت و کلید را یکی کن). این حدس از اندازهٔ بسته‌هاست.","⚠️ The client's packet sizes look like "+r.client_gen+" but this account's key is "+r.key_gen+" (make client and key the same version). A guess from packet sizes.")+"\n":"";
+  e.innerText=V+"\n"+G+(r.log&&r.log.length?"server log: "+r.log.join(" | ")+"\n":"")+(r.rows||[]).map(x=>`${x.ip}:${x.port}  → ${x.c2s} B (${x.pk_c2s} pk)  ← ${x.s2c} B (${x.pk_s2c} pk)${x.syn?" SYN":""}${x.fin_srv?" server-FIN":""}${x.rst_srv?" server-RST":""}`).join("\n")
 }
 async function snellDl(u){
   const fmt=$("snFmt").value, ver=$("snFver").value;
@@ -418,6 +419,7 @@ async function loadSnellKeys(){
   $("nkey").innerHTML=free.length?free.map(k=>`<option value="${esc(k.id)}">${esc(k.id)} · ${k.port} · v${esc(k.ver)}${k.obfs!=="off"?" · "+esc(k.obfs):""}</option>`).join(""):`<option value="">${esc(L("کلید آزاد نیست: در تب Snell بساز","no free key: create one in the Snell tab"))}</option>`;
   if(cur&&free.some(k=>k.id===cur)) $("nkey").value=cur
 }
+function skVerSw(){const v6=$("skVer").value==="6"; if(v6) $("skObfs").value="off"; $("skObfs").disabled=v6}
 async function snellKeyAdd(){
   const n=Math.min(Math.max(parseInt($("skCount").value)||1,1),20); let err="";
   for(let i=0;i<n;i++){
