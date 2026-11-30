@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.9.9 — warning when a key's Snell version has no binary of its own
+### Added
+- The key list shows ⚠️ when the binary of the key's version is not installed: the account then runs on the default server (v5) instead of a server of its own version (v1-v3 need the open-snell install, v4 needs the v4 install). Field report that led to it: v3 (open-snell) worked completely with Clash/CK Client, a v4 account on the official server was closed by the server ("PSK, obfs or version does not match") — the panel's PSK path is the same for both, so the v4 failure points to the version/binary pairing or the client's v4 handshake, not to the panel's configuration.
+
 ## v1.9.8 — Snell ports can no longer collide
 ### Fixed
 - The shared Snell server, the keys and the accounts each run as their own process on their own port, so they did not interfere while running, but the port checks were one-sided: the shared server could be switched onto a port a key already uses, and the SSH/Dropbear/TLS port settings did not know the Snell ports (a stopped account that is over quota keeps its port reserved). All Snell ports (shared server while enabled, keys, accounts) are now reserved against each other, against SSH/Dropbear/game/TLS port changes and against UDPGW. Unit-tested.

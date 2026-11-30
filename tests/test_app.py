@@ -1136,6 +1136,14 @@ class SnellAccounts(unittest.TestCase):
         self.assertIn(21500, app.snell_ports_used()); self.assertNotIn(20443, app.snell_ports_used())        # shared server off: its port is free again
         self.assertEqual(app.snell_toggle({"on": 1, "port": 20444})[0], 200); self.assertIn(20444, app.snell_ports_used())
 
+    def test_exact_binary_flag(self):
+        self.assertTrue(app.snell_exact_bin("5"))                                                   # the default binary is v5
+        self.assertFalse(app.snell_exact_bin("4")); self.assertFalse(app.snell_exact_bin("3"))
+        keep = os.path.exists
+        app.os.path.exists = lambda p: True if str(p).endswith(("snell-server-v4", "snell-server-v3")) or p == app.SNELL_BIN else keep(p)
+        try: self.assertTrue(app.snell_exact_bin("4")); self.assertTrue(app.snell_exact_bin("1")); self.assertTrue(app.snell_exact_bin("2"))
+        finally: app.os.path.exists = keep
+
     def test_over_quota_or_expired(self):
         a = {"name": "x", "port": 21001, "psk": "a" * 32, "q": 1.0, "exp": 0, "lim": 1, "used": 0}
         self.assertFalse(app.snell_acct_over(a)); a["used"] = 1073741824; self.assertTrue(app.snell_acct_over(a))

@@ -439,7 +439,7 @@ def snell_state(host=""):
   return {"installed":os.path.exists(SNELL_BIN),"on":c["on"],"up":up,"port":c["port"],"obfs":c["obfs"],"ver":c["ver"],"psk":c["psk"],"fw":fw_kind(),"job":job,
           "line":snell_client_line(c,h or pub_ip()[0] or "SERVER_IP") if c["psk"] else "",
           "accts":[snell_acct_row(a,h or pub_ip()[0] or "SERVER_IP") for a in snell_accts()],
-          "keys":[{"id":k["id"],"port":k["port"],"obfs":k["obfs"],"ver":k["ver"],"acct":next((a["name"] for a in snell_accts() if a["key"]==k["id"]),"")} for k in snell_keys()],"kill_ok":SNELL_LIM["kill_ok"]}
+          "keys":[{"id":k["id"],"port":k["port"],"obfs":k["obfs"],"ver":k["ver"],"exact":snell_exact_bin(k["ver"]),"acct":next((a["name"] for a in snell_accts() if a["key"]==k["id"]),"")} for k in snell_keys()],"kill_ok":SNELL_LIM["kill_ok"]}
 
 def snell_install_job(ver,rel):
   def step(label,ok,txt=""):
@@ -480,6 +480,11 @@ def snell_install(d):
   c=snell_cfg(); c["ver"]=ver; snell_save(c)
   threading.Thread(target=snell_install_job,args=(ver,rel),daemon=True).start()
   return 200,{"ok":1}
+
+def snell_exact_bin(ver):
+  # True when a binary of exactly this Snell version is installed; otherwise the default server (v5) would run the account (see sshplus-snell-run)
+  if os.path.exists("/usr/local/bin/snell-server-v%s"%("3" if ver in SNELL_OSS else ver)): return True
+  return ver=="5" and os.path.exists(SNELL_BIN)
 
 def snell_ports_used():
   # every port Snell owns: the shared server (while enabled), the keys and the accounts (a stopped account keeps its port)
