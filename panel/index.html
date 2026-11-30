@@ -289,6 +289,10 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
     <b style="font-size:.85rem">نشست‌های متصل (RTT از TCP همین سرور)</b>
     <div id="nmSessSum" style="font-size:.76rem;color:var(--mu);margin:.3rem 0"></div>
     <div style="overflow-x:auto"><table class="t" id="nmSess" style="font-size:.76rem"></table></div>
+    <b style="font-size:.85rem;display:block;margin-top:1rem">جریان‌های UDP خروجی (UDPGW، زنده)</b>
+    <div style="font-size:.76rem;color:var(--mu);line-height:1.8;margin:.3rem 0">وقتی بازی را باز می‌کنی اینجا می‌بینی بازی UDP می‌فرستد یا نه و سرور بازی جواب می‌دهد یا نه. اگر بازی پینگ نشان نمی‌دهد: «بدون جواب» یعنی بسته رفته ولی جوابی برنگشته؛ نبودن جریان یعنی بازی اصلاً UDP از UDPGW نمی‌فرستد (مثلاً UDPGW در کلاینت خاموش است یا بازی پینگ را با ICMP می‌سنجد که از SSH عبور نمی‌کند).</div>
+    <div id="udpSum" style="font-size:.8rem;margin-bottom:.3rem"></div>
+    <div style="overflow-x:auto"><table class="t" id="udpTbl" style="font-size:.76rem"></table></div>
   </div>
   <div class="card"><h3 style="margin-bottom:.4rem;color:var(--pr)">🌐 وضعیت تانل (۲۴ ساعت گذشته)</h3>
     <div id="hTunSum" style="font-size:.82rem;color:var(--mu);margin-bottom:.4rem"></div><canvas id="cTun" style="width:100%;display:block"></canvas>

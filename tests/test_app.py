@@ -473,6 +473,26 @@ class CertificateFlow(unittest.TestCase):
         self.assertFalse(app.aaaa_mismatch([], {"2001:db8::2"}))
 
 
+class UdpFlows(unittest.TestCase):
+    CT = """ipv4     2 udp      17 28 src=10.60.0.1 dst=203.0.113.9 sport=43222 dport=9998 src=203.0.113.9 dst=10.60.0.1 sport=9998 dport=43222 mark=0 zone=0 use=2
+ipv4     2 udp      17 25 src=10.60.0.1 dst=198.51.100.7 sport=38108 dport=27015 [UNREPLIED] src=198.51.100.7 dst=10.60.0.1 sport=27015 dport=38108 mark=0 zone=0 use=2
+ipv4     2 udp      17 29 src=10.60.0.1 dst=8.8.8.8 sport=1111 dport=53 src=8.8.8.8 dst=10.60.0.1 sport=53 dport=1111 mark=0 zone=0 use=2
+ipv4     2 udp      17 27 src=192.168.5.5 dst=203.0.113.9 sport=1 dport=9999 src=203.0.113.9 dst=192.168.5.5 sport=9999 dport=1 mark=0 zone=0 use=2
+ipv4     2 tcp      6 431999 ESTABLISHED src=10.60.0.1 dst=1.2.3.4 sport=5 dport=443 src=1.2.3.4 dst=10.60.0.1 sport=443 dport=5 [ASSURED] mark=0 zone=0 use=2
+ipv4     2 udp      17 20 src=10.60.0.1 dst=10.60.0.1 sport=7 dport=8 src=10.60.0.1 dst=10.60.0.1 sport=8 dport=7 mark=0 zone=0 use=2
+"""
+    def test_replied_and_unreplied_flows(self):
+        r = app.udp_flows(self.CT, {"10.60.0.1", "127.0.0.1"})
+        self.assertEqual(r["n"], 2); self.assertEqual(r["unreplied"], 1)          # DNS, TCP, a foreign source and a flow to ourselves are not game traffic
+        self.assertEqual([(x["dst"], x["port"], x["replied"]) for x in r["rows"]], [("203.0.113.9", 9998, True), ("198.51.100.7", 27015, False)])
+        self.assertEqual(app.udp_flows("", {"10.60.0.1"})["n"], 0)
+
+    def test_limit_and_order(self):
+        many = "".join("ipv4 2 udp 17 %d src=10.0.0.1 dst=9.9.9.%d sport=1 dport=%d src=9.9.9.%d dst=10.0.0.1 sport=%d dport=1\n" % (i, i % 250, 1000 + i, i % 250, 1000 + i) for i in range(1, 100))
+        r = app.udp_flows(many, {"10.0.0.1"}, limit=5)
+        self.assertEqual((r["n"], len(r["rows"])), (99, 5)); self.assertEqual(r["rows"][0]["ttl"], 99)
+
+
 class UdpgwMtu(unittest.TestCase):
     def test_default_mtu_is_1500_and_the_range_is_wide(self):
         with tempfile.TemporaryDirectory() as d:

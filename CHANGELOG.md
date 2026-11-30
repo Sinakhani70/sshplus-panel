@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.8.8 — Live UDP flows (why does the game show no ping?)
+### Added
+- **Network monitor: "Outgoing UDP flows (UDPGW, live)".** Reads the kernel's connection table (`/proc/net/nf_conntrack`) and lists the UDP flows that leave this server (DNS, NTP and local/multicast traffic are left out) with, for each, whether the far end **answers** or the flow is `[UNREPLIED]`; refreshed every 3 s while the History tab is open. While a game is started it shows whether the game sends UDP through UDPGW at all, and whether the game servers reply: *no flows* = nothing reaches UDPGW (UDPGW off in the client, or the game measures ping with ICMP, which cannot pass through SSH or UDPGW); *flows without reply* = packets leave and nothing comes back (blocked UDP port, wrong exit, game server refusing). Checked in the lab with the real badvpn-udpgw: an answering and a silent destination are told apart.
+
 ## v1.8.7 — UDPGW: games could not enter the lobby
 ### Fixed
 - **A UDP datagram larger than the UDPGW "UDP MTU" (default 1200) reset the whole UDPGW session**, not only that packet: every UDP flow of the client died with it. Games send datagrams up to about 1472 bytes, so matchmaking (TCP/HTTPS) worked and the game then failed to enter the lobby (UDP). Measured in the lab with the real badvpn-udpgw: with 1200, a 1220-byte datagram gives "connection reset"; with 1500, sizes up to 1500 are answered (also with 4096 and 9000). The default is now **1500** (new installs and the start script), the panel accepts 576 to 9000 (it was limited to 1500), and the installer raises an existing configuration that still has exactly the old default of 1200 (other values are left alone). The Server settings page explains the setting. After updating, the UDPGW services restart with the new value.
