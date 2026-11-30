@@ -462,6 +462,49 @@ def udp_flows(text=None,local=None,limit=40):
   rows.sort(key=lambda r:-r["ttl"])
   return {"ok":1,"n":len(rows),"unreplied":sum(1 for r in rows if not r["replied"]),"rows":rows[:limit]}
 
+
+UDP_CAP_SKIP={123,5353,1900,137,138,51820}
+def parse_udp_frame(buf,hatype,proto,pkttype,local):
+  # one captured frame -> (direction "out"/"in", remote ip, remote port, local port, payload bytes) for IPv4 UDP of this host, else None.
+  # Ethernet frames carry a 14-byte header; tunnel/raw interfaces start with the IP header
+  if hatype==1:
+    if proto!=0x0800 or len(buf)<14+28: return None
+    ip=buf[14:]
+  else:
+    if not buf or buf[0]>>4!=4: return None
+    ip=buf
+  ihl=(ip[0]&15)*4
+  if len(ip)<ihl+8 or ip[9]!=17 or ip[6]&0x1f or ip[7]: return None                      # not UDP, or a non-first fragment
+  src=".".join(map(str,ip[12:16])); dst=".".join(map(str,ip[16:20]))
+  sp=(ip[ihl]<<8)|ip[ihl+1]; dp=(ip[ihl+2]<<8)|ip[ihl+3]; ln=max(0,((ip[ihl+4]<<8)|ip[ihl+5])-8)
+  if pkttype==4 and src in local and dst not in local: return ("out",dst,dp,sp,ln)
+  if pkttype==0 and dst in local and src not in local: return ("in",src,sp,dp,ln)
+  return None
+
+def udp_capture(secs=8):
+  # records the UDP packets that cross this server for a few seconds (headers only, no payload is read) and counts, per far end, how many
+  # went out and how many came back: "out > 0, in = 0" is a game server that does not answer (or an answer that never reaches us)
+  secs=min(max(int(secs),2),15); local=local_addrs()
+  try: s=socket.socket(socket.AF_PACKET,socket.SOCK_RAW,socket.htons(3)); s.settimeout(0.4)
+  except Exception as e: return 500,{"ok":0,"msg":"Packet capture is not available: "+str(e)[:80]}
+  agg={}; dns={"out":0,"in":0}; end=time.time()+secs; total=0
+  try:
+    while time.time()<end:
+      try: buf,a=s.recvfrom(65535)
+      except socket.timeout: continue
+      if a[0]=="lo": continue
+      r=parse_udp_frame(buf,a[3],a[1],a[2],local)
+      if not r: continue
+      d,rip,rp,lp,ln=r
+      if rp==53 or lp==53: dns[d]+=1; continue
+      if rp in UDP_CAP_SKIP or lp in UDP_CAP_SKIP: continue
+      e=agg.setdefault((rip,rp),{"out":0,"in":0,"bytes_out":0,"bytes_in":0}); e[d]+=1; e["bytes_"+d]+=ln; total+=1
+  finally: s.close()
+  rows=[dict(dst=k[0],port=k[1],**v) for k,v in agg.items()]
+  rows.sort(key=lambda r:-(r["out"]+r["in"]))
+  return 200,{"ok":1,"secs":secs,"dns":dns,"flows":len(rows),"out":sum(r["out"] for r in rows),"in":sum(r["in"] for r in rows),
+              "silent":sum(1 for r in rows if r["in"]==0),"rows":rows[:30]}
+
 def net_sessions():
   # per-connection TCP stats of the clients on the SSH/Dropbear/TLS ports, taken from this server's own TCP stack (ss -ti):
   # the RTT here includes the client's mobile network, so it separates "the server" from "the path to the client"
@@ -2463,6 +2506,7 @@ class H(BaseHTTPRequestHandler):
       elif p=="/api/ports": c,r=apply_ports(d); s.js(r,c)
       elif p=="/api/badvpn": c,r=save_bv(d); s.js(r,c)
       elif p=="/api/netmon/save": c,r=netmon_save(d); s.js(r,c)
+      elif p=="/api/netmon/capture": c,r=udp_capture(d.get("secs",8)); s.js(r,c)
       elif p=="/api/game": c,r=game_apply(bool(d.get("on"))); s.js(r,c)
       elif p=="/api/game/sshd": c,r=game_sshd_apply(d); s.js(r,c)
       elif p=="/api/bbr" and rjson(GAMEF,{}).get("on"): s.js({"ok":0,"msg":"Game Profile controls BBR and the queue discipline; turn it off first"},400)

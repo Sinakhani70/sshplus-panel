@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.8.9 — UDP capture without conntrack
+### Added
+- **"Record 8 s of UDP traffic"** (Network monitor): the live UDP flow table of v1.8.8 needs the kernel's connection tracking, which many servers do not load (no NAT, so `/proc/net/nf_conntrack` does not exist) and the table then stayed empty. The new button records the UDP packets that cross the server for 8 seconds with a plain packet socket (no extra package, headers only, never the content) and counts, per far end, packets out and packets back, so "the game server does not answer" is a visible `0 back`; DNS is counted separately (DNS with no answer is called out). When the connection-tracking table is missing the page now says so and points to the button. Checked in the lab with the real badvpn-udpgw: an answering destination (6 out / 6 back) and a silent one (4 out / 0 back) are told apart; frame parsing is unit-tested for Ethernet and tunnel-style (raw IP) interfaces, fragments, TCP and forwarded packets.
+
 ## v1.8.8 — Live UDP flows (why does the game show no ping?)
 ### Added
 - **Network monitor: "Outgoing UDP flows (UDPGW, live)".** Reads the kernel's connection table (`/proc/net/nf_conntrack`) and lists the UDP flows that leave this server (DNS, NTP and local/multicast traffic are left out) with, for each, whether the far end **answers** or the flow is `[UNREPLIED]`; refreshed every 3 s while the History tab is open. While a game is started it shows whether the game sends UDP through UDPGW at all, and whether the game servers reply: *no flows* = nothing reaches UDPGW (UDPGW off in the client, or the game measures ping with ICMP, which cannot pass through SSH or UDPGW); *flows without reply* = packets leave and nothing comes back (blocked UDP port, wrong exit, game server refusing). Checked in the lab with the real badvpn-udpgw: an answering and a silent destination are told apart.
