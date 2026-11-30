@@ -571,6 +571,26 @@ class ConnectionLimit(unittest.TestCase):
         self.assertEqual((vic, dips), ([3], ["4.4.4.4"]))
         vic, dips = app.limit_victims([1, 2], 1, {1: "", 2: ""}, {1: 10, 2: 20}); self.assertEqual((vic, dips), ([2], []))
 
+    def test_dead_old_connection_goes_before_the_fresh_reconnect(self):
+        # the phone moved from Wi-Fi to mobile data: the old connection is silent but still open, the new one is the same person
+        sip = {1: "1.1.1.1", 2: "2.2.2.2"}; start = {1: 10, 2: 500}
+        self.assertEqual(app.limit_victims([1, 2], 1, sip, start), ([2], ["2.2.2.2"]))                    # without idle data: newest goes
+        vic, dips = app.limit_victims([1, 2], 1, sip, start, {1: 120000, 2: 300})
+        self.assertEqual((vic, dips), ([1], ["1.1.1.1"]))
+        self.assertEqual(app.limit_victims([1, 2], 1, sip, start, {1: 20000, 2: 300})[0], [2])             # both alive: the older device stays
+        self.assertEqual(app.limit_victims([1, 2], 1, sip, start, {1: 90000, 2: 90000})[0], [2])           # both silent: back to age order
+
+    def test_ss_idle_parse(self):
+        out = ('0 0 10.0.0.1:442 203.0.113.7:50111 users:(("dropbear",pid=1871,fd=3))\n'
+               '\t cubic rtt:40/5 lastsnd:100 lastrcv:61000 lastack:100\n'
+               '0 0 10.0.0.1:442 198.51.100.2:4000 users:(("dropbear",pid=1900,fd=3))\n'
+               '\t cubic rtt:40/5 lastsnd:100 lastrcv:250 lastack:100\n')
+        keep = app.cmd
+        try:
+            app.cmd = lambda c, *a, **k: (0, out, ""); m = app.ss_idle()
+        finally: app.cmd = keep
+        self.assertEqual(m, {1871: 61000, 1900: 250})
+
     def test_limit_is_never_below_one(self):
         self.assertEqual(app.limit_victims([1, 2], 0, {1: "a", 2: "b"}, {1: 1, 2: 2}), ([2], ["b"]))
 
@@ -915,6 +935,43 @@ class Translations(unittest.TestCase):
                 if k not in en and not any(p.match(k) for p in pats): missing.append(k[:90])
         with open(os.path.join(ROOT, "panel", "index.html"), encoding="utf-8") as f: P().feed(f.read())
         self.assertEqual(missing, [], "Persian text without an English translation")
+
+class Snell(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.mkdtemp()
+        self.keep = {k: getattr(app, k) for k in ("SNELLF", "SNELL_CONF", "SNELL_BIN", "cmd", "enc", "dec", "snell_fw", "pub_ip", "rjson")}
+        app.SNELLF = self.d + "/snell.json"; app.SNELL_CONF = self.d + "/snell-server.conf"; app.SNELL_BIN = self.d + "/snell-server"
+        app.enc = lambda x: x; app.dec = lambda x: x; app.cmd = lambda c, *a, **k: (0, "", "")
+        app.snell_fw = lambda *a, **k: "none"; app.pub_ip = lambda: ("203.0.113.5", True)
+    def tearDown(self):
+        for k, v in self.keep.items(): setattr(app, k, v)
+
+    def test_conf_and_client_line(self):
+        c = dict(on=True, port=20443, psk="a" * 32, obfs="off", ver="5")
+        self.assertEqual(app.snell_conf_text(c), "[snell-server]\nlisten = 0.0.0.0:20443\npsk = " + "a" * 32 + "\nipv6 = false\n")
+        self.assertIn("obfs = tls", app.snell_conf_text(dict(c, obfs="tls")))
+        self.assertEqual(app.snell_client_line(c, "h.example"), "CK-Snell = snell, h.example, 20443, psk=" + "a" * 32 + ", version=5")
+        self.assertTrue(app.snell_client_line(dict(c, obfs="http"), "h").endswith("version=5, obfs=http"))
+
+    def test_toggle_rules_and_psk(self):
+        self.assertEqual(app.snell_toggle({"on": 1, "port": 20443})[0], 400)                      # not installed
+        open(app.SNELL_BIN, "w").write("x")
+        self.assertEqual(app.snell_toggle({"on": 1, "port": 80})[0], 400)                         # privileged port
+        self.assertEqual(app.snell_toggle({"on": 1, "port": 2053})[0], 400)                       # panel port
+        self.assertEqual(app.snell_toggle({"on": 1, "port": 20443, "obfs": "bad"})[0], 400)
+        r = app.snell_toggle({"on": 1, "port": 20443, "obfs": "http"})
+        self.assertEqual(r[0], 200); c = app.snell_cfg()
+        self.assertTrue(c["on"] and len(c["psk"]) == 32 and c["obfs"] == "http")
+        self.assertIn("psk = " + c["psk"], open(app.SNELL_CONF).read())
+        self.assertEqual(oct(os.stat(app.SNELL_CONF).st_mode & 0o777), "0o640")
+        old = c["psk"]; app.snell_regen(); self.assertNotEqual(app.snell_cfg()["psk"], old)
+        app.snell_toggle({"on": 0}); self.assertFalse(app.snell_cfg()["on"])
+
+    def test_bad_stored_values_fall_back(self):
+        app.wjson(app.SNELLF, {"on": 1, "port": "x", "psk": "short", "obfs": "evil", "ver": "9"})
+        c = app.snell_cfg(); self.assertEqual((c["port"], c["psk"], c["obfs"], c["ver"]), (20443, "", "off", "5"))
+
 
 
 if __name__ == "__main__":
