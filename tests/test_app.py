@@ -1016,6 +1016,47 @@ class SnellAccounts(unittest.TestCase):
         self.assertEqual(app.snell_key_del({"id": "k2"})[0], 200); self.assertEqual([k["id"] for k in app.snell_keys()], ["k1"])
         self.assertIn("version=4, obfs=tls", app.snell_acct_row(app.snell_accts()[0], "h")["line"])
 
+    def test_edit_moves_to_another_key_and_expiry_options(self):
+        app.snell_key_add({}); app.snell_key_add({"obfs": "tls"})
+        self.assertEqual(app.snell_acct_save({"u": "ali", "key": "k1", "d": "10"})[0], 200)
+        self.assertEqual(app.snell_acct_save({"u": "bob", "key": "k2"})[0], 200)
+        self.assertEqual(app.snell_acct_save({"edit": 1, "u": "ali", "key": "k2"})[0], 400)         # taken by bob
+        self.assertEqual(app.snell_acct_save({"edit": 1, "u": "ali", "key": "k9"})[0], 400)
+        app.snell_key_add({"port": "21777", "obfs": "http"})
+        old = [a for a in app.snell_accts() if a["name"] == "ali"][0]
+        self.assertEqual(app.snell_acct_save({"edit": 1, "u": "ali", "key": "k3", "d": "0"})[0], 200)
+        a = [x for x in app.snell_accts() if x["name"] == "ali"][0]
+        self.assertEqual((a["key"], a["port"], a["obfs"]), ("k3", 21777, "http")); self.assertNotEqual(a["psk"], old["psk"]); self.assertEqual(a["exp"], old["exp"])
+        self.assertIn("obfs = http", open(app.SNELL_DIR + "/ali.conf").read())
+        self.assertEqual(app.snell_key_del({"id": "k1"})[0], 200)                                   # the old key is free again
+        self.assertEqual(app.snell_acct_save({"edit": 1, "u": "ali", "never": 1})[0], 200); self.assertEqual([x for x in app.snell_accts() if x["name"] == "ali"][0]["exp"], 0)
+        self.assertEqual(app.snell_acct_save({"edit": 1, "u": "ali", "d": "5"})[0], 200); self.assertGreater([x for x in app.snell_accts() if x["name"] == "ali"][0]["exp"], 0)
+
+    def test_clash_file(self):
+        app.snell_key_add({"obfs": "tls", "ver": "4"}); app.snell_acct_save({"u": "ali", "key": "k1"})
+        y, fn = app.snell_acct_file("ali", "clash", "203.0.113.5"); a = app.snell_accts()[0]
+        self.assertEqual(fn, "ck-ali.yaml")
+        for want in ("type: snell", "server: 203.0.113.5", "port: %d" % a["port"], "psk: " + a["psk"], "mode: tls", "version: 4", "- MATCH,PROXY", "proxy-groups:"):
+            self.assertIn(want, y)
+        app.snell_key_add({}); app.snell_acct_save({"u": "bob", "key": "k2"})
+        y2, _ = app.snell_acct_file("bob", "clash", "203.0.113.5"); self.assertNotIn("obfs-opts", y2)
+        self.assertIn("psk=" + a["psk"], app.snell_acct_file("ali", "line", "h")[0]); self.assertIsNone(app.snell_acct_file("nobody", "clash", "h"))
+        self.assertIn("server: SERVER_IP", app.snell_clash_yaml(a, "bad host!"))
+
+    def test_every_format_and_version_override(self):
+        app.snell_key_add({"obfs": "tls", "ver": "5"}); app.snell_acct_save({"u": "ali", "key": "k1"}); a = app.snell_accts()[0]
+        want = {"clash": ("ck-ali.yaml", "version: 5"), "stash": ("ck-ali-stash.yaml", "(Stash)"), "surge": ("ck-ali-surge.conf", "[Proxy Group]"),
+                "loon": ("ck-ali-loon.conf", "= Snell,203.0.113.5,%d,psk=%s,version=5,obfs-name=tls" % (a["port"], a["psk"])),
+                "line": ("ck-ali.txt", "CK-ali = snell, 203.0.113.5"), "text": ("ck-ali.txt", "PSK    : " + a["psk"]), "json": ("ck-ali.json", '"psk": "%s"' % a["psk"])}
+        for fmt, (fn, frag) in want.items():
+            t, name = app.snell_acct_file("ali", fmt, "203.0.113.5"); self.assertEqual(name, fn, fmt); self.assertIn(frag, t, fmt); self.assertIn(a["psk"], t, fmt)
+        self.assertEqual(json.loads(app.snell_acct_file("ali", "json", "h")[0])["version"], 5)
+        for fmt, frag in (("clash", "version: 3"), ("surge", "version=3"), ("loon", "version=3"), ("line", "version=3"), ("text", "Version: 3"), ("json", '"version": 3')):
+            self.assertIn(frag, app.snell_acct_file("ali", fmt, "h", "3")[0], fmt)
+        self.assertIn("version: 5", app.snell_acct_file("ali", "clash", "h", "9")[0])               # an invalid override is ignored
+        self.assertIsNone(app.snell_acct_file("ali", "xml", "h"))
+        self.assertIn("obfs=tls, obfs-host=", app.snell_acct_file("ali", "surge", "h")[0])
+
     def test_over_quota_or_expired(self):
         a = {"name": "x", "port": 21001, "psk": "a" * 32, "q": 1.0, "exp": 0, "lim": 1, "used": 0}
         self.assertFalse(app.snell_acct_over(a)); a["used"] = 1073741824; self.assertTrue(app.snell_acct_over(a))

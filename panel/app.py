@@ -634,6 +634,53 @@ def snell_acct_row(a,host):
   return {"u":a["name"],"port":a["port"],"q":a["q"],"ugb":fmt_traffic(a["used"]),"exp":(datetime(1970,1,1)+timedelta(days=a["exp"])).strftime("%Y-%m-%d") if a["exp"] else "Never",
           "dl":left,"lim":a["lim"],"ips":ips,"over":snell_acct_over(a),"key":a["key"],"line":snell_client_line(dict(snell_cfg(),port=a["port"],psk=a["psk"],obfs=a["obfs"],ver=a["ver"]),host).replace("CK-Snell","CK-"+a["name"],1)}
 
+SNELL_OBFS_HOST="www.apple.com"
+SNELL_FORMATS={"clash":("yaml","Clash / Mihomo"),"stash":("yaml","Stash"),"surge":("conf","Surge / Shadowrocket"),"loon":("conf","Loon"),"line":("txt","Surge line"),"text":("txt","Plain details"),"json":("json","JSON")}
+
+def snell_view(a,host,ver=None):
+  # one account as the values every format is built from; ver = protocol version the client file should speak (3, 4 or 5)
+  h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else "SERVER_IP"
+  return {"name":a["name"],"label":"CK-"+a["name"],"host":h,"port":a["port"],"psk":a["psk"],"ver":ver if ver in ("3","4","5") else a["ver"],"obfs":a["obfs"]}
+
+def snell_clash_yaml(a,host,ver=None,stash=False):
+  # Clash / Mihomo profile (the layout people already use for Snell); Stash reads the same YAML
+  v=snell_view(a,host,ver)
+  t="# CK.VPN Snell profile for %s (%s). Snell v4/v5 support depends on the client core version.\nproxies:\n  - name: \"%s\"\n    type: snell\n    server: %s\n    port: %d\n    psk: %s\n"%(v["name"],"Stash" if stash else "Clash / Mihomo",v["label"],v["host"],v["port"],v["psk"])
+  if v["obfs"]!="off": t+="    obfs-opts:\n      mode: %s\n      host: %s\n"%(v["obfs"],SNELL_OBFS_HOST)
+  return t+"    version: %s\n\nproxy-groups:\n  - name: \"PROXY\"\n    type: select\n    proxies:\n      - \"%s\"\n\nrules:\n  - MATCH,PROXY\n"%(v["ver"],v["label"])
+
+def snell_surge_conf(a,host,ver=None):
+  v=snell_view(a,host,ver); ob=", obfs=%s, obfs-host=%s"%(v["obfs"],SNELL_OBFS_HOST) if v["obfs"]!="off" else ""
+  return "# CK.VPN Snell profile for %s (Surge; Shadowrocket reads the same lines)\n[Proxy]\n%s = snell, %s, %d, psk=%s, version=%s%s\n\n[Proxy Group]\nPROXY = select, %s\n\n[Rule]\nFINAL,PROXY\n"%(v["name"],v["label"],v["host"],v["port"],v["psk"],v["ver"],ob,v["label"])
+
+def snell_loon_line(a,host,ver=None):
+  v=snell_view(a,host,ver); ob=",obfs-name=%s,obfs-host=%s"%(v["obfs"],SNELL_OBFS_HOST) if v["obfs"]!="off" else ""
+  return "%s = Snell,%s,%d,psk=%s,version=%s%s\n"%(v["label"],v["host"],v["port"],v["psk"],v["ver"],ob)
+
+def snell_text(a,host,ver=None):
+  v=snell_view(a,host,ver)
+  return "CK.VPN Snell account %s\nServer : %s\nPort   : %d\nPSK    : %s\nVersion: %s\nObfs   : %s%s\n"%(v["name"],v["host"],v["port"],v["psk"],v["ver"],v["obfs"],(" (host %s)"%SNELL_OBFS_HOST) if v["obfs"]!="off" else "")
+
+def snell_json(a,host,ver=None):
+  v=snell_view(a,host,ver)
+  d={"name":v["label"],"type":"snell","server":v["host"],"port":v["port"],"psk":v["psk"],"version":int(v["ver"]),"obfs":v["obfs"]}
+  if v["obfs"]!="off": d["obfs-host"]=SNELL_OBFS_HOST
+  return json.dumps(d,indent=2)+"\n"
+
+def snell_acct_file(name,fmt,host,ver=None):
+  a=next((x for x in snell_accts() if x["name"]==name),None)
+  if not a or fmt not in SNELL_FORMATS: return None
+  h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else (pub_ip()[0] or "SERVER_IP")
+  ext=SNELL_FORMATS[fmt][0]
+  if fmt=="clash": t=snell_clash_yaml(a,h,ver)
+  elif fmt=="stash": t=snell_clash_yaml(a,h,ver,True)
+  elif fmt=="surge": t=snell_surge_conf(a,h,ver)
+  elif fmt=="loon": t=snell_loon_line(a,h,ver)
+  elif fmt=="text": t=snell_text(a,h,ver)
+  elif fmt=="json": t=snell_json(a,h,ver)
+  else: t=snell_client_line(dict(snell_cfg(),port=a["port"],psk=a["psk"],obfs=a["obfs"],ver=snell_view(a,h,ver)["ver"]),h).replace("CK-Snell","CK-"+a["name"],1)+"\n"
+  return t,"ck-%s%s.%s"%(name,"" if fmt in ("clash","line","text","json") else "-"+fmt,ext)
+
 def snell_acct_save(d):
   n=str(d.get("u","")).strip(); edit=bool(d.get("edit")); accts=snell_accts(); a=next((x for x in accts if x["name"]==n),None); c=snell_cfg()
   if not os.path.exists(SNELL_BIN): return 400,{"ok":0,"msg":"snell-server is not installed (Snell tab > Install)"}
@@ -651,6 +698,13 @@ def snell_acct_save(d):
       if rc!=200: return rc,r
       k=next(x for x in snell_keys() if x["id"]==r["id"])
     a={"name":n,"port":k["port"],"psk":k["psk"],"q":0.0,"exp":0,"lim":1,"used":0,"key":k["id"],"obfs":k["obfs"],"ver":k["ver"]}; accts.append(a)
+  newk=str(d.get("key","")) if edit else ""
+  if newk and newk!=a["key"]:                                                # move the account to another free key (new port and PSK)
+    k=next((x for x in snell_keys() if x["id"]==newk),None)
+    if not k: return 400,{"ok":0,"msg":"Key not found"}
+    if any(x["key"]==newk for x in accts): return 400,{"ok":0,"msg":"This key already has an account; choose a free key"}
+    if not a["key"]: snell_fw(a["port"],False)                               # an account of v1.9.1 owned its port; a key keeps its (open) port
+    a.update(port=k["port"],psk=k["psk"],obfs=k["obfs"],ver=k["ver"],key=k["id"]); SNELL_SEEN.pop(n,None); SNELL_LASTC.pop(n,None)
   try:
     if str(d.get("q","")).strip()!="": a["q"]=min(max(float(d["q"]),0.0),100000.0)
     if str(d.get("l","")).strip()!="": a["lim"]=min(max(int(float(d["l"])),1),50)
@@ -658,6 +712,7 @@ def snell_acct_save(d):
   except (ValueError,TypeError): return 400,{"ok":0,"msg":"Invalid number"}
   if not edit and days<=0: days=30
   if days>0: a["exp"]=int(time.time()//86400)+min(days,36500)
+  if edit and d.get("never"): a["exp"]=0
   if d.get("rst"): a["used"]=0; SNELL_LASTC.pop(n,None)
   snell_accts_save(accts); snell_acct_write(a,c)
   if not edit and not a["key"]: snell_fw(a["port"],True)
@@ -2747,6 +2802,11 @@ class H(BaseHTTPRequestHandler):
       if p=="/api/allow": s.js({"list":rjson(CFG,{}).get("allow") or [],"me":s.client_address[0]}); return
       if p=="/api/game": s.js(game_state()); return
       if p=="/api/snell": s.js(snell_state(s.headers.get("Host","").split(":")[0])); return
+      if p=="/api/snell/acct/file":
+        q=parse_qs(urlparse(s.path).query); r=snell_acct_file(q.get("u",[""])[0],q.get("fmt",["clash"])[0],s.headers.get("Host","").split(":")[0],q.get("ver",[""])[0])
+        if r is None: s.js({"err":404},404)
+        else: s.raw(r[0].encode(),"text/plain; charset=utf-8",200,{"Content-Disposition":'attachment; filename="%s"'%r[1],"Cache-Control":"no-store"})
+        return
       if p=="/api/netmon": s.js(netmon_state()); return
       if p=="/api/netmon/sessions": s.js(net_sessions()); return
       if p=="/api/netmon/udp": s.js(udp_flows()); return
