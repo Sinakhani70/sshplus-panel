@@ -435,6 +435,33 @@ def netmon_state():
   with NML: ser={t:list(NM["s"].get(t,[])) for t in cfg["targets"]}
   return {"on":cfg["on"],"targets":cfg["targets"],"series":ser,"last":{t:(v[-1] if v else None) for t,v in ser.items()}}
 
+
+def local_addrs():
+  rc,o,_=cmd(["ip","-o","addr","show"])
+  return set(re.findall(r"inet6? ([0-9a-fA-F:.]+)/",o)) if rc==0 else set()
+
+UDP_SKIP={53,123,5353,1900,137,138}
+def udp_flows(text=None,local=None,limit=40):
+  # UDP flows that leave this server (UDPGW traffic of the accounts), from the kernel's connection table: did the far end answer?
+  # `[UNREPLIED]` = packets went out and nothing came back, which is what a game that shows no ping looks like
+  if text is None:
+    try: text=open("/proc/net/nf_conntrack",errors="replace").read()
+    except OSError: return {"ok":0,"n":0,"unreplied":0,"rows":[]}
+  if local is None: local=local_addrs()
+  rows=[]
+  for l in text.splitlines():
+    f=l.split()
+    if len(f)<8 or f[2]!="udp": continue
+    kv=dict(re.findall(r"(\bsrc|\bdst|\bsport|\bdport)=(\S+)",l)[:4])             # the first four are the original direction
+    src,dst=kv.get("src",""),kv.get("dst","")
+    if src not in local or src in ("127.0.0.1","::1") or dst in local or dst.startswith(("127.","224.","239.","255.","ff")): continue
+    try: dp=int(kv.get("dport","0")); sp=int(kv.get("sport","0")); ttl=int(f[4])
+    except ValueError: continue
+    if dp in UDP_SKIP: continue
+    rows.append({"dst":dst,"port":dp,"sport":sp,"replied":"[UNREPLIED]" not in l,"ttl":ttl})
+  rows.sort(key=lambda r:-r["ttl"])
+  return {"ok":1,"n":len(rows),"unreplied":sum(1 for r in rows if not r["replied"]),"rows":rows[:limit]}
+
 def net_sessions():
   # per-connection TCP stats of the clients on the SSH/Dropbear/TLS ports, taken from this server's own TCP stack (ss -ti):
   # the RTT here includes the client's mobile network, so it separates "the server" from "the path to the client"
@@ -657,7 +684,7 @@ def save_bv(d):
   pc=rjson(PORTS,{"ssh":22,"ssh2":0,"db":[]})
   used={22,2053,to_port(pc.get("ssh")),to_port(pc.get("ssh2"))}|set(pc.get("db",[]))|set(pc.get("tdb",[]))|set(game_ports())|sshd_ports()|tls_taken()
   if p in used or p+1 in used or p+1>65535: return 400,{"ok":0,"msg":"Port (or port+1, used by the tunnel UDPGW) is already used by SSH/Dropbear/panel"}
-  m=min(max(int(float(d.get("m") or 1200)),576),1500)
+  m=min(max(int(float(d.get("m") or 1500)),576),9000)               # a datagram above this size resets the WHOLE UDPGW session (all UDP flows of that client), so never set it below what games send (up to ~1472)
   c=min(max(int(float(d.get("c") or 1000)),1),10000)
   n=min(max(int(float(d.get("n") or 64)),1),1000)
   b=str(d.get("b","127.0.0.1")); b=b if b in ("127.0.0.1","0.0.0.0") else "127.0.0.1"  # nosec B104 - the admin may choose to expose UDPGW
@@ -2369,6 +2396,7 @@ class H(BaseHTTPRequestHandler):
       if p=="/api/game": s.js(game_state()); return
       if p=="/api/netmon": s.js(netmon_state()); return
       if p=="/api/netmon/sessions": s.js(net_sessions()); return
+      if p=="/api/netmon/udp": s.js(udp_flows()); return
       if p=="/api/history": s.js(hist_get()); return
       if p=="/api/telegram": s.js(tg_state()); return
       if p=="/api/templates": s.js(tpl_list()); return
