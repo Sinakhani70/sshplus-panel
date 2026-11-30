@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-#  SSH Plus Panel v1.9.4  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
+#  SSH Plus Panel v1.9.5  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
 #                            + Tunnel (SSH tun to an exit server, one-click)
 #                            + SSH over TLS (stunnel, domain + Let's Encrypt from the panel)
 #  Target: Ubuntu 22.04 / 24.04 (fresh server), run as root.
@@ -15,7 +15,7 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="1.9.4"
+VERSION="1.9.5"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
@@ -1485,6 +1485,58 @@ def snell_acct_file(name,fmt,host,ver=None):
   elif fmt=="json": t=snell_json(a,h,ver)
   else: t=snell_client_line(dict(snell_cfg(),port=a["port"],psk=a["psk"],obfs=a["obfs"],ver=snell_view(a,h,ver)["ver"]),h).replace("CK-Snell","CK-"+a["name"],1)+"\n"
   return t,"ck-%s%s.%s"%(name,"" if fmt in ("clash","line","text","json") else "-"+fmt,ext)
+
+def parse_tcp_frame(buf,hatype,proto,pkttype,port):
+  # one captured frame -> (client ip, client port, direction "c2s"/"s2c", payload bytes, flags) for IPv4 TCP to/from local `port`, else None
+  if hatype==1:
+    if proto!=0x0800 or len(buf)<14+40: return None
+    ip=buf[14:]
+  else:
+    if not buf or buf[0]>>4!=4: return None
+    ip=buf
+  ihl=(ip[0]&15)*4
+  if len(ip)<ihl+20 or ip[9]!=6 or ip[6]&0x1f or ip[7]: return None
+  tl=ip[ihl:]; sp=(tl[0]<<8)|tl[1]; dp=(tl[2]<<8)|tl[3]; off=(tl[12]>>4)*4; fl=tl[13]
+  ln=max(0,((ip[2]<<8)|ip[3])-ihl-off)
+  src=".".join(map(str,ip[12:16])); dst=".".join(map(str,ip[16:20]))
+  if pkttype==0 and dp==port: return (src,sp,"c2s",ln,fl)
+  if pkttype==4 and sp==port: return (dst,dp,"s2c",ln,fl)
+  return None
+
+def snell_capture(port,secs=10):
+  # records the TCP packets to/from one Snell port (headers only, no payload is read) and says, per client connection, how far the conversation went
+  secs=min(max(int(secs),3),20)
+  try: sk=socket.socket(socket.AF_PACKET,socket.SOCK_RAW,socket.htons(3)); sk.settimeout(0.4)
+  except Exception as e: return 500,{"ok":0,"msg":"Packet capture is not available: "+str(e)[:80]}
+  agg={}; end=time.time()+secs
+  try:
+    while time.time()<end:
+      try: buf,a=sk.recvfrom(65535)
+      except socket.timeout: continue
+      if a[0]=="lo": continue
+      r=parse_tcp_frame(buf,a[3],a[1],a[2],port)
+      if not r: continue
+      ip,cp,d,ln,fl=r; e=agg.setdefault((ip,cp),{"syn":False,"c2s":0,"s2c":0,"fin_srv":False,"rst_srv":False,"pk_c2s":0,"pk_s2c":0})
+      e[d]+=ln; e["pk_"+d]+=1
+      if d=="c2s" and fl&2: e["syn"]=True
+      if d=="s2c" and fl&1: e["fin_srv"]=True
+      if d=="s2c" and fl&4: e["rst_srv"]=True
+  finally: sk.close()
+  rows=[dict(ip=k[0],port=k[1],**v) for k,v in agg.items()]; rows.sort(key=lambda r:-(r["c2s"]+r["s2c"]))
+  return 200,{"ok":1,"secs":secs,"conns":len(rows),"verdict":snell_verdict(rows),"rows":rows[:20]}
+
+def snell_verdict(rows):
+  # plain-language reading of a capture (an interpretation, not proof)
+  if not rows: return "none"                                   # nothing reached the port: the client did not connect (or something in between blocks it)
+  if any(r["s2c"]>0 for r in rows): return "answered"          # the server sent data back: the handshake got a reply
+  if any(r["c2s"]>0 for r in rows): return "silent"            # the client sent data, the server stayed silent: PSK / obfs / protocol version do not match
+  return "no_data"                                             # TCP connected but the client sent nothing
+
+def snell_capture_api(d):
+  a=next((x for x in snell_accts() if x["name"]==str(d.get("u",""))),None)
+  port=a["port"] if a else (snell_cfg()["port"] if str(d.get("u",""))=="" else 0)
+  if not port: return 404,{"ok":0,"msg":"Not found"}
+  return snell_capture(port,d.get("secs",10))
 
 def snell_acct_save(d):
   n=str(d.get("u","")).strip(); edit=bool(d.get("edit")); accts=snell_accts(); a=next((x for x in accts if x["name"]==n),None); c=snell_cfg()
@@ -3686,6 +3738,7 @@ class H(BaseHTTPRequestHandler):
       elif p=="/api/snell/install": c,r=snell_install(d); s.js(r,c)
       elif p=="/api/snell": c,r=snell_toggle(d); s.js(r,c)
       elif p=="/api/snell/regen": c,r=snell_regen(); s.js(r,c)
+      elif p=="/api/snell/capture": c,r=snell_capture_api(d); s.js(r,c)
       elif p=="/api/snell/key": c,r=snell_key_add(d); s.js(r,c)
       elif p=="/api/snell/key/del": c,r=snell_key_del(d); s.js(r,c)
       elif p=="/api/snell/acct": c,r=snell_acct_save(d); s.js(r,c)
@@ -4116,6 +4169,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
       <select id="snFmt" style="width:auto"><option value="clash">Clash / Mihomo (.yaml)</option><option value="stash">Stash (.yaml)</option><option value="surge">Surge / Shadowrocket (.conf)</option><option value="loon">Loon</option><option value="line">Surge line (.txt)</option><option value="text">Plain details (.txt)</option><option value="json">JSON</option></select>
       <select id="snFver" style="width:auto"><option value="">version = key</option><option value="3">version 3</option><option value="4">version 4</option><option value="5">version 5</option></select></div>
+    <pre id="snellCapOut" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;margin:.4rem 0"></pre>
     <div id="snellAccts" style="margin:.6rem 0;overflow-x:auto"></div>
     <a href="#" id="snellRegen" style="display:none;font-size:.74rem" onclick="snellRegen();return false">کلید جدید (PSK)</a>
   </div>
@@ -4603,7 +4657,7 @@ async function loadSnell(){
   if(document.activeElement!==$("snellPort")) $("snellPort").value=d.port;
   $("snellVer").value=d.ver; $("snellObfs").value=d.obfs;
   $("snellAccts").innerHTML=(d.accts||[]).length?`<table style="width:100%;font-size:.76rem;border-collapse:collapse"><tr style="color:var(--mu)"><td>${esc(L("نام","Name"))}</td><td>${esc(L("مصرف","Used"))}</td><td>${esc(L("انقضا","Expiry"))}</td><td>IP</td><td></td></tr>`
-    +d.accts.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}<br><span style="color:var(--mu)">${a.port}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.ips.length}/${a.lim}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellLine(this.dataset.u)">${esc(L("خط","Line"))}</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellDl(this.dataset.u)" title="${esc(L("دانلود با فرمت و نسخهٔ انتخاب‌شده بالا","Download with the format and version chosen above"))}">⬇</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="snellEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="snellDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>"
+    +d.accts.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}<br><span style="color:var(--mu)">${a.port}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.ips.length}/${a.lim}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellCap(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت Connect بزن","Listens for 10 s; press Connect in the client meanwhile"))}">🔍</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellLine(this.dataset.u)">${esc(L("خط","Line"))}</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellDl(this.dataset.u)" title="${esc(L("دانلود با فرمت و نسخهٔ انتخاب‌شده بالا","Download with the format and version chosen above"))}">⬇</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="snellEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="snellDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>"
     +(d.kill_ok===false?`<div style="color:var(--wn);font-size:.74rem;margin-top:.3rem">${esc(L("این کرنل قطع اتصال انتخابی (ss -K) را پشتیبانی نمی‌کند؛ محدودیت IP اعمال نمی‌شود.","This kernel does not support targeted socket kill (ss -K): the IP limit is not enforced."))}</div>`:""):"";
   window._snellAccts=d.accts||[];
   $("snellKeys").innerHTML=(d.keys||[]).length?`<table style="width:100%;border-collapse:collapse">`+(d.keys).map(k=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(k.id)}</b></td><td>${k.port}</td><td>v${esc(k.ver)}${k.obfs!=="off"?" · "+esc(k.obfs):""}</td><td>${k.acct?"👤 "+esc(k.acct):esc(L("آزاد","free"))}</td><td>${k.acct?"":`<button class="btn btn-s btn-d" data-id="${esc(k.id)}" onclick="snellKeyDel(this.dataset.id)">✕</button>`}</td></tr>`).join("")+"</table>":"";
@@ -4635,6 +4689,15 @@ async function snellSave(){
   const b={edit:1,u:$("snEu").value,q:$("snEq").value,l:$("snEl").value,d:$("snEd").value||"0",rst:$("snErst").checked,never:$("snEnever").checked,key:$("snEkey").value};
   const r=await api("/api/snell/acct","POST",b); if(!r.ok){alert(r.msg||"Error");return}
   $("snEdit").classList.add("hid"); loadSnell()
+}
+async function snellCap(u){
+  const e=$("snellCapOut"); e.style.display="block"; e.innerText=L("۱۰ ثانیه گوش می‌دهم… الان در کلاینت Connect بزن.","Listening for 10 s… press Connect in the client now.");
+  const r=await api("/api/snell/capture","POST",{u,secs:10}); if(!r.ok){e.innerText=r.msg||"Error";return}
+  const V={none:L("هیچ بسته‌ای به این پورت نرسید: کلاینت وصل نشد یا چیزی در مسیر بسته است (فایروال هاست، IP/پورت اشتباه).","No packet reached this port: the client did not connect, or something on the way blocks it (provider firewall, wrong IP/port)."),
+    no_data:L("اتصال TCP برقرار شد ولی کلاینت چیزی نفرستاد.","TCP connected but the client sent nothing."),
+    silent:L("کلاینت داده فرستاد ولی سرور هیچ جوابی نداد. معمولاً یعنی PSK، obfs یا نسخهٔ پروتکل کلاینت با سرور نمی‌خواند (Snell بی‌صدا رد می‌کند). این تفسیر است نه اثبات.","The client sent data but the server answered nothing. Usually the PSK, obfs or protocol version of the client does not match the server (Snell drops silently). An interpretation, not proof."),
+    answered:L("سرور جواب داد: handshake رد نشده؛ مشکل جای دیگری است (مسیر برگشت، کلاینت).","The server answered: the handshake was not rejected; the problem is elsewhere (return path, client).")}[r.verdict];
+  e.innerText=V+"\n"+(r.rows||[]).map(x=>`${x.ip}:${x.port}  → ${x.c2s} B (${x.pk_c2s} pk)  ← ${x.s2c} B (${x.pk_s2c} pk)${x.syn?" SYN":""}${x.fin_srv?" server-FIN":""}${x.rst_srv?" server-RST":""}`).join("\n")
 }
 async function snellDl(u){
   const fmt=$("snFmt").value, ver=$("snFver").value;

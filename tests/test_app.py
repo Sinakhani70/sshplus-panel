@@ -1057,6 +1057,24 @@ class SnellAccounts(unittest.TestCase):
         self.assertIsNone(app.snell_acct_file("ali", "xml", "h"))
         self.assertIn("obfs=tls, obfs-host=", app.snell_acct_file("ali", "surge", "h")[0])
 
+    def test_tcp_capture_frames_and_verdict(self):
+        import struct
+        def frame(src, dst, sp, dp, flags, payload=b""):
+            tcp = struct.pack("!HHIIBBHHH", sp, dp, 0, 0, 5 << 4, flags, 1000, 0, 0) + payload
+            ip = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(tcp), 0, 0, 64, 6, 0, bytes(map(int, src.split("."))), bytes(map(int, dst.split("."))))
+            return ip + tcp
+        syn = app.parse_tcp_frame(frame("198.51.100.7", "10.0.0.1", 50000, 21005, 2), 0, 0, 0, 21005)
+        self.assertEqual(syn, ("198.51.100.7", 50000, "c2s", 0, 2))
+        data = app.parse_tcp_frame(frame("198.51.100.7", "10.0.0.1", 50000, 21005, 0x18, b"x" * 100), 0, 0, 0, 21005); self.assertEqual(data[2:4], ("c2s", 100))
+        back = app.parse_tcp_frame(frame("10.0.0.1", "198.51.100.7", 21005, 50000, 0x18, b"y" * 40), 0, 0, 4, 21005); self.assertEqual(back, ("198.51.100.7", 50000, "s2c", 40, 0x18))
+        self.assertIsNone(app.parse_tcp_frame(frame("198.51.100.7", "10.0.0.1", 50000, 22, 2), 0, 0, 0, 21005))     # another port
+        self.assertIsNone(app.parse_tcp_frame(frame("10.0.0.1", "198.51.100.7", 21005, 50000, 2), 0, 0, 0, 21005))  # wrong direction flag (host-incoming with our sport)
+        self.assertEqual(app.snell_verdict([]), "none")
+        self.assertEqual(app.snell_verdict([{"c2s": 0, "s2c": 0}]), "no_data")
+        self.assertEqual(app.snell_verdict([{"c2s": 100, "s2c": 0}]), "silent")
+        self.assertEqual(app.snell_verdict([{"c2s": 100, "s2c": 40}]), "answered")
+        self.assertEqual(app.snell_capture_api({"u": "nobody"})[0], 404)
+
     def test_over_quota_or_expired(self):
         a = {"name": "x", "port": 21001, "psk": "a" * 32, "q": 1.0, "exp": 0, "lim": 1, "used": 0}
         self.assertFalse(app.snell_acct_over(a)); a["used"] = 1073741824; self.assertTrue(app.snell_acct_over(a))

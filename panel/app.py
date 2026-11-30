@@ -681,6 +681,58 @@ def snell_acct_file(name,fmt,host,ver=None):
   else: t=snell_client_line(dict(snell_cfg(),port=a["port"],psk=a["psk"],obfs=a["obfs"],ver=snell_view(a,h,ver)["ver"]),h).replace("CK-Snell","CK-"+a["name"],1)+"\n"
   return t,"ck-%s%s.%s"%(name,"" if fmt in ("clash","line","text","json") else "-"+fmt,ext)
 
+def parse_tcp_frame(buf,hatype,proto,pkttype,port):
+  # one captured frame -> (client ip, client port, direction "c2s"/"s2c", payload bytes, flags) for IPv4 TCP to/from local `port`, else None
+  if hatype==1:
+    if proto!=0x0800 or len(buf)<14+40: return None
+    ip=buf[14:]
+  else:
+    if not buf or buf[0]>>4!=4: return None
+    ip=buf
+  ihl=(ip[0]&15)*4
+  if len(ip)<ihl+20 or ip[9]!=6 or ip[6]&0x1f or ip[7]: return None
+  tl=ip[ihl:]; sp=(tl[0]<<8)|tl[1]; dp=(tl[2]<<8)|tl[3]; off=(tl[12]>>4)*4; fl=tl[13]
+  ln=max(0,((ip[2]<<8)|ip[3])-ihl-off)
+  src=".".join(map(str,ip[12:16])); dst=".".join(map(str,ip[16:20]))
+  if pkttype==0 and dp==port: return (src,sp,"c2s",ln,fl)
+  if pkttype==4 and sp==port: return (dst,dp,"s2c",ln,fl)
+  return None
+
+def snell_capture(port,secs=10):
+  # records the TCP packets to/from one Snell port (headers only, no payload is read) and says, per client connection, how far the conversation went
+  secs=min(max(int(secs),3),20)
+  try: sk=socket.socket(socket.AF_PACKET,socket.SOCK_RAW,socket.htons(3)); sk.settimeout(0.4)
+  except Exception as e: return 500,{"ok":0,"msg":"Packet capture is not available: "+str(e)[:80]}
+  agg={}; end=time.time()+secs
+  try:
+    while time.time()<end:
+      try: buf,a=sk.recvfrom(65535)
+      except socket.timeout: continue
+      if a[0]=="lo": continue
+      r=parse_tcp_frame(buf,a[3],a[1],a[2],port)
+      if not r: continue
+      ip,cp,d,ln,fl=r; e=agg.setdefault((ip,cp),{"syn":False,"c2s":0,"s2c":0,"fin_srv":False,"rst_srv":False,"pk_c2s":0,"pk_s2c":0})
+      e[d]+=ln; e["pk_"+d]+=1
+      if d=="c2s" and fl&2: e["syn"]=True
+      if d=="s2c" and fl&1: e["fin_srv"]=True
+      if d=="s2c" and fl&4: e["rst_srv"]=True
+  finally: sk.close()
+  rows=[dict(ip=k[0],port=k[1],**v) for k,v in agg.items()]; rows.sort(key=lambda r:-(r["c2s"]+r["s2c"]))
+  return 200,{"ok":1,"secs":secs,"conns":len(rows),"verdict":snell_verdict(rows),"rows":rows[:20]}
+
+def snell_verdict(rows):
+  # plain-language reading of a capture (an interpretation, not proof)
+  if not rows: return "none"                                   # nothing reached the port: the client did not connect (or something in between blocks it)
+  if any(r["s2c"]>0 for r in rows): return "answered"          # the server sent data back: the handshake got a reply
+  if any(r["c2s"]>0 for r in rows): return "silent"            # the client sent data, the server stayed silent: PSK / obfs / protocol version do not match
+  return "no_data"                                             # TCP connected but the client sent nothing
+
+def snell_capture_api(d):
+  a=next((x for x in snell_accts() if x["name"]==str(d.get("u",""))),None)
+  port=a["port"] if a else (snell_cfg()["port"] if str(d.get("u",""))=="" else 0)
+  if not port: return 404,{"ok":0,"msg":"Not found"}
+  return snell_capture(port,d.get("secs",10))
+
 def snell_acct_save(d):
   n=str(d.get("u","")).strip(); edit=bool(d.get("edit")); accts=snell_accts(); a=next((x for x in accts if x["name"]==n),None); c=snell_cfg()
   if not os.path.exists(SNELL_BIN): return 400,{"ok":0,"msg":"snell-server is not installed (Snell tab > Install)"}
@@ -2881,6 +2933,7 @@ class H(BaseHTTPRequestHandler):
       elif p=="/api/snell/install": c,r=snell_install(d); s.js(r,c)
       elif p=="/api/snell": c,r=snell_toggle(d); s.js(r,c)
       elif p=="/api/snell/regen": c,r=snell_regen(); s.js(r,c)
+      elif p=="/api/snell/capture": c,r=snell_capture_api(d); s.js(r,c)
       elif p=="/api/snell/key": c,r=snell_key_add(d); s.js(r,c)
       elif p=="/api/snell/key/del": c,r=snell_key_del(d); s.js(r,c)
       elif p=="/api/snell/acct": c,r=snell_acct_save(d); s.js(r,c)

@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.9.5 — Snell connection test (what happens on the wire)
+### Added
+- **🔍 button on every Snell account**: listens for 10 s on that account's port with a packet socket (headers only, no payload is read) while you press Connect in the client, and shows per client connection: SYN seen, bytes/packets the client sent, bytes/packets the server sent back, server FIN/RST, with a plain verdict: *nothing arrived* (client did not connect or something blocks the path), *TCP but no data*, *client sent data but the server stayed silent* (PSK / obfs / protocol version mismatch is the usual reason: Snell drops silently), or *the server answered*. The verdict is an interpretation, not proof. Frame parsing and the verdict are unit-tested with built packets; not run against a real Snell client.
+
 ## v1.9.4 — Snell file formats and a client-version switch
 ### Added
 - **Snell downloads in 7 formats** (Snell tab: choose format and version, then ⬇ on the account): Clash / Mihomo `.yaml`, Stash `.yaml` (same YAML), Surge `.conf` (also read by Shadowrocket), Loon, Surge line `.txt`, plain details `.txt` (host, port, PSK, version, obfs) and JSON.
