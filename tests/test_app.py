@@ -1125,6 +1125,17 @@ class SnellAccounts(unittest.TestCase):
         lines = app.snell_server_log("ali"); self.assertEqual(len(lines), 1); self.assertTrue(app.snell_psk_mismatch(lines))
         self.assertFalse(app.snell_psk_mismatch(["I1130 started"])); self.assertEqual(app.snell_server_log("ali")[0][:1], "W")
 
+    def test_ports_of_the_shared_server_keys_and_accounts_do_not_collide(self):
+        open(app.SNELL_BIN, "w").write("x")
+        self.assertEqual(app.snell_toggle({"on": 1, "port": 20443})[0], 200)
+        self.assertEqual(app.snell_toggle({"on": 1, "port": 20443})[0], 200)                      # enabling again on its own port is fine
+        self.assertEqual(app.snell_key_add({"port": "20443"})[0], 400)                            # a key cannot take the shared server's port
+        self.assertEqual(app.snell_key_add({"port": "21500"})[0], 200)
+        app.snell_toggle({"on": 0}); self.assertEqual(app.snell_toggle({"on": 1, "port": 21500})[0], 400)   # the shared server cannot take a key's port
+        app.snell_acct_save({"u": "ali", "key": "k1"})
+        self.assertIn(21500, app.snell_ports_used()); self.assertNotIn(20443, app.snell_ports_used())        # shared server off: its port is free again
+        self.assertEqual(app.snell_toggle({"on": 1, "port": 20444})[0], 200); self.assertIn(20444, app.snell_ports_used())
+
     def test_over_quota_or_expired(self):
         a = {"name": "x", "port": 21001, "psk": "a" * 32, "q": 1.0, "exp": 0, "lim": 1, "used": 0}
         self.assertFalse(app.snell_acct_over(a)); a["used"] = 1073741824; self.assertTrue(app.snell_acct_over(a))

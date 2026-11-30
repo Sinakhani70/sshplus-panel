@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-#  SSH Plus Panel v1.9.7  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
+#  SSH Plus Panel v1.9.8  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
 #                            + Tunnel (SSH tun to an exit server, one-click)
 #                            + SSH over TLS (stunnel, domain + Let's Encrypt from the panel)
 #  Target: Ubuntu 22.04 / 24.04 (fresh server), run as root.
@@ -15,7 +15,7 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="1.9.7"
+VERSION="1.9.8"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
@@ -1300,9 +1300,14 @@ def snell_install(d):
   threading.Thread(target=snell_install_job,args=(ver,rel),daemon=True).start()
   return 200,{"ok":1}
 
+def snell_ports_used():
+  # every port Snell owns: the shared server (while enabled), the keys and the accounts (a stopped account keeps its port)
+  c=snell_cfg(); d=rjson(SNELLF,{})
+  return ({c["port"]} if c["on"] else set())|{to_port(k.get("port")) for k in d.get("keys",[]) if isinstance(k,dict)}|{to_port(a.get("port")) for a in d.get("accts",[]) if isinstance(a,dict)}
+
 def snell_port_taken(pt):
   pc=rjson(PORTS,{})
-  return pt in {22,2053}|set(sshd_ports())|{to_port(x) for k in ("db","tdb","gdb") for x in pc.get(k,[])}|set(tls_taken())
+  return pt in {22,2053}|set(sshd_ports())|{to_port(x) for k in ("db","tdb","gdb") for x in pc.get(k,[])}|set(tls_taken())|snell_ports_used()
 
 def snell_toggle(d):
   c=snell_cfg()
@@ -1312,7 +1317,7 @@ def snell_toggle(d):
     c["on"]=False; snell_save(c); return 200,dict(snell_state(),ok=1)
   if not os.path.exists(SNELL_BIN): return 400,{"ok":0,"msg":"snell-server is not installed (press Install first)"}
   pt=to_port(d.get("port")) or c["port"]
-  if pt<1024 or snell_port_taken(pt): return 400,{"ok":0,"msg":"Port must be 1024 or higher and not used by SSH/Dropbear/TLS/panel"}
+  if pt<1024 or (snell_port_taken(pt) and not (c["on"] and pt==c["port"])): return 400,{"ok":0,"msg":"Port must be 1024 or higher and not used by SSH/Dropbear/TLS/panel or another Snell key/account"}
   ob=str(d.get("obfs",c["obfs"]))
   if ob not in SNELL_OBFS: return 400,{"ok":0,"msg":"Invalid obfs"}
   if pt!=c["port"] and c["on"]: snell_fw(c["port"],False)
@@ -1933,7 +1938,7 @@ def apply_ports(d):
   bvp=to_port(read_bv().get("UDP_PORT",7300)) or 7300
   managed={22,to_port(old.get("ssh")),to_port(old.get("ssh2"))}
   extra=sshd_ports()-managed-ssh_set          # e.g. 9011, defined outside the panel
-  reserved=ssh_set|extra|{panel,bvp,bvp+1,2053}|foreign_ports()|tls_taken()
+  reserved=ssh_set|extra|{panel,bvp,bvp+1,2053}|foreign_ports()|tls_taken()|snell_ports_used()
   db=[]; dropped=[]
   for x in d.get("db",[]):
     if str(x).strip()=="": continue
@@ -2774,7 +2779,7 @@ def tls_taken(c=None):
 def tls_reserved(c=None):
   c=c or tls_cfg(); pc=rjson(PORTS,{})
   panel=to_port(rjson(CFG,{}).get("port",2053)) or 2053; bvp=to_port(read_bv().get("UDP_PORT",7300)) or 7300
-  return {22,80,panel,2053,bvp,bvp+1,to_port(pc.get("ssh")),to_port(pc.get("ssh2"))}|tls_back_ports(c)|{to_port(x) for x in pc.get("db",[])}|{to_port(x) for x in pc.get("tdb",[])}|set(game_ports())|sshd_ports()
+  return {22,80,panel,2053,bvp,bvp+1,to_port(pc.get("ssh")),to_port(pc.get("ssh2"))}|tls_back_ports(c)|{to_port(x) for x in pc.get("db",[])}|{to_port(x) for x in pc.get("tdb",[])}|set(game_ports())|sshd_ports()|snell_ports_used()
 
 def cert_meta():
   rc,o,_=cmd(["openssl","x509","-in",CERT,"-noout","-subject","-issuer","-enddate"])
