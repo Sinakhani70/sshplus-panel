@@ -128,7 +128,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
       <div><label>رمز عبور</label><input id="npw" placeholder="123456" autocapitalize="none"></div>
       <div><label><bdi dir="ltr">In</bdi> — به کدام سرور وصل شود</label><select id="nen" onchange="fillPorts()"><option value="A">سرور ۱ (این سرور)</option><option value="B">سرور ۲ (سرور تانل)</option></select></div>
       <div><label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="nex" onchange="fillPorts()"><option value="A">سرور ۱ (این سرور)</option><option value="B">سرور ۲ (سرور تانل)</option></select></div>
-      <div><label>نوع اتصال</label><select id="ncx" onchange="fillPorts()"><option value="both">معمولی + TLS</option><option value="normal">فقط معمولی</option><option value="tls">فقط TLS</option><option value="game">🎮 Game (پورت جدا)</option></select></div>
+      <div><label>نوع اتصال</label><select id="ncx" onchange="fillPorts()"><option value="both">معمولی + TLS</option><option value="normal">فقط معمولی</option><option value="tls">فقط TLS</option><option value="game">🎮 Game (پورت جدا)</option><option value="snell">🐚 Snell (پورت و کلید جدا)</option></select></div>
       <div><label>پورت پیشنهادی</label><select id="npt"></select></div>
       <div><label>حجم (GB | 0=نامحدود)</label><input id="nq" type="number" step="0.5" value="0" min="0"></div>
       <div><label>روز اعتبار</label><input id="nd" type="number" value="30" min="1"></div>
@@ -180,6 +180,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
       <button class="btn btn-s" id="snellTog" onclick="snellToggle()">فعال‌سازی</button>
     </div>
     <pre id="snellLine" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;user-select:all"></pre>
+    <div id="snellAccts" style="margin:.6rem 0;overflow-x:auto"></div>
     <a href="#" id="snellRegen" style="display:none;font-size:.74rem" onclick="snellRegen();return false">کلید جدید (PSK)</a>
   </div>
 

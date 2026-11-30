@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.9.1 — Snell accounts (volume, expiry, device limit)
+### Added
+- **New-user form: connection type "Snell"** creates a Snell account with its own port (21000-21999) and its own PSK, the volume (GB), days and simultaneous-IP fields of the form apply. Snell has no accounts of its own, so each account is a separate `snell-server` process (`sshplus-snell@<name>`, unprivileged, systemd IP accounting on): the panel counts its bytes every 10 s, **stops the process when the volume is used up or the date passes**, starts it again after a renewal/reset, and keeps the newest over-limit client addresses out (`ss -K`; the panel says so when the kernel cannot kill sockets selectively). Settings > Snell lists the accounts (used / volume, expiry, IPs / limit), shows each client line, and edits (volume, limit, renew, reset usage) or deletes them. The shared single-PSK server of v1.9.0 stays as it was.
+### Not verified
+- Not run against the real `snell-server` and a real client; unit-tested: creation/edit/delete, ports, quota and expiry logic, byte counting across process restarts, device-limit ordering. The device limit needs a kernel with socket destroy (`ss -K`); the quota counts every byte of the process (both directions, including the client's overhead).
+
 ## v1.9.0 — Snell (opt-in)
 ### Added
 - **Settings > Snell**: Surge's proxy protocol as a separate service next to the SSH ones (Game Profile and game accounts stay). "Install" downloads `snell-server` from Surge's own server (it is closed source and is not shipped here), "Enable" starts it as an unprivileged systemd service on a TCP port (>= 1024, default 20443, obfs off/http/tls, v5 or v4) and opens the port in ufw/firewalld (TCP+UDP; the provider's own firewall is up to the admin). The panel shows a ready-to-paste Surge-style client line and can make a new PSK. Nothing is installed or opened until the buttons are pressed; SSH, Dropbear and UDPGW are untouched.

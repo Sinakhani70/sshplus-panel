@@ -972,6 +972,63 @@ class Snell(unittest.TestCase):
         app.wjson(app.SNELLF, {"on": 1, "port": "x", "psk": "short", "obfs": "evil", "ver": "9"})
         c = app.snell_cfg(); self.assertEqual((c["port"], c["psk"], c["obfs"], c["ver"]), (20443, "", "off", "5"))
 
+class SnellAccounts(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.mkdtemp(); self.log = []
+        self.keep = {k: getattr(app, k) for k in ("SNELLF", "SNELL_BIN", "SNELL_DIR", "cmd", "enc", "dec", "snell_fw", "pub_ip", "listen_ports", "sshd_ports", "tls_taken")}
+        app.SNELLF = self.d + "/snell.json"; app.SNELL_BIN = self.d + "/snell-server"; app.SNELL_DIR = self.d + "/snell"
+        open(app.SNELL_BIN, "w").write("x"); app.snell_fw = lambda *a, **k: "none"; app.pub_ip = lambda: ("203.0.113.5", True)
+        app.enc = lambda x: x; app.dec = lambda x: x; app.listen_ports = lambda: {}; app.sshd_ports = lambda: {22}; app.tls_taken = lambda c=None: set()
+        app.cmd = lambda c, *a, **k: (self.log.append(c) or (0, "", ""))
+        app.SNELL_LASTC.clear(); app.SNELL_SEEN.clear()
+    def tearDown(self):
+        for k, v in self.keep.items(): setattr(app, k, v)
+
+    def test_create_edit_delete(self):
+        self.assertEqual(app.snell_acct_save({"u": "bad name"})[0], 400)
+        self.assertEqual(app.snell_acct_save({"u": "ali", "q": "5", "l": "2", "d": "10"})[0], 200)
+        self.assertEqual(app.snell_acct_save({"u": "ali"})[0], 400)                              # duplicate
+        a = app.snell_accts()[0]
+        self.assertEqual((a["q"], a["lim"]), (5.0, 2)); self.assertTrue(21000 <= a["port"] < 22000); self.assertEqual(len(a["psk"]), 32)
+        self.assertIn("psk = " + a["psk"], open(app.SNELL_DIR + "/ali.conf").read())
+        self.assertEqual(app.snell_acct_save({"u": "bob"})[0], 200); b = [x for x in app.snell_accts() if x["name"] == "bob"][0]
+        self.assertNotEqual(a["port"], b["port"]); self.assertEqual(b["lim"], 1)                  # own port per account, 30 days by default
+        self.assertEqual(app.snell_acct_save({"edit": 1, "u": "ali", "q": "0", "d": "0", "rst": 1})[0], 200)
+        self.assertEqual(app.snell_accts()[0]["q"], 0.0)
+        self.assertEqual(app.snell_acct_del({"u": "ali"})[0], 200); self.assertEqual([x["name"] for x in app.snell_accts()], ["bob"])
+        self.assertFalse(os.path.exists(app.SNELL_DIR + "/ali.conf"))
+
+    def test_over_quota_or_expired(self):
+        a = {"name": "x", "port": 21001, "psk": "a" * 32, "q": 1.0, "exp": 0, "lim": 1, "used": 0}
+        self.assertFalse(app.snell_acct_over(a)); a["used"] = 1073741824; self.assertTrue(app.snell_acct_over(a))
+        a.update(q=0.0, used=0, exp=100); self.assertTrue(app.snell_acct_over(a, today=100)); self.assertFalse(app.snell_acct_over(a, today=99))
+
+    def test_tick_counts_bytes_and_stops_when_over(self):
+        a = {"name": "x", "port": 21001, "psk": "a" * 32, "q": 1.0, "exp": 0, "lim": 1, "used": 0}
+        vals = iter([(1000, 500), (2000, 1000), (50, 50)])
+        def fake(c, *x, **k):
+            if c[:2] == ["systemctl", "show"]: v = next(vals); return 0, "IPIngressBytes=%d\nIPEgressBytes=%d" % v, ""
+            self.log.append(c); return 0, "", ""
+        app.cmd = fake
+        app.snell_acct_tick(a, {}); self.assertEqual(a["used"], 0)                                 # first sample is the baseline
+        app.snell_acct_tick(a, {}); self.assertEqual(a["used"], 1500)
+        app.snell_acct_tick(a, {}); self.assertEqual(a["used"], 1600)                              # the process restarted: counter starts again
+        a["used"] = 1073741824; vals = iter([(0, 0)] * 3); self.log.clear()
+        app.snell_acct_tick(a, {}); self.assertIn(["systemctl", "stop", "sshplus-snell@x.service"], self.log)
+
+    def test_device_limit_keeps_the_first_addresses(self):
+        seen = {"1.1.1.1": 10, "2.2.2.2": 20, "3.3.3.3": 30}
+        self.assertEqual(app.snell_limit_victims(["3.3.3.3", "1.1.1.1", "2.2.2.2"], seen, 2), ["3.3.3.3"])
+        self.assertEqual(app.snell_limit_victims(["1.1.1.1"], seen, 1), []); self.assertEqual(app.snell_limit_victims(["1.1.1.1", "2.2.2.2"], seen, 0), ["2.2.2.2"])
+
+    def test_client_ips_parse(self):
+        out = "0 0 10.0.0.1:21001 198.51.100.7:5000\n0 0 10.0.0.1:21001 198.51.100.7:5001\n0 0 10.0.0.1:21001 [::ffff:203.0.113.9]:4000\n"
+        app.cmd = lambda c, *a, **k: (0, out, ""); self.assertEqual(app.snell_client_ips(21001), ["198.51.100.7", "203.0.113.9"])
+
+    def test_not_installed(self):
+        os.remove(app.SNELL_BIN); self.assertEqual(app.snell_acct_save({"u": "ali"})[0], 400)
+
 
 
 if __name__ == "__main__":
