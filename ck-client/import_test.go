@@ -92,3 +92,33 @@ func TestStoreImported(t *testing.T) {
 		t.Fatal(names)
 	}
 }
+
+func TestParseSnellLine(t *testing.T) {
+	ps, err := ParseLinks("CK-Snell = snell, 155.103.69.51, 20443, psk=Abc123Abc123Abc123, version=5, obfs=tls")
+	if err != nil || len(ps) != 1 {
+		t.Fatal(err, ps)
+	}
+	p := ps[0]
+	if !p.isSnell() || p.Name != "CK-Snell" || p.Host != "155.103.69.51" || p.Port != 20443 || p.PSK != "Abc123Abc123Abc123" || p.Obfs != "tls" || p.SnellVersion != 5 {
+		t.Fatalf("%+v", p)
+	}
+	st := &Store{path: t.TempDir() + "/p.json"}
+	names, err := storeImported(st, ps)
+	if err != nil || len(names) != 1 || st.Get("CK-Snell").PSK != "Abc123Abc123Abc123" {
+		t.Fatal(names, err)
+	}
+	// the panel made a new PSK: same server again -> updated, not duplicated
+	ps2, _ := ParseLinks("CK-Snell = snell, 155.103.69.51, 20443, psk=ZZZ123ZZZ123ZZZ123, version=5, obfs=tls")
+	storeImported(st, ps2)
+	if len(st.List()) != 1 || st.Get("CK-Snell").PSK != "ZZZ123ZZZ123ZZZ123" {
+		t.Fatalf("%+v", st.List())
+	}
+}
+
+func TestParseSnellYAMLFile(t *testing.T) {
+	y := "proxies:\n  - {name: a, type: snell, server: 203.0.113.7, port: 443, psk: s3cret, version: 2}\n"
+	ps, err := ParseLinks(y)
+	if err != nil || len(ps) != 1 || !ps[0].isSnell() || ps[0].SnellVersion != 2 || ps[0].PSK != "s3cret" {
+		t.Fatal(err, ps)
+	}
+}

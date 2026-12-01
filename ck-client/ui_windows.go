@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"image"
 	_ "image/png"
+	"io"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -258,16 +260,16 @@ func (g *gui) build() error {
 	g.conn = newFlatButton(body, "Connect", cPrim, cPrimDk, font(12, walk.FontBold), g.toggle)
 	g.conn.SetMinMaxSize(walk.Size{Height: 50}, walk.Size{Height: 50})
 
-	// profile row
+	// profile selector, then the buttons
+	g.cmb, _ = walk.NewComboBox(body)
+	g.cmb.SetFont(font(10, 0))
+	darkControl(g.cmb, "DarkMode_CFD")
 	row, _ := walk.NewComposite(body)
 	row.SetBackground(brush(cBG))
 	rl := walk.NewHBoxLayout()
 	rl.SetMargins(walk.Margins{})
 	rl.SetSpacing(8)
 	row.SetLayout(rl)
-	g.cmb, _ = walk.NewComboBox(row)
-	g.cmb.SetFont(font(10, 0))
-	darkControl(g.cmb, "DarkMode_CFD")
 	small := font(9, walk.FontBold)
 	for _, b := range []struct {
 		t  string
@@ -275,17 +277,14 @@ func (g *gui) build() error {
 		fg walk.Color
 		fn func()
 	}{
-		{"New", cCard, cText, func() { g.edit(nil) }},
 		{"Import", cCard, cPrim, g.importClipboard},
+		{"File...", cCard, cPrim, g.importFile},
+		{"New", cCard, cText, func() { g.edit(nil) }},
 		{"Edit", cCard, cText, func() { g.edit(g.selected()) }},
 		{"Delete", cCard, cErr, g.deleteSelected},
 	} {
 		fb := newFlatButton(row, b.t, b.bg, b.fg, small, b.fn)
-		w := 58
-		if b.t == "Import" {
-			w = 68
-		}
-		fb.SetMinMaxSize(walk.Size{Width: w, Height: 30}, walk.Size{Width: w, Height: 30})
+		fb.SetMinMaxSize(walk.Size{Width: 76, Height: 30}, walk.Size{Width: 76, Height: 30})
 	}
 	g.reloadProfiles("")
 
@@ -355,7 +354,7 @@ func (g *gui) reloadProfiles(sel string) {
 	names := make([]string, len(g.profiles))
 	idx := 0
 	for i, p := range g.profiles {
-		names[i] = p.Name
+		names[i] = p.Name + "   ·   " + profileTag(p)
 		if p.Name == sel {
 			idx = i
 		}
@@ -371,9 +370,38 @@ func (g *gui) reloadProfiles(sel string) {
 func (g *gui) importClipboard() {
 	text, err := walk.Clipboard().Text()
 	if err != nil || strings.TrimSpace(text) == "" {
-		walk.MsgBox(g.mw, appName, "The clipboard is empty.\r\nIn the panel copy an account link (SSH link / subscription link), then press Import.", walk.MsgBoxIconInformation)
+		walk.MsgBox(g.mw, appName, "The clipboard is empty.\r\nIn the panel copy an account link or the Snell line, then press Import (or use File... for a .yaml file).", walk.MsgBoxIconInformation)
 		return
 	}
+	g.importText(text)
+}
+
+// importFile reads a text file: a Clash/mihomo .yaml with Snell proxies, a Surge config, or a list of links.
+func (g *gui) importFile() {
+	dlg := &walk.FileDialog{
+		Title:  "Import profiles from a file",
+		Filter: "YAML / config / text (*.yaml;*.yml;*.conf;*.txt)|*.yaml;*.yml;*.conf;*.txt|All files (*.*)|*.*",
+	}
+	if ok, err := dlg.ShowOpen(g.mw); err != nil || !ok {
+		return
+	}
+	f, err := os.Open(dlg.FilePath)
+	if err != nil {
+		walk.MsgBox(g.mw, appName, err.Error(), walk.MsgBoxIconWarning)
+		return
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 1<<20))
+	if err != nil {
+		walk.MsgBox(g.mw, appName, err.Error(), walk.MsgBoxIconWarning)
+		return
+	}
+	g.importText(string(b))
+}
+
+// importText creates profiles from text copied in the CK.VPN panel (ssh:// links, a Snell line,
+// the subscription URL) or read from a file (Snell YAML).
+func (g *gui) importText(text string) {
 	go func() {
 		profs, err := ImportFromText(text)
 		g.mw.Synchronize(func() {
@@ -384,7 +412,7 @@ func (g *gui) importClipboard() {
 			names, err := storeImported(g.app.store, profs)
 			if len(names) > 0 {
 				g.reloadProfiles(names[0])
-				g.app.logf("imported %d profile(s) from the clipboard: %s", len(names), strings.Join(names, ", "))
+				g.app.logf("imported %d profile(s): %s", len(names), strings.Join(names, ", "))
 			}
 			if err != nil {
 				walk.MsgBox(g.mw, appName, "Import stopped: "+err.Error(), walk.MsgBoxIconError)
@@ -393,6 +421,25 @@ func (g *gui) importClipboard() {
 			walk.MsgBox(g.mw, appName, fmt.Sprintf("Imported %d profile(s):\r\n%s", len(names), strings.Join(names, "\r\n")), walk.MsgBoxIconInformation)
 		})
 	}()
+}
+
+// profileTag is the short protocol label shown next to a profile's name.
+func profileTag(p *Profile) string {
+	switch {
+	case p.isSnell():
+		v := p.SnellVersion
+		if v < 1 || v > 5 {
+			v = 5
+		}
+		t := fmt.Sprintf("Snell v%d", v)
+		if p.Obfs != "" {
+			t += " " + p.Obfs
+		}
+		return t
+	case p.Transport == "tls":
+		return "SSH + TLS"
+	}
+	return "SSH"
 }
 
 func (g *gui) deleteSelected() {
@@ -575,18 +622,30 @@ func (g *gui) edit(p *Profile) {
 	dlg.SetBackground(brush(cBG))
 	dlg.SetIcon(g.mw.Icon())
 	vl := walk.NewVBoxLayout()
-	vl.SetMargins(walk.Margins{HNear: 18, VNear: 16, HFar: 18, VFar: 16})
-	vl.SetSpacing(6)
+	vl.SetMargins(walk.Margins{HNear: 14, VNear: 12, HFar: 8, VFar: 12})
+	vl.SetSpacing(8)
 	dlg.SetLayout(vl)
 
-	label := func(t string) {
-		l, _ := walk.NewLabel(dlg)
+	// The fields live in a scrolling area: the form is long (and changes height when the protocol
+	// changes), and a fixed button bar below it must never stretch or leave stale paint behind.
+	scroll, _ := walk.NewScrollView(dlg)
+	scroll.SetBackground(brush(cBG))
+	scroll.SetScrollbars(false, true)
+	sl := walk.NewVBoxLayout()
+	sl.SetMargins(walk.Margins{HNear: 4, VNear: 0, HFar: 12, VFar: 4})
+	sl.SetSpacing(6)
+	scroll.SetLayout(sl)
+	darkControl(scroll, "DarkMode_Explorer")
+
+	label := func(t string) *walk.Label {
+		l, _ := walk.NewLabel(scroll)
 		l.SetText(t)
 		l.SetTextColor(cMuted)
 		l.SetFont(font(9, 0))
+		return l
 	}
 	input := func(v string) *walk.LineEdit {
-		e, _ := walk.NewLineEdit(dlg)
+		e, _ := walk.NewLineEdit(scroll)
 		e.SetText(v)
 		e.SetBackground(brush(cInput))
 		e.SetTextColor(cText)
@@ -595,7 +654,7 @@ func (g *gui) edit(p *Profile) {
 		return e
 	}
 	combo := func(items []string, idx int) *walk.ComboBox {
-		c, _ := walk.NewComboBox(dlg)
+		c, _ := walk.NewComboBox(scroll)
 		c.SetFont(font(10, 0))
 		c.SetModel(items)
 		c.SetCurrentIndex(idx)
@@ -603,48 +662,130 @@ func (g *gui) edit(p *Profile) {
 		return c
 	}
 
+	var sshW, snellW []walk.Widget // shown depending on the protocol
+	ssh := func(ws ...walk.Widget) { sshW = append(sshW, ws...) }
+	snl := func(ws ...walk.Widget) { snellW = append(snellW, ws...) }
+	section := func(title string) *walk.Label { // small accent heading that groups the fields below it
+		l, _ := walk.NewLabel(scroll)
+		l.SetText(strings.ToUpper(title))
+		l.SetTextColor(cPrim)
+		l.SetFont(font(8, walk.FontBold))
+		return l
+	}
+	hint := func(t string) *walk.Label {
+		l, _ := walk.NewLabel(scroll)
+		l.SetText(t)
+		l.SetTextColor(cMuted)
+		l.SetFont(font(8, 0))
+		return l
+	}
+
+	// ---- profile
 	label("Profile name")
 	eName := input(p.Name)
 	eName.SetReadOnly(!isNew)
+	label("Protocol")
+	cType := combo([]string{"SSH (with UDPGW)", "Snell"}, map[bool]int{true: 1, false: 0}[p.isSnell()])
+
+	// ---- server
+	section("Server")
 	label("Server (IP or domain)")
 	eHost := input(p.Host)
-	label("SSH port")
+	label("Port")
 	ePort := input(strconv.Itoa(p.Port))
-	label("Username")
+
+	// ---- SSH only
+	ssh(section("SSH login"))
+	ssh(label("Username"))
 	eUser := input(p.User)
-	label("Password" + map[bool]string{true: " (leave empty to keep the saved one)", false: ""}[!isNew && p.Password != ""])
+	ssh(eUser)
+	ssh(label("Password" + map[bool]string{true: " (leave empty to keep the saved one)", false: ""}[!isNew && p.Password != ""]))
 	ePass := input("")
 	ePass.SetPasswordMode(true)
-	label("Private key (optional, PEM text)")
-	eKey, _ := walk.NewTextEdit(dlg)
+	ssh(ePass)
+	ssh(label("Private key (optional, PEM text)"))
+	eKey, _ := walk.NewTextEdit(scroll)
 	eKey.SetBackground(brush(cInput))
 	eKey.SetTextColor(cText)
 	eKey.SetFont(font(8, 0))
 	eKey.SetMinMaxSize(walk.Size{Height: 52}, walk.Size{Height: 52})
 	darkControl(eKey, "DarkMode_Explorer")
+	ssh(eKey)
 
+	ssh(section("SSH connection"))
+	ssh(label("Transport"))
+	cTr := combo([]string{"SSH direct", "SSH over TLS (SNI)"}, map[bool]int{true: 1, false: 0}[p.Transport == "tls"])
+	ssh(cTr)
+	ssh(label("SNI (TLS only)"))
+	eSNI := input(p.SNI)
+	ssh(eSNI)
+	ssh(label("UDPGW (UDP for games, calls, DNS)"))
+	cGW := combo([]string{"Enabled", "Disabled"}, map[bool]int{true: 0, false: 1}[p.UdpgwEnabled])
+	ssh(cGW)
+	ssh(label("UDPGW address (as seen from the server)"))
+	eGW := input(p.UdpgwAddr)
+	ssh(eGW)
+
+	// ---- Snell only (same options as Settings > Snell / the Snell accounts of the CK.VPN panel)
+	snl(section("Snell"))
+	snl(label("PSK" + map[bool]string{true: " (leave empty to keep the saved one)", false: ""}[!isNew && p.PSK != ""]))
+	ePSK := input("")
+	snl(ePSK)
+	snl(hint("Copy it from the panel (16-64 letters and digits), or import the account's line."))
+	snl(label("Snell version (as shown in the panel or in your server's config)"))
+	verList := []int{5, 4, 3, 2, 1} // 5 is the CK.VPN panel's default (6 is not supported yet)
+	verIdx := 0
+	for i, v := range verList {
+		if v == p.SnellVersion {
+			verIdx = i
+		}
+	}
+	cVer := combo([]string{"5", "4", "3", "2", "1"}, verIdx)
+	snl(cVer)
+	snl(hint("v4/v5: padded protocol (a v5 server accepts it). v3: TCP + UDP. v1/v2: TCP only (DNS goes over TCP)."))
+	snl(label("Obfuscation (must match the server)"))
+	obfsItems := []string{"off", "http", "tls"}
+	obfsIdx := 0
+	for i, o := range obfsItems {
+		if o == p.Obfs {
+			obfsIdx = i
+		}
+	}
+	cObfs := combo(obfsItems, obfsIdx)
+	snl(cObfs)
+	snl(label("Obfs host (default bing.com)"))
+	eObfsHost := input(p.ObfsHost)
+	snl(eObfsHost)
+
+	// ---- network
+	section("Network")
 	label("Mode")
 	modes := []string{"VPN (all apps)", "SOCKS5 proxy only"}
 	cMode := combo(modes, map[bool]int{true: 1, false: 0}[p.Mode == "proxy"])
-	label("Transport")
-	cTr := combo([]string{"SSH direct", "SSH over TLS (SNI)"}, map[bool]int{true: 1, false: 0}[p.Transport == "tls"])
-	label("SNI (TLS only)")
-	eSNI := input(p.SNI)
-	label("UDPGW")
-	cGW := combo([]string{"Enabled", "Disabled"}, map[bool]int{true: 0, false: 1}[p.UdpgwEnabled])
-	label("UDPGW address (as seen from the server)")
-	eGW := input(p.UdpgwAddr)
 	label("DNS servers (comma separated)")
 	eDNS := input(strings.Join(p.DNS, ","))
-	label("Ping target host:port (measured through the tunnel; \"off\" = SSH server only)")
+	label("Ping target host:port (measured through the server; \"off\" = no ping)")
 	ePing := input(p.PingTarget)
 	label("Local SOCKS5 port (proxy mode)")
 	eSocks := input(strconv.Itoa(p.SocksPort))
 
+	applyType := func() {
+		isSnell := cType.CurrentIndex() == 1
+		for _, w := range sshW {
+			w.SetVisible(!isSnell)
+		}
+		for _, w := range snellW {
+			w.SetVisible(isSnell)
+		}
+	}
+	applyType()
+	cType.CurrentIndexChanged().Attach(applyType)
+
 	bar, _ := walk.NewComposite(dlg)
 	bar.SetBackground(brush(cBG))
+	bar.SetMinMaxSize(walk.Size{Height: 56}, walk.Size{Height: 56})
 	bl := walk.NewHBoxLayout()
-	bl.SetMargins(walk.Margins{VNear: 10})
+	bl.SetMargins(walk.Margins{VNear: 8, HFar: 6})
 	bl.SetSpacing(10)
 	bar.SetLayout(bl)
 	f := font(10, walk.FontBold)
@@ -655,6 +796,7 @@ func (g *gui) edit(p *Profile) {
 			walk.MsgBox(dlg, appName, "Port must be a number.", walk.MsgBoxIconWarning)
 			return
 		}
+		isSnell := cType.CurrentIndex() == 1
 		np := &Profile{
 			Name: strings.TrimSpace(eName.Text()), Host: strings.TrimSpace(eHost.Text()), Port: port,
 			User: strings.TrimSpace(eUser.Text()), Password: ePass.Text(), PrivateKey: strings.TrimSpace(eKey.Text()),
@@ -673,8 +815,19 @@ func (g *gui) edit(p *Profile) {
 				return
 			}
 		}
-		if np.Name == "" || np.Host == "" || np.User == "" {
-			walk.MsgBox(dlg, appName, "Name, server and username are required.", walk.MsgBoxIconWarning)
+		if isSnell {
+			np.Type = "snell"
+			np.User, np.Password, np.PrivateKey = "", "", ""
+			np.Transport, np.SNI, np.UdpgwEnabled = "direct", "", true
+			np.PSK = strings.TrimSpace(ePSK.Text())
+			np.Obfs = []string{"", "http", "tls"}[max(cObfs.CurrentIndex(), 0)]
+			np.ObfsHost = strings.TrimSpace(eObfsHost.Text())
+			np.SnellVersion = verList[max(cVer.CurrentIndex(), 0)]
+		} else {
+			np.Type = "ssh"
+		}
+		if np.Name == "" || np.Host == "" || (!isSnell && np.User == "") {
+			walk.MsgBox(dlg, appName, "Name and server are required (and the username for SSH).", walk.MsgBoxIconWarning)
 			return
 		}
 		if old := g.app.store.Get(np.Name); old != nil {
@@ -684,8 +837,20 @@ func (g *gui) edit(p *Profile) {
 			if np.PrivateKey == "" {
 				np.PrivateKey = old.PrivateKey
 			}
+			if np.PSK == "" {
+				np.PSK = old.PSK
+			}
+			if isSnell {
+				np.Password, np.PrivateKey = "", ""
+			} else {
+				np.PSK = ""
+			}
 		}
-		if np.Password == "" && np.PrivateKey == "" {
+		if isSnell && np.PSK == "" {
+			walk.MsgBox(dlg, appName, "Enter the Snell PSK.", walk.MsgBoxIconWarning)
+			return
+		}
+		if !isSnell && np.Password == "" && np.PrivateKey == "" {
 			walk.MsgBox(dlg, appName, "Enter a password or a private key.", walk.MsgBoxIconWarning)
 			return
 		}
@@ -707,7 +872,17 @@ func (g *gui) edit(p *Profile) {
 		fg.SetMinMaxSize(walk.Size{Height: 40}, walk.Size{Height: 40})
 	}
 
-	dlg.SetMinMaxSize(walk.Size{Width: 400}, walk.Size{Width: 400})
+	// a fixed width, and a height that fits the screen (the form scrolls inside)
+	dpi := dlg.DPI()
+	hDIP := int(win.GetSystemMetrics(win.SM_CYSCREEN))*96/dpi - 140
+	if hDIP > 720 {
+		hDIP = 720
+	}
+	if hDIP < 360 {
+		hDIP = 360
+	}
+	dlg.SetMinMaxSize(walk.Size{Width: 440, Height: 360}, walk.Size{Width: 440})
+	dlg.SetSize(walk.Size{Width: 440, Height: hDIP})
 	darkTitleBar(dlg)
 	dlg.Run()
 }

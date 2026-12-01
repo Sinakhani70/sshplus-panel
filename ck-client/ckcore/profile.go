@@ -10,6 +10,11 @@ import "encoding/json"
 // profile is one saved server connection (same JSON as the Windows app).
 type profile struct {
 	Name         string   `json:"name"`
+	Type         string   `json:"type,omitempty"`     // "ssh" (default) or "snell"
+	PSK          string   `json:"psk,omitempty"`      // snell: pre-shared key
+	Obfs         string   `json:"obfs,omitempty"`     // snell: "", "http" or "tls"
+	ObfsHost     string   `json:"obfsHost,omitempty"` // snell: obfs host / SNI (default bing.com)
+	SnellVersion int      `json:"snellVersion,omitempty"`
 	Host         string   `json:"host"`
 	DialAddr     string   `json:"dialAddr,omitempty"` // optional resolved IP to connect to (Android resolves DNS before the VPN starts)
 	Port         int      `json:"port"`
@@ -25,7 +30,12 @@ type profile struct {
 	HostKey      string   `json:"hostKey,omitempty"`
 }
 
+func (p *profile) isSnell() bool { return p.Type == "snell" }
+
 func (p *profile) applyDefaults() {
+	if p.Type == "" {
+		p.Type = "ssh"
+	}
 	if p.Port == 0 {
 		p.Port = 22
 	}

@@ -33,6 +33,31 @@ A native Android app (APK for Android 5.0+, arm64 / armv7 / x86_64) is in [`andr
 ## iOS
 A first iOS implementation (SwiftUI + Network Extension on the shared Go core `ckcore/`) is in [`ios/`](ios/README.md); it needs a Mac, Xcode and a paid Apple Developer account, and has not been run on a device yet.
 
+## Snell (Windows and Android)
+Besides SSH + UDPGW the apps connect to **Snell** servers: choose *Protocol: Snell* in a profile, or import.
+
+**Import** accepts (clipboard / pasted text, and **File...** on Windows, **File** on Android, or open a `.yaml` with CK Client on Android):
+* the Surge-style line of the CK.VPN panel: `CK-Snell = snell, HOST, PORT, psk=..., version=5, obfs=tls` (one line per account; paste several at once),
+* a **Clash/mihomo `.yaml`** with `type: snell` proxies (`server`, `port`, `psk`, `version`, `obfs-opts: {mode, host}`; other proxy types are ignored; a missing `version` means 1, like Surge and mihomo),
+* ssh:// links, as before.
+
+**Versions 1 to 5** are implemented in `snell/` (Go):
+
+| Version | Encryption / framing | UDP |
+|---|---|---|
+| 1 | ChaCha20-Poly1305 chunks, Argon2id key | no (DNS goes over TCP) |
+| 2 | AES-128-GCM chunks, "connect v2" command | no (DNS goes over TCP) |
+| 3 | AES-128-GCM chunks | yes (UDP over TCP) |
+| 4, 5 | padded record layer; **v5 servers accept the v4 protocol** | yes |
+
+Version 6 is **not** supported yet (a new protocol with modes and traffic profiles). `obfs=http|tls` works with every version. The CK.VPN panel offers v5 (default) and v4, obfs off/http/tls, one PSK/port per account; a panel account that expired or used up its volume is stopped by the panel, and the app says so ("connection refused - the Snell service is not running ...").
+
+* Every TCP flow and every UDP flow opens its own connection to the server. Ping = time to connect to the ping target through the server.
+* **Verified:** unit tests for every version, the engine end to end for v1-v5, YAML/line import, and interoperability with an independent Snell implementation (mihomo) **in both directions for v1, v2, v3 and v4** (TCP and UDP). **Not verified:** a real `snell-server` binary (Surge's download is not reachable from the build environment), `obfs` against a real server (it is the common simple-obfs code), and whether a server relays UDP. If the app says the server "did not accept the connection", check address, port, PSK, obfs and version.
+* **Diagnosing "Decryption failed" on the server** (the server could not decrypt the first bytes): the app logs `PSK fingerprint xxxxxxxx` (first 8 hex digits of sha256 of the PSK; the PSK itself is never logged). On the server compare it with the PSK of the process that owns the port, without printing it: `grep -m1 '^psk' /etc/SSHPlus/snell/<account>.conf | sed 's/^psk *= *//' | tr -d '\n' | sha256sum | cut -c1-8` (shared server: `/etc/SSHPlus/snell-server.conf`; unit `sshplus-snell@<account>` / `sshplus-snell`). Different digits = the profile carries another PSK than the server on that port.
+* `snell/flight_test.go` decodes the client's first bytes with an independent decoder and checks the v4/v5 framing rules; `snell/interop/` (separate module, mihomo is GPL) runs the client against mihomo's client/server over `net.Pipe` for v1-v5.
+* iOS: the shared core already speaks Snell v1-v5; the Swift UI has no Snell fields yet.
+
 ## Notes / limits
 - Profiles (including passwords) are stored in `%APPDATA%\CKClient\profiles.json`, readable by your Windows user only by file permissions – not encrypted.
 - Windows may still send DNS queries to other adapters in parallel (smart multi-homed resolution); if DNS leaks matter, disable it in group policy or use proxy mode with DoH.

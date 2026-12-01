@@ -38,6 +38,15 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="ckclient" />
             </intent-filter>
+            <!-- a Clash/mihomo .yaml (Snell proxies) opened from a file manager -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/x-yaml" />
+                <data android:mimeType="application/yaml" />
+                <data android:mimeType="text/yaml" />
+                <data android:mimeType="text/x-yaml" />
+            </intent-filter>
             <!-- "Share" a link/text to CK Client -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

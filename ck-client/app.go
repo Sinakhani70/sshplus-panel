@@ -18,7 +18,7 @@ type App struct {
 	errMsg   string
 	active   string
 	started  time.Time
-	tunnel   *Tunnel
+	tunnel   Outbound
 	socks    *Socks
 	stopVPN  func()
 	sysProxy bool
@@ -56,19 +56,35 @@ func (a *App) connect(name string) error {
 	if p == nil {
 		return errors.New("profile not found")
 	}
-	a.logf("connecting to %s:%d as %s (%s, mode %s, udpgw %v)", p.Host, p.Port, p.User, p.Transport, p.Mode, p.UdpgwEnabled)
-	t := NewTunnel(p, a.store, a.logf)
-	if err := t.Start(); err != nil {
-		return err
+	// Resolve the server name once, before any route or DNS change: afterwards the name would
+	// have to be resolved through the very tunnel it is needed to build.
+	if ip := resolveIP(p.Host); ip != "" {
+		p.dialAddr = ip
 	}
-	a.logf("SSH connected")
-	if p.UdpgwEnabled {
-		// verify udpgw is reachable so the user learns now, not when a game lags
-		if c, err := t.DialTCP(p.UdpgwAddr); err != nil {
-			a.logf("WARNING: udpgw %s is not reachable on the server: %v (UDP will not work)", p.UdpgwAddr, err)
-		} else {
-			c.Close()
-			a.logf("udpgw reachable at %s", p.UdpgwAddr)
+	var t Outbound
+	if p.isSnell() {
+		a.logf("connecting to the Snell server %s:%d (obfs %q, mode %s)", p.Host, p.Port, p.Obfs, p.Mode)
+		t = newSnellOutbound(p, a.logf)
+		if err := t.Start(); err != nil {
+			return err
+		}
+		a.logf("Snell server answered")
+	} else {
+		a.logf("connecting to %s:%d as %s (%s, mode %s, udpgw %v)", p.Host, p.Port, p.User, p.Transport, p.Mode, p.UdpgwEnabled)
+		st := NewTunnel(p, a.store, a.logf)
+		if err := st.Start(); err != nil {
+			return err
+		}
+		t = st
+		a.logf("SSH connected")
+		if p.UdpgwEnabled {
+			// verify udpgw is reachable so the user learns now, not when a game lags
+			if c, err := st.DialTCP(p.UdpgwAddr); err != nil {
+				a.logf("WARNING: udpgw %s is not reachable on the server: %v (UDP will not work)", p.UdpgwAddr, err)
+			} else {
+				c.Close()
+				a.logf("udpgw reachable at %s", p.UdpgwAddr)
+			}
 		}
 	}
 	switch p.Mode {
@@ -134,7 +150,8 @@ func (a *App) Snapshot() Snapshot {
 	defer a.mu.Unlock()
 	s := Snapshot{PingMs: -1, State: a.state, Err: a.errMsg, Active: a.active, Since: a.started, Logs: a.logs.Snapshot()}
 	if a.tunnel != nil {
-		s.Up, s.Down, s.Link, s.PingMs = a.tunnel.Up.Load(), a.tunnel.Down.Load(), a.tunnel.Connected(), a.tunnel.PingMs()
+		s.Up, s.Down = a.tunnel.Counters()
+		s.Link, s.PingMs = a.tunnel.Connected(), a.tunnel.PingMs()
 	}
 	return s
 }

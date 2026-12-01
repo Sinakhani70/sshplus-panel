@@ -13,11 +13,11 @@ import (
 // SOCKS5 server (CONNECT + UDP ASSOCIATE) that forwards through the tunnel.
 // UDP goes over udpgw. Bound to 127.0.0.1 only.
 type Socks struct {
-	t  *Tunnel
+	t  Outbound
 	ln net.Listener
 }
 
-func StartSocks(t *Tunnel, port int) (*Socks, error) {
+func StartSocks(t Outbound, port int) (*Socks, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
 	if err != nil {
 		return nil, err
@@ -128,7 +128,7 @@ func (s *Socks) udpAssociate(ctl net.Conn) {
 	go func() { io.Copy(io.Discard, ctl); pc.Close() }() // association ends with the TCP control connection
 
 	type flow struct {
-		sess *UDPSession
+		sess UDPFlow
 		src  net.Addr
 		hdr  []byte
 	}
@@ -163,7 +163,7 @@ func (s *Socks) udpAssociate(ctl net.Conn) {
 		}
 		f := flows[dst]
 		if f == nil {
-			sess, err := s.t.UDP(dst.String())
+			sess, err := s.t.OpenUDP(dst)
 			if err != nil {
 				continue
 			}

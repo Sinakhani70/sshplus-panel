@@ -65,4 +65,20 @@
     <string name="err_timeout">سرور به‌موقع پاسخ نداد.</string>
     <string name="err_tun">ساخت رابط VPN ممکن نشد.</string>
     <string name="err_lost">اتصال به موتور قطع شد.</string>
+    <string name="f_protocol">پروتکل</string>
+    <string name="f_psk">PSK</string>
+    <string name="f_psk_saved">PSK (ذخیره شده - خالی = بدون تغییر)</string>
+    <string name="f_obfs">مخفی‌سازی (باید با سرور یکی باشد)</string>
+    <string name="f_obfs_host">میزبان obfs (پیش‌فرض bing.com)</string>
+    <string name="err_psk">PSK اسنل را وارد کن.</string>
+    <string name="sec_server">سرور</string>
+    <string name="sec_ssh_login">ورود SSH</string>
+    <string name="sec_ssh_conn">اتصال SSH</string>
+    <string name="sec_snell">Snell</string>
+    <string name="sec_network">شبکه</string>
+    <string name="f_snell_version">نسخه Snell (همان که در پنل نوشته شده)</string>
+    <string name="hint_psk">از پنل کپی کن (۱۶ تا ۶۴ حرف و عدد) یا خط همان اکانت را ایمپورت کن.</string>
+    <string name="hint_version">نسخه ۴ و ۵: پروتکل پدینگ‌دار (سرور ۵ آن را می‌پذیرد). نسخه ۳: TCP و UDP. نسخه ۱ و ۲: فقط TCP (DNS روی TCP می‌رود).</string>
+    <string name="btn_file">فایل</string>
+    <string name="file_err">فایل خوانده نشد:</string>
 </resources>
