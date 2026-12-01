@@ -66,6 +66,21 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <div style="font-size:.7rem;color:var(--mu);margin-top:.5rem;line-height:1.7">اگر برنامه‌ی تانل لینک را نپذیرفت، یکی از حالت‌های دیگر را امتحان کن. برنامه‌هایی که گواهی self-signed را رد می‌کنند به گواهی معتبر نیاز دارند، یا لینک اشتراک را روی HTTP ساده فعال کن (تنظیمات ← HTTPS).</div>
 </div></div>
 
+<div id="snEdit" class="modal hid"><div class="card" style="width:100%;max-width:420px">
+  <h3 id="snETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت Snell</h3>
+  <input type="hidden" id="snEu">
+  <label>کلید (پورت + PSK)</label><select id="snEkey"></select>
+  <div style="display:flex;gap:.5rem">
+    <div style="flex:1"><label>حجم (GB | 0=نامحدود)</label><input id="snEq" type="number" step="0.5" min="0"></div>
+    <div style="flex:1"><label>تعداد IP همزمان</label><input id="snEl" type="number" min="1"></div>
+  </div>
+  <label>تمدید: اعتبار از امروز (روز) — خالی/۰ = بدون تغییر</label><input id="snEd" type="number" min="0" placeholder="0">
+  <div id="snEexp" style="font-size:.76rem;color:var(--mu);margin:-.2rem 0 .5rem"></div>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.4rem"><input type="checkbox" id="snEnever" style="width:auto;margin:0"> بدون انقضا</label>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.8rem;color:var(--wn)"><input type="checkbox" id="snErst" style="width:auto;margin:0"> صفر کردن ترافیک مصرفی</label>
+  <div style="display:flex;gap:.5rem"><button class="btn" style="flex:1" onclick="snellSave()">ذخیره</button><button class="btn btn-e" onclick="$('snEdit').classList.add('hid')">بستن</button></div>
+</div></div>
+
 <div id="eBox" class="modal hid"><div class="card" style="width:100%;max-width:420px">
   <h3 id="eTit" style="color:var(--pr);margin-bottom:.8rem">ویرایش کاربر</h3>
   <input type="hidden" id="eu">
@@ -102,6 +117,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <button id="bTabT" class="tab-btn" onclick="swTab('t')">🌐 تانل</button>
   <button id="bTabL" class="tab-btn" onclick="swTab('l')">🔒 TLS و دامنه</button>
   <button id="bTabH" class="tab-btn" onclick="swTab('h')">📈 آمار</button>
+  <button id="bTabN" class="tab-btn" onclick="swTab('n')">🐚 Snell</button>
   <button id="bTabS" class="tab-btn" onclick="swTab('s')">⚙️ تنظیمات سرور</button>
 </div>
 
@@ -124,6 +140,8 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
       <button class="btn btn-s btn-e" onclick="delTpl()">🗑️</button>
     </div>
     <div class="row">
+      <div><label>نوع اکانت</label><select id="ntype" onchange="ntypeSw()"><option value="ssh">SSH</option><option value="snell">🐚 Snell</option></select></div>
+      <div id="nkeyBox" class="hid"><label>کلید Snell (آزاد)</label><select id="nkey"></select></div>
       <div><label>نام کاربری (انگلیسی)</label><input id="nu" placeholder="user1" autocapitalize="none"></div>
       <div><label>رمز عبور</label><input id="npw" placeholder="123456" autocapitalize="none"></div>
       <div><label><bdi dir="ltr">In</bdi> — به کدام سرور وصل شود</label><select id="nen" onchange="fillPorts()"><option value="A">سرور ۱ (این سرور)</option><option value="B">سرور ۲ (سرور تانل)</option></select></div>
@@ -167,22 +185,6 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
 </div>
 
 <div id="secT" class="hid">
-  <div class="card" id="snellCard">
-    <h3 style="margin-bottom:.6rem;color:var(--pr)">🐚 Snell (پروتکل Surge)</h3>
-    <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">یک پراکسی جدا از SSH با یک کلید مشترک (PSK) برای همه. حساب جدا، حجم و تاریخ انقضا برای هر کاربر ندارد. کلاینت لازم دارد: Surge، Shadowrocket، Stash یا Loon (Amnezia/HTTP Injector با آن کار نمی‌کنند). فایل snell-server بسته‌متن است و موقع نصب از سرور خود Surge دانلود می‌شود. به SSH و Dropbear دست نمی‌زند.</div>
-    <div id="snellStatus" style="font-size:.8rem;line-height:1.9;margin-bottom:.5rem"></div>
-    <div id="snellJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
-    <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.6rem">
-      <select id="snellVer" style="width:5.5rem"><option value="5">v5</option><option value="4">v4</option></select>
-      <button class="btn btn-s" id="snellInst" onclick="snellInstall()">نصب Snell</button>
-      <input id="snellPort" type="number" min="1024" max="65535" style="width:6rem" placeholder="TCP port">
-      <select id="snellObfs" style="width:5.5rem"><option value="off">obfs off</option><option value="http">http</option><option value="tls">tls</option></select>
-      <button class="btn btn-s" id="snellTog" onclick="snellToggle()">فعال‌سازی</button>
-    </div>
-    <pre id="snellLine" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;user-select:all"></pre>
-    <a href="#" id="snellRegen" style="display:none;font-size:.74rem" onclick="snellRegen();return false">کلید جدید (PSK)</a>
-  </div>
-
   <div class="g2">
     <div class="card">
       <h3 style="margin-bottom:.7rem;color:var(--pr)">🌐 وضعیت تانل</h3>
@@ -324,6 +326,43 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
     <div style="font-size:.72rem;color:var(--mu);margin-top:.3rem">آبی: CPU · نارنجی: RAM</div></div>
   <div class="card"><h3 style="margin-bottom:.4rem;color:var(--pr)">📊 مصرف روزانه‌ی کل (۱۴ روز)</h3><canvas id="cDay" style="width:100%;display:block"></canvas></div>
   <div class="card" style="overflow-x:auto"><h3 style="margin-bottom:.4rem;color:var(--pr)">🏆 پرمصرف‌ترین کاربران (۷ روز)</h3><div id="hTop"></div></div>
+</div>
+
+<div id="secN" class="hid">
+  <div class="card" id="snellCard">
+    <h3 style="margin-bottom:.6rem;color:var(--pr)">🐚 Snell (پروتکل Surge)</h3>
+    <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">یک پراکسی جدا از SSH با یک کلید مشترک (PSK) برای همه. حساب جدا، حجم و تاریخ انقضا برای هر کاربر ندارد. کلاینت لازم دارد: Surge، Shadowrocket، Stash یا Loon (Amnezia/HTTP Injector با آن کار نمی‌کنند). فایل snell-server بسته‌متن است و موقع نصب از سرور خود Surge دانلود می‌شود. به SSH و Dropbear دست نمی‌زند.</div>
+    <div id="snellStatus" style="font-size:.8rem;line-height:1.9;margin-bottom:.5rem"></div>
+    <div id="snellBins" style="font-size:.78rem;line-height:1.9;direction:ltr;text-align:left;margin-bottom:.4rem"></div>
+    <div id="snellJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.6rem">
+      <select id="snellVer" style="width:6.5rem" onchange="snellRelSw()"><option value="all">همه (v1–v5 کنار هم)</option><option value="1">v1 (open-snell)</option><option value="2">v2 (open-snell)</option><option value="3">v3 (open-snell)</option><option value="4">v4</option><option value="5" selected>v5</option><option value="6">v6 (beta?)</option></select>
+      <input id="snellRel" class="hid" style="width:7rem" placeholder="v3.0.1">
+      <button class="btn btn-s" id="snellInst" onclick="snellInstall()">نصب Snell</button>
+      <input id="snellPort" type="number" min="1024" max="65535" style="width:6rem" placeholder="TCP port">
+      <select id="snellObfs" style="width:5.5rem"><option value="off">obfs off</option><option value="http">http</option><option value="tls">tls</option></select>
+      <button class="btn btn-s" id="snellTog" onclick="snellToggle()">فعال‌سازی</button>
+    </div>
+    <pre id="snellLine" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;user-select:all"></pre>
+    <div style="border-top:1px solid var(--bd);padding-top:.6rem;margin-top:.4rem">
+      <b style="font-size:.85rem">کلیدها (پورت + PSK)</b>
+      <div style="font-size:.74rem;color:var(--mu);line-height:1.8;margin:.3rem 0">هر کلید یک پورت و یک PSK جدا دارد و فقط به یک اکانت داده می‌شود (Snell کاربر ندارد؛ حجم و زمان هر اکانت از همین کلید شمرده می‌شود). اول کلید بساز، بعد هنگام ساخت کاربر یکی از کلیدهای آزاد را انتخاب کن.</div>
+      <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.4rem">
+        <input id="skPort" type="number" min="1024" max="65535" style="width:6.5rem" placeholder="Port (auto)">
+        <select id="skObfs" style="width:5.5rem"><option value="off">obfs off</option><option value="http">http</option><option value="tls">tls</option></select>
+        <select id="skVer" style="width:6.5rem" onchange="skVerSw()"><option value="1">v1 (open-snell)</option><option value="2">v2 (open-snell)</option><option value="3">v3 (open-snell)</option><option value="4">v4</option><option value="5" selected>v5</option><option value="6">v6 (beta?)</option></select>
+        <input id="skCount" type="number" min="1" max="20" value="1" style="width:4rem" title="count">
+        <button class="btn btn-s" onclick="snellKeyAdd()">ساخت کلید</button>
+      </div>
+      <div id="snellKeys" style="font-size:.78rem"></div>
+    </div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
+      <select id="snFmt" style="width:auto"><option value="clash">Clash / Mihomo (.yaml)</option><option value="stash">Stash (.yaml)</option><option value="surge">Surge / Shadowrocket (.conf)</option><option value="loon">Loon</option><option value="line">Surge line (.txt)</option><option value="text">Plain details (.txt)</option><option value="json">JSON</option></select>
+      <select id="snFver" style="width:auto"><option value="">version = key</option><option value="1">version 1</option><option value="2">version 2</option><option value="3">version 3</option><option value="4">version 4</option><option value="5">version 5</option><option value="6">version 6</option></select></div>
+    <pre id="snellCapOut" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;margin:.4rem 0"></pre>
+    <div id="snellAccts" style="margin:.6rem 0;overflow-x:auto"></div>
+    <a href="#" id="snellRegen" style="display:none;font-size:.74rem" onclick="snellRegen();return false">کلید جدید (PSK)</a>
+  </div>
 </div>
 
 <div id="secS" class="hid">

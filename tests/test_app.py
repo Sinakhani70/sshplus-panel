@@ -972,6 +972,298 @@ class Snell(unittest.TestCase):
         app.wjson(app.SNELLF, {"on": 1, "port": "x", "psk": "short", "obfs": "evil", "ver": "9"})
         c = app.snell_cfg(); self.assertEqual((c["port"], c["psk"], c["obfs"], c["ver"]), (20443, "", "off", "5"))
 
+class SnellAccounts(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.mkdtemp(); self.log = []
+        self.keep = {k: getattr(app, k) for k in ("SNELLF", "SNELL_BIN", "SNELL_DIR", "cmd", "enc", "dec", "snell_fw", "pub_ip", "listen_ports", "sshd_ports", "tls_taken")}
+        app.SNELLF = self.d + "/snell.json"; app.SNELL_BIN = self.d + "/snell-server"; app.SNELL_DIR = self.d + "/snell"
+        open(app.SNELL_BIN, "w").write("x"); app.snell_fw = lambda *a, **k: "none"; app.pub_ip = lambda: ("203.0.113.5", True)
+        app.enc = lambda x: x; app.dec = lambda x: x; app.listen_ports = lambda: {}; app.sshd_ports = lambda: {22}; app.tls_taken = lambda c=None: set()
+        app.cmd = lambda c, *a, **k: (self.log.append(c) or (0, "", ""))
+        app.SNELL_LASTC.clear(); app.SNELL_SEEN.clear()
+    def tearDown(self):
+        for k, v in self.keep.items(): setattr(app, k, v)
+
+    def test_create_edit_delete(self):
+        self.assertEqual(app.snell_acct_save({"u": "bad name"})[0], 400)
+        self.assertEqual(app.snell_acct_save({"u": "ali", "q": "5", "l": "2", "d": "10"})[0], 200)
+        self.assertEqual(app.snell_acct_save({"u": "ali"})[0], 400)                              # duplicate
+        a = app.snell_accts()[0]
+        self.assertEqual((a["q"], a["lim"]), (5.0, 2)); self.assertTrue(21000 <= a["port"] < 22000); self.assertEqual(len(a["psk"]), 32)
+        self.assertIn("psk = " + a["psk"], open(app.SNELL_DIR + "/ali.conf").read())
+        self.assertEqual(app.snell_acct_save({"u": "bob"})[0], 200); b = [x for x in app.snell_accts() if x["name"] == "bob"][0]
+        self.assertNotEqual(a["port"], b["port"]); self.assertEqual(b["lim"], 1)                  # own port per account, 30 days by default
+        self.assertEqual(app.snell_acct_save({"edit": 1, "u": "ali", "q": "0", "d": "0", "rst": 1})[0], 200)
+        self.assertEqual(app.snell_accts()[0]["q"], 0.0)
+        self.assertEqual(app.snell_acct_del({"u": "ali"})[0], 200); self.assertEqual([x["name"] for x in app.snell_accts()], ["bob"])
+        self.assertFalse(os.path.exists(app.SNELL_DIR + "/ali.conf"))
+
+    def test_keys_pool_one_key_one_account(self):
+        self.assertEqual(app.snell_key_add({"obfs": "bad"})[0], 400)
+        r1 = app.snell_key_add({"obfs": "tls", "ver": "4"}); r2 = app.snell_key_add({"port": "21500"}); self.assertEqual((r1[0], r2[0]), (200, 200))
+        ks = {k["id"]: k for k in app.snell_keys()}; self.assertEqual(len(ks), 2); self.assertEqual(ks["k2"]["port"], 21500)
+        self.assertNotEqual(ks["k1"]["port"], ks["k2"]["port"]); self.assertEqual(app.snell_key_add({"port": "21500"})[0], 400)   # port already a key
+        self.assertEqual(app.snell_key_add({"port": "80"})[0], 400)
+        self.assertEqual(app.snell_acct_save({"u": "ali", "key": "k9"})[0], 400)                    # unknown key
+        self.assertEqual(app.snell_acct_save({"u": "ali", "key": "k1"})[0], 200)
+        a = app.snell_accts()[0]; self.assertEqual((a["port"], a["psk"], a["obfs"], a["ver"], a["key"]), (ks["k1"]["port"], ks["k1"]["psk"], "tls", "4", "k1"))
+        self.assertIn("obfs = tls", open(app.SNELL_DIR + "/ali.conf").read())
+        self.assertEqual(app.snell_acct_save({"u": "bob", "key": "k1"})[0], 400)                    # key already used
+        self.assertEqual(app.snell_key_del({"id": "k1"})[0], 400)                                   # still assigned
+        self.assertEqual(app.snell_acct_del({"u": "ali"})[0], 200); self.assertEqual(len(app.snell_keys()), 2)   # the key goes back to the pool
+        self.assertEqual(app.snell_acct_save({"u": "bob", "key": "k1"})[0], 200)
+        self.assertEqual(app.snell_key_del({"id": "k2"})[0], 200); self.assertEqual([k["id"] for k in app.snell_keys()], ["k1"])
+        self.assertIn("version=4, obfs=tls", app.snell_acct_row(app.snell_accts()[0], "h")["line"])
+
+    def test_edit_moves_to_another_key_and_expiry_options(self):
+        app.snell_key_add({}); app.snell_key_add({"obfs": "tls"})
+        self.assertEqual(app.snell_acct_save({"u": "ali", "key": "k1", "d": "10"})[0], 200)
+        self.assertEqual(app.snell_acct_save({"u": "bob", "key": "k2"})[0], 200)
+        self.assertEqual(app.snell_acct_save({"edit": 1, "u": "ali", "key": "k2"})[0], 400)         # taken by bob
+        self.assertEqual(app.snell_acct_save({"edit": 1, "u": "ali", "key": "k9"})[0], 400)
+        app.snell_key_add({"port": "21777", "obfs": "http"})
+        old = [a for a in app.snell_accts() if a["name"] == "ali"][0]
+        self.assertEqual(app.snell_acct_save({"edit": 1, "u": "ali", "key": "k3", "d": "0"})[0], 200)
+        a = [x for x in app.snell_accts() if x["name"] == "ali"][0]
+        self.assertEqual((a["key"], a["port"], a["obfs"]), ("k3", 21777, "http")); self.assertNotEqual(a["psk"], old["psk"]); self.assertEqual(a["exp"], old["exp"])
+        self.assertIn("obfs = http", open(app.SNELL_DIR + "/ali.conf").read())
+        self.assertEqual(app.snell_key_del({"id": "k1"})[0], 200)                                   # the old key is free again
+        self.assertEqual(app.snell_acct_save({"edit": 1, "u": "ali", "never": 1})[0], 200); self.assertEqual([x for x in app.snell_accts() if x["name"] == "ali"][0]["exp"], 0)
+        self.assertEqual(app.snell_acct_save({"edit": 1, "u": "ali", "d": "5"})[0], 200); self.assertGreater([x for x in app.snell_accts() if x["name"] == "ali"][0]["exp"], 0)
+
+    def test_clash_file(self):
+        app.snell_key_add({"obfs": "tls", "ver": "4"}); app.snell_acct_save({"u": "ali", "key": "k1"})
+        y, fn = app.snell_acct_file("ali", "clash", "203.0.113.5"); a = app.snell_accts()[0]
+        self.assertEqual(fn, "ck-ali.yaml")
+        for want in ("type: snell", "server: 203.0.113.5", "port: %d" % a["port"], "psk: " + a["psk"], "mode: tls", "version: 4", "- MATCH,PROXY", "proxy-groups:"):
+            self.assertIn(want, y)
+        app.snell_key_add({}); app.snell_acct_save({"u": "bob", "key": "k2"})
+        y2, _ = app.snell_acct_file("bob", "clash", "203.0.113.5"); self.assertNotIn("obfs-opts", y2)
+        self.assertIn("psk=" + a["psk"], app.snell_acct_file("ali", "line", "h")[0]); self.assertIsNone(app.snell_acct_file("nobody", "clash", "h"))
+        self.assertIn("server: SERVER_IP", app.snell_clash_yaml(a, "bad host!"))
+
+    def test_every_format_and_version_override(self):
+        app.snell_key_add({"obfs": "tls", "ver": "5"}); app.snell_acct_save({"u": "ali", "key": "k1"}); a = app.snell_accts()[0]
+        want = {"clash": ("ck-ali.yaml", "version: 4"), "stash": ("ck-ali-stash.yaml", "(Stash)"), "surge": ("ck-ali-surge.conf", "[Proxy Group]"),
+                "loon": ("ck-ali-loon.conf", "= Snell,203.0.113.5,%d,psk=%s,version=5,obfs-name=tls" % (a["port"], a["psk"])),
+                "line": ("ck-ali.txt", "CK-ali = snell, 203.0.113.5"), "text": ("ck-ali.txt", "PSK    : " + a["psk"]), "json": ("ck-ali.json", '"psk": "%s"' % a["psk"])}
+        for fmt, (fn, frag) in want.items():
+            t, name = app.snell_acct_file("ali", fmt, "203.0.113.5"); self.assertEqual(name, fn, fmt); self.assertIn(frag, t, fmt); self.assertIn(a["psk"], t, fmt)
+        self.assertEqual(json.loads(app.snell_acct_file("ali", "json", "h")[0])["version"], 5)
+        for fmt, frag in (("clash", "version: 3"), ("surge", "version=3"), ("loon", "version=3"), ("line", "version=3"), ("text", "Version: 3"), ("json", '"version": 3')):
+            self.assertIn(frag, app.snell_acct_file("ali", fmt, "h", "3")[0], fmt)
+        self.assertIn("version: 4", app.snell_acct_file("ali", "clash", "h", "9")[0])               # an invalid override is ignored (key v5 -> Clash says 4)
+        self.assertIsNone(app.snell_acct_file("ali", "xml", "h"))
+        self.assertIn("obfs=tls, obfs-host=", app.snell_acct_file("ali", "surge", "h")[0])
+
+    def test_tcp_capture_frames_and_verdict(self):
+        import struct
+        def frame(src, dst, sp, dp, flags, payload=b""):
+            tcp = struct.pack("!HHIIBBHHH", sp, dp, 0, 0, 5 << 4, flags, 1000, 0, 0) + payload
+            ip = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(tcp), 0, 0, 64, 6, 0, bytes(map(int, src.split("."))), bytes(map(int, dst.split("."))))
+            return ip + tcp
+        syn = app.parse_tcp_frame(frame("198.51.100.7", "10.0.0.1", 50000, 21005, 2), 0, 0, 0, 21005)
+        self.assertEqual(syn, ("198.51.100.7", 50000, "c2s", 0, 2))
+        data = app.parse_tcp_frame(frame("198.51.100.7", "10.0.0.1", 50000, 21005, 0x18, b"x" * 100), 0, 0, 0, 21005); self.assertEqual(data[2:4], ("c2s", 100))
+        back = app.parse_tcp_frame(frame("10.0.0.1", "198.51.100.7", 21005, 50000, 0x18, b"y" * 40), 0, 0, 4, 21005); self.assertEqual(back, ("198.51.100.7", 50000, "s2c", 40, 0x18))
+        self.assertIsNone(app.parse_tcp_frame(frame("198.51.100.7", "10.0.0.1", 50000, 22, 2), 0, 0, 0, 21005))     # another port
+        self.assertIsNone(app.parse_tcp_frame(frame("10.0.0.1", "198.51.100.7", 21005, 50000, 2), 0, 0, 0, 21005))  # wrong direction flag (host-incoming with our sport)
+        self.assertEqual(app.snell_verdict([]), "none")
+        self.assertEqual(app.snell_verdict([{"c2s": 0, "s2c": 0}]), "no_data")
+        self.assertEqual(app.snell_verdict([{"c2s": 100, "s2c": 0}]), "silent")
+        self.assertEqual(app.snell_verdict([{"c2s": 100, "s2c": 40}]), "answered")
+        self.assertEqual(app.snell_capture_api({"u": "nobody"})[0], 404)
+
+    def test_versions_1_to_6_and_installer_release_rules(self):
+        for v in "123456": self.assertEqual(app.snell_key_add({"ver": v})[0], 200, v)
+        self.assertEqual(app.snell_key_add({"ver": "7"})[0], 400); self.assertEqual(app.snell_key_add({"ver": "0"})[0], 400)
+        self.assertEqual([k["ver"] for k in app.snell_keys()], list("123456"))
+        started = []; keep = app.snell_install_job; app.snell_install_job = lambda v, r: started.append((v, r))
+        try:
+            self.assertEqual(app.snell_install({"ver": "6"})[0], 400)                                 # no known release for v6: it must be typed
+            self.assertEqual(app.snell_install({"ver": "3", "rel": "3.0.1; rm -rf /"})[0], 400)
+            self.assertEqual(app.snell_install({"ver": "3"})[0], 200)                                 # v1-v3 default: open-snell v3.0.1
+            import time as _t; _t.sleep(0.2); self.assertEqual(started, [("3", "v3.0.1")])
+            app.SNELLS["run"] = False; self.assertEqual(app.snell_install({"ver": "2"})[0], 200); _t.sleep(0.2); self.assertEqual(started[-1], ("2", "v3.0.1"))
+            app.SNELLS["run"] = False
+            app.SNELLS["run"] = False
+            self.assertEqual(app.snell_install({"ver": "5"})[0], 200); _t.sleep(0.2); self.assertEqual(started[-1], ("5", "v5.0.1"))
+        finally: app.snell_install_job = keep; app.SNELLS["run"] = False
+        a = app.snell_accts()
+        app.snell_acct_save({"u": "ali", "key": "k3"}); self.assertEqual(open(app.SNELL_DIR + "/ali.ver").read().strip(), "3")
+
+    def test_run_wrapper_picks_the_binary_of_the_version(self):
+        import subprocess, tempfile, stat
+        d = tempfile.mkdtemp(); os.makedirs(d + "/bin"); os.makedirs(d + "/snell")
+        src = open(os.path.join(os.path.dirname(__file__), "..", "scripts", "sshplus-snell-run")).read().replace("/etc/SSHPlus/snell", d + "/snell").replace("/usr/local/bin", d + "/bin")
+        open(d + "/run", "w").write(src); os.chmod(d + "/run", 0o755)
+        for n in ("snell-server", "snell-server-v3"):
+            open(d + "/bin/" + n, "w").write("#!/bin/sh\necho %s \"$@\"\n" % n); os.chmod(d + "/bin/" + n, 0o755)
+        def run(name, ver):
+            if ver is not None: open("%s/snell/%s.ver" % (d, name), "w").write(ver + "\n")
+            return subprocess.run([d + "/run", name], capture_output=True, text=True).stdout.strip()
+        self.assertEqual(run("a", "3"), "snell-server-v3 -c %s/snell/a.conf" % d)
+        self.assertTrue(run("b", "5").startswith("snell-server -c"))                                # no v5 binary: the default one
+        self.assertTrue(run("c", None).startswith("snell-server -c"))
+        self.assertTrue(run("d", "1").startswith("snell-server-v3 -c")); self.assertTrue(run("e", "2").startswith("snell-server-v3 -c"))   # v1/v2 clients: the open-snell binary
+        self.assertEqual(subprocess.run([d + "/run", "bad;name"], capture_output=True, text=True).returncode, 1)
+
+    def test_shared_server_settings_do_not_wipe_keys_and_accounts(self):
+        # regression: snell_save used to rewrite the whole file, so Install / Enable / new PSK deleted every key and account
+        app.snell_key_add({}); app.snell_acct_save({"u": "ali", "key": "k1"})
+        app.snell_toggle({"on": 1, "port": 20500}); app.snell_regen(); app.snell_toggle({"on": 0})
+        self.assertEqual([k["id"] for k in app.snell_keys()], ["k1"]); self.assertEqual([a["name"] for a in app.snell_accts()], ["ali"])
+        keep = app.snell_install_job; app.snell_install_job = lambda v, r: None
+        try: app.snell_install({"ver": "5"})
+        finally: app.snell_install_job = keep; app.SNELLS["run"] = False
+        self.assertEqual([a["name"] for a in app.snell_accts()], ["ali"]); self.assertEqual(len(app.snell_keys()), 1)
+
+    def test_psk_mismatch_is_read_from_the_server_log(self):
+        log = "I1130 main.go:48] Open-snell server, version: v3.0.1\nW1130 server.go:130] Failed to handshake from 1.2.3.4:5: chacha20poly1305: message authentication failed\n"
+        app.cmd = lambda c, *a, **k: (0, log, "")
+        lines = app.snell_server_log("ali"); self.assertEqual(len(lines), 1); self.assertTrue(app.snell_psk_mismatch(lines))
+        self.assertTrue(app.snell_psk_mismatch(["2026-12-01 09:16:45.261393 [server_tunnel-1] <WARN> Decryption failed, from: 5.210.149.224"]))   # official v4/v5 server
+        self.assertFalse(app.snell_psk_mismatch(["I1130 started"])); self.assertEqual(app.snell_server_log("ali")[0][:1], "W")
+
+    def test_ports_of_the_shared_server_keys_and_accounts_do_not_collide(self):
+        open(app.SNELL_BIN, "w").write("x")
+        self.assertEqual(app.snell_toggle({"on": 1, "port": 20443})[0], 200)
+        self.assertEqual(app.snell_toggle({"on": 1, "port": 20443})[0], 200)                      # enabling again on its own port is fine
+        self.assertEqual(app.snell_key_add({"port": "20443"})[0], 400)                            # a key cannot take the shared server's port
+        self.assertEqual(app.snell_key_add({"port": "21500"})[0], 200)
+        app.snell_toggle({"on": 0}); self.assertEqual(app.snell_toggle({"on": 1, "port": 21500})[0], 400)   # the shared server cannot take a key's port
+        app.snell_acct_save({"u": "ali", "key": "k1"})
+        self.assertIn(21500, app.snell_ports_used()); self.assertNotIn(20443, app.snell_ports_used())        # shared server off: its port is free again
+        self.assertEqual(app.snell_toggle({"on": 1, "port": 20444})[0], 200); self.assertIn(20444, app.snell_ports_used())
+
+    def test_exact_binary_flag(self):
+        self.assertTrue(app.snell_exact_bin("5"))                                                   # the default binary is v5
+        self.assertFalse(app.snell_exact_bin("4")); self.assertFalse(app.snell_exact_bin("3"))
+        keep = os.path.exists
+        app.os.path.exists = lambda p: True if str(p).endswith(("snell-server-v4", "snell-server-v3")) or p == app.SNELL_BIN else keep(p)
+        try: self.assertTrue(app.snell_exact_bin("4")); self.assertTrue(app.snell_exact_bin("1")); self.assertTrue(app.snell_exact_bin("2"))
+        finally: app.os.path.exists = keep
+
+    def test_install_all_versions_side_by_side(self):
+        started = []; keep = (app.snell_install_all_job, app.snell_install_job)
+        app.snell_install_all_job = lambda: started.append("all"); app.snell_install_job = lambda v, r: started.append((v, r))
+        try:
+            import time as _t
+            self.assertEqual(app.snell_install({"ver": "all"})[0], 200); _t.sleep(0.2); self.assertEqual(started, ["all"])
+        finally: app.snell_install_all_job, app.snell_install_job = keep; app.SNELLS["run"] = False
+        self.assertEqual([v for v, _ in app.SNELL_ALL], ["5", "4", "3"])
+        calls = []
+        def fake_one(ver, rel, step, run):
+            calls.append(ver)
+            if ver == "4": raise RuntimeError("boom")
+            step("ok " + ver, True); return True
+        keep1 = app.snell_install_one; app.snell_install_one = fake_one
+        try:
+            app.SNELLS.update(run=True, steps=[], ok=None); app._snell_job(list(app.SNELL_ALL))
+        finally: app.snell_install_one = keep1
+        self.assertEqual(calls, ["5", "4", "3"])                                                   # a failing version does not stop the others
+        self.assertFalse(app.SNELLS["run"]); self.assertFalse(app.SNELLS["ok"]); self.assertTrue(any(not x["ok"] for x in app.SNELLS["steps"]))
+        app.SNELLS.update(run=False, steps=[], ok=None)
+        app.cmd = lambda c, *a, **k: (0, "", ""); st = app.snell_state("h"); self.assertEqual(set(st["bins"]), set("123456"))
+
+    def test_protocol_differences_from_the_open_source_clients(self):
+        # sources: open-snell (server v1-v3) and mihomo transport/snell: v5 is v4 on the wire, v6 has no simple-obfs layer, PSK 12..255 bytes for v6
+        self.assertEqual((app.snell_wire_version("5"), app.snell_wire_version("4"), app.snell_wire_version("3"), app.snell_wire_version("6")), ("4", "4", "3", "6"))
+        self.assertEqual(app.snell_obfs_for("6", "tls"), "off"); self.assertEqual(app.snell_obfs_for("5", "tls"), "tls")
+        self.assertEqual(app.snell_key_add({"ver": "6", "obfs": "tls"})[0], 400); self.assertEqual(app.snell_key_add({"ver": "6", "obfs": "off"})[0], 200)
+        app.snell_acct_save({"u": "ali", "key": "k1"}); a = app.snell_accts()[0]
+        self.assertGreaterEqual(len(a["psk"]), app.SNELL_V6_MIN_PSK)                                   # generated PSKs satisfy the v6 rule
+        a6 = dict(a, ver="6", obfs="tls")                                                              # even a stale obfs value never reaches a v6 file or config
+        self.assertNotIn("obfs", app.snell_acct_conf(a6, {"on": 1, "port": 1, "psk": "", "obfs": "tls", "ver": "6"}))
+        for fn in (app.snell_clash_yaml, app.snell_surge_conf, app.snell_loon_line, app.snell_text, app.snell_json):
+            t = fn(a6, "h"); self.assertNotIn("obfs-opts", t); self.assertNotIn("obfs=tls", t); self.assertNotIn("obfs-name", t)
+        self.assertIn("UDP: not supported by Snell v1/v2", app.snell_text(dict(a, ver="2"), "h")); self.assertIn("UDP: supported", app.snell_text(dict(a, ver="3"), "h"))
+        self.assertIn("Clash-style cores: write version 4", app.snell_text(dict(a, ver="5"), "h"))
+        self.assertIn("version=5", app.snell_surge_conf(dict(a, ver="5"), "h"))                         # Surge-style files keep 5
+        self.assertEqual(app.snell_client_generation(456, "off"), "v4+"); self.assertEqual(app.snell_client_generation(90, "off"), "v1-v3")
+        self.assertEqual(app.snell_client_generation(456, "tls"), ""); self.assertEqual(app.snell_client_generation(0, "off"), "")
+        self.assertEqual((app.snell_ver_class("3"), app.snell_ver_class("5")), ("v1-v3", "v4+"))
+
+    def test_capture_flags_a_client_of_the_wrong_generation(self):
+        app.snell_key_add({"ver": "3"}); app.snell_acct_save({"u": "ali", "key": "k1"})
+        keep = (app.snell_capture, app.snell_server_log)
+        app.snell_capture = lambda port, secs=10: (200, {"ok": 1, "rows": [{"c2s": 456, "s2c": 0}], "verdict": "silent"}); app.snell_server_log = lambda n: []
+        try:
+            c, r = app.snell_capture_api({"u": "ali"})
+            self.assertEqual((r["client_gen"], r["key_gen"], r["gen_mismatch"]), ("v4+", "v1-v3", True))
+            app.snell_capture = lambda port, secs=10: (200, {"ok": 1, "rows": [{"c2s": 90, "s2c": 0}], "verdict": "silent"})
+            self.assertFalse(app.snell_capture_api({"u": "ali"})[1]["gen_mismatch"])
+        finally: app.snell_capture, app.snell_server_log = keep
+
+    def test_over_quota_or_expired(self):
+        a = {"name": "x", "port": 21001, "psk": "a" * 32, "q": 1.0, "exp": 0, "lim": 1, "used": 0}
+        self.assertFalse(app.snell_acct_over(a)); a["used"] = 1073741824; self.assertTrue(app.snell_acct_over(a))
+        a.update(q=0.0, used=0, exp=100); self.assertTrue(app.snell_acct_over(a, today=100)); self.assertFalse(app.snell_acct_over(a, today=99))
+
+    def test_tick_counts_bytes_and_stops_when_over(self):
+        a = {"name": "x", "port": 21001, "psk": "a" * 32, "q": 1.0, "exp": 0, "lim": 1, "used": 0, "obfs": "off", "ver": "5"}
+        act = lambda b, on=True: {"active": on, "bytes": b}
+        self.assertEqual(app.snell_acct_tick(a, {}, act(1500), {}), 0); self.assertEqual(a["used"], 0)     # first sample is the baseline
+        self.assertEqual(app.snell_acct_tick(a, {}, act(3000), {}), 1500); self.assertEqual(a["used"], 1500)
+        self.assertEqual(app.snell_acct_tick(a, {}, act(100), {}), 100); self.assertEqual(a["used"], 1600)  # the process restarted: counter starts again
+        self.assertEqual(app.snell_acct_tick(a, {}, act(None), {}), 0)                                       # no accounting data: nothing is added
+        a["used"] = 1073741824; self.log.clear()
+        app.snell_acct_tick(a, {}, act(5), {}); self.assertIn(["systemctl", "stop", "sshplus-snell@x.service"], self.log)
+        self.log.clear(); a["used"] = 0; app.snell_acct_tick(a, app.snell_cfg(), act(5, False), {})                       # stopped but not over: started again
+        self.assertIn(["systemctl", "start", "sshplus-snell@x.service"], self.log)
+
+    def test_unit_info_one_call_for_all_accounts(self):
+        out = ("Id=sshplus-snell@ali.service\nActiveState=active\nIPIngressBytes=100\nIPEgressBytes=50\n\n"
+               "Id=sshplus-snell@bob.service\nActiveState=inactive\nIPIngressBytes=18446744073709551615\nIPEgressBytes=18446744073709551615\n\n"
+               "Id=sshplus-snell@cy.service\nActiveState=active\nIPIngressBytes=[not set]\nIPEgressBytes=[not set]\n")
+        calls = []
+        app.cmd = lambda c, *a, **k: (calls.append(c) or (0, out, ""))
+        info = app.snell_unit_info([{"name": "ali"}, {"name": "bob"}, {"name": "cy"}])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(info, {"ali": {"active": True, "bytes": 150}, "bob": {"active": False, "bytes": None}, "cy": {"active": True, "bytes": None}})
+        self.assertEqual(app.snell_unit_info([]), {})
+
+    def test_ips_by_port_single_ss_call(self):
+        out = ("0 0 10.0.0.1:21001 198.51.100.7:5000\n0 0 10.0.0.1:21001 198.51.100.7:5001\n0 0 10.0.0.1:21002 203.0.113.9:4000\n0 0 10.0.0.1:22 192.0.2.1:50\n")
+        self.assertEqual(app.snell_ips_by_port(out), {21001: ["198.51.100.7"], 21002: ["203.0.113.9"], 22: ["192.0.2.1"]})
+
+    def test_loop_does_not_overwrite_edits_made_meanwhile(self):
+        app.snell_key_add({}); app.snell_key_add({}); app.snell_acct_save({"u": "ali", "key": "k1"}); app.snell_acct_save({"u": "bob", "key": "k2"})
+        counters = iter([5000, 9000])
+        def fake(c, *a, **k):
+            if c[:2] == ["systemctl", "show"]:
+                v = next(counters)
+                return 0, "\n\n".join("Id=sshplus-snell@%s.service\nActiveState=active\nIPIngressBytes=%d\nIPEgressBytes=0" % (n, v) for n in ("ali", "bob")), ""
+            return 0, "", ""
+        app.cmd = fake
+        app.snell_loop_once()                                                                       # baseline
+        orig = app.snell_acct_tick
+        def tick_then_edit(a, c, info, table, now=None):                                           # an edit and a delete land while the loop is working
+            d = orig(a, c, info, table, now)
+            if a["name"] == "bob": app.snell_acct_save({"edit": 1, "u": "ali", "q": "7"}); app.snell_acct_del({"u": "bob"})
+            return d
+        app.snell_acct_tick = tick_then_edit
+        try: app.snell_loop_once()
+        finally: app.snell_acct_tick = orig
+        accts = {x["name"]: x for x in app.snell_accts()}
+        self.assertEqual(list(accts), ["ali"]); self.assertEqual(accts["ali"]["q"], 7.0); self.assertEqual(accts["ali"]["used"], 4000)   # edit kept, deleted account not revived, bytes counted
+
+    def test_snell_state_is_part_of_the_backup(self):
+        self.assertIn(self.keep["SNELLF"], app.BK_FILES)
+
+    def test_device_limit_keeps_the_first_addresses(self):
+        seen = {"1.1.1.1": 10, "2.2.2.2": 20, "3.3.3.3": 30}
+        self.assertEqual(app.snell_limit_victims(["3.3.3.3", "1.1.1.1", "2.2.2.2"], seen, 2), ["3.3.3.3"])
+        self.assertEqual(app.snell_limit_victims(["1.1.1.1"], seen, 1), []); self.assertEqual(app.snell_limit_victims(["1.1.1.1", "2.2.2.2"], seen, 0), ["2.2.2.2"])
+
+    def test_client_ips_parse(self):
+        out = "0 0 10.0.0.1:21001 198.51.100.7:5000\n0 0 10.0.0.1:21001 198.51.100.7:5001\n0 0 10.0.0.1:21001 [::ffff:203.0.113.9]:4000\n"
+        app.cmd = lambda c, *a, **k: (0, out, ""); self.assertEqual(app.snell_client_ips(21001), ["198.51.100.7", "203.0.113.9"])
+
+    def test_not_installed(self):
+        os.remove(app.SNELL_BIN); self.assertEqual(app.snell_acct_save({"u": "ali"})[0], 400)
+
 
 
 if __name__ == "__main__":

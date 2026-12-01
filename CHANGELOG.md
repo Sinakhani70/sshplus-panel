@@ -1,8 +1,97 @@
 # Changelog
 
+## v1.9.13 — CK Client sources restored, official-server log recognised
+### Fixed
+- **The `ck-client/` directory (Windows, Android and iOS sources of CK Client, 81 files) and its README / `.gitignore` lines had been deleted from `main` by the v1.8.9 merge (#29).** The cause was my release routine: after each squash merge the working branch was merged into `main`'s history with `-s ours`, which keeps the branch's files and silently drops whatever `main` gained from other work (here the CK Client added by #27). All of it is restored byte for byte from the commit before the deletion. From now on the branch is restarted from `main` after every merge instead. Nothing else was lost (checked: no other file was deleted by any of the merges).
+### Changed
+- The 🔍 connection test now recognises the official Snell v4/v5 server's `Decryption failed, from: <ip>` log line (besides open-snell's `message authentication failed`) and explains it: the connection arrived and was read but could not be decrypted — wrong PSK, or a client cipher layer that does not match the server's version.
+### Field evidence (v4/v5 official server)
+- The panel's own test showed the server log `Decryption failed` for every attempt of the v4 and v5 accounts (client 617-763 bytes with TLS obfs, server FIN) while the v3 account on the same client works. The PSK path in the panel is the same for all versions, so the v4/v5 failure points at the client's v4 implementation (CK Client; the older Clash too), not at the panel's keys. Not proven: the CK Client build that has Snell is not in this repository.
+
+## v1.9.12 — Snell protocol differences (from the open source clients) applied to the panel
+Sources read: open-snell (server v1-v3) and mihomo `transport/snell` (interoperates with Surge's servers); the full table is in `docs/SNELL-PROTOCOL.md`.
+### Findings
+- v1 = ChaCha20-Poly1305, v2/v3 = AES-128-GCM (all Argon2id-derived keys); v4 has its own record layer whose first flight carries 256-511 random padding bytes; **v5 is v4 on the wire** (mihomo maps 5 to 4); v6 has traffic shaping instead of simple-obfs, a 12-255 byte PSK and a per-user ClientID; UDP exists from v3.
+### Changed
+- Clash / Stash YAML now says `version: 4` for a v5 key (older cores reject 5); Surge / Loon keep 5.
+- **v6 keys cannot have obfs** (form, API, server config and all downloads); the version dropdown switches the obfs select off for v6.
+- The plain-details file states UDP support per version.
+- The 🔍 test compares the client's generation (judged from the size of its first flight, obfs off only) with the key's version and warns on a mismatch. In the field capture (456 bytes from the client, nothing back) the client was speaking v4+.
+### Not verified
+- Surge's own server could not be run here; "v5 server accepts a v4 client" rests on mihomo's v5 == v4.
+
+## v1.9.11 — Snell review: lost updates, backup, load
+### Fixed
+- **Lost updates**: the 10-second Snell monitor read all accounts, worked for a while and then saved the whole list, so an edit, a renewal or a delete made in that moment could be overwritten (a deleted account could come back, a renewed one run out again). The loop now only adds the counted bytes to a freshly read file under a lock, and every Snell write (accounts, keys, shared server) takes the same lock. Unit-tested with an edit and a delete landing in the middle of a pass.
+- **Backup / restore ignored Snell**: `snell.json` (keys, accounts, volume used, shared-server settings) was not in the encrypted backup. It is now; after a restore the monitor rewrites each account's config and starts the services (the server binaries themselves are installed again from the Snell tab).
+- **Load**: every pass and every page load ran 2-3 commands per account. A pass is now one `systemctl show` for all accounts and one `ss` for all ports; the page load uses one `ss`.
+
+## v1.9.10 — install every Snell version side by side
+### Added
+- **"All (v1-v5 side by side)"** in the Snell install selector: installs v5.0.1 (the default server), v4.1.1 and open-snell v3.0.1 (it serves v1, v2 and v3) one after the other; a failing download does not stop the others and every step is listed. A row of ✅/▫️ marks shows which versions have a server binary of their own (v1-v3 share one). Every key then runs the server of its own version next to the others. v6 is left out of "all" because its release has to be typed in.
+- Run for real in the build sandbox: the open-snell v3.0.1 download, unpack and install worked; the Surge download failed there only because that host is blocked in the sandbox, and the run went on as designed.
+
+## v1.9.9 — warning when a key's Snell version has no binary of its own
+### Added
+- The key list shows ⚠️ when the binary of the key's version is not installed: the account then runs on the default server (v5) instead of a server of its own version (v1-v3 need the open-snell install, v4 needs the v4 install). Field report that led to it: v3 (open-snell) worked completely with Clash/CK Client, a v4 account on the official server was closed by the server ("PSK, obfs or version does not match") — the panel's PSK path is the same for both, so the v4 failure points to the version/binary pairing or the client's v4 handshake, not to the panel's configuration.
+
+## v1.9.8 — Snell ports can no longer collide
+### Fixed
+- The shared Snell server, the keys and the accounts each run as their own process on their own port, so they did not interfere while running, but the port checks were one-sided: the shared server could be switched onto a port a key already uses, and the SSH/Dropbear/TLS port settings did not know the Snell ports (a stopped account that is over quota keeps its port reserved). All Snell ports (shared server while enabled, keys, accounts) are now reserved against each other, against SSH/Dropbear/game/TLS port changes and against UDPGW. Unit-tested.
+
+## v1.9.7 — Snell v1-v3 with open-snell (tested with a real client) and PSK diagnosis
+### Added
+- **Snell v1, v2 and v3 now work through [open-snell](https://github.com/icpz/open-snell)** (GPLv3, downloaded from its release page at install time; default release `v3.0.1`; one `snell-server-v3` binary serves v1, v2 and v3 clients; only the amd64 asset name is known, other CPUs are refused). The account wrapper picks it for keys of version 1-3; v4/v5 keep using Surge's official server (v5.0.1 / v4.1.1).
+- **The 🔍 connection test now reads the account's server log**: open-snell prints `message authentication failed` when the client's PSK (or obfs) is wrong, and the panel reports that as the verdict "PSK / obfs differs (not the version)". Surge's official server prints nothing, so for v4/v5 only the packet verdict is available.
+### Verified here (real binaries)
+- open-snell `v3.0.1` server + a real Snell client built from the same source: an account made by the panel code (key with tls obfs, version 2, started through `sshplus-snell-run`) carried an HTTP request (200); a client with a wrong PSK was rejected and the server logged the authentication failure.
+### Not verified
+- Surge's official v4/v5 server could not be downloaded in the build sandbox, so nothing about it was run here; mihomo's docs say v5 servers accept v4 clients, and the old working profile of the admin was a v3 server on the same IP. Clash/Mihomo Windows cores that only speak up to v3 are the likely reason for v4/v5 timeouts (hypothesis).
+
+## v1.9.6 — Snell versions 1-6 and a data-loss fix
+### Fixed
+- **Pressing Install, Enable/Disable or "new key (PSK)" of the shared Snell server rewrote `snell.json` and deleted every Snell key and account** (since v1.9.1). The shared-server settings are now merged into the file; a regression test covers it. If accounts disappeared from the Snell tab after one of those buttons, the services `sshplus-snell@<name>` may still be running (`systemctl list-units 'sshplus-snell@*'`): recreate the account with the same name on a new key.
+### Added
+- **Snell versions 1 to 6** in the install selector, the key form and the download selector. One `snell-server` binary per version (`/usr/local/bin/snell-server-v<N>`); an account runs the binary of its key's version through `sshplus-snell-run` (falls back to the default binary). Releases known to the panel: **v5.0.1 and v4.1.1** (the Surge release notes list v5.0.1 as the newest). For any other version the exact release must be typed in (e.g. `v3.0.1`): I found no official notes for v1-v3, and v6 appears only as a beta in third-party docs, so no download URL is guessed for them.
+### Not verified
+- Whether a given release exists at `dl.nssurge.com`, and whether a v5 server accepts v1-v3 clients (mihomo's docs say v5 servers accept v4 clients).
+
+## v1.9.5 — Snell connection test (what happens on the wire)
+### Added
+- **🔍 button on every Snell account**: listens for 10 s on that account's port with a packet socket (headers only, no payload is read) while you press Connect in the client, and shows per client connection: SYN seen, bytes/packets the client sent, bytes/packets the server sent back, server FIN/RST, with a plain verdict: *nothing arrived* (client did not connect or something blocks the path), *TCP but no data*, *client sent data but the server stayed silent* (PSK / obfs / protocol version mismatch is the usual reason: Snell drops silently), or *the server answered*. The verdict is an interpretation, not proof. Frame parsing and the verdict are unit-tested with built packets; not run against a real Snell client.
+
+## v1.9.4 — Snell file formats and a client-version switch
+### Added
+- **Snell downloads in 7 formats** (Snell tab: choose format and version, then ⬇ on the account): Clash / Mihomo `.yaml`, Stash `.yaml` (same YAML), Surge `.conf` (also read by Shadowrocket), Loon, Surge line `.txt`, plain details `.txt` (host, port, PSK, version, obfs) and JSON.
+- **"version" selector for the downloaded file** (key's version, or 3 / 4 / 5): to test a client that speaks an older Snell protocol against the same server without changing the key.
+### Not verified (read this)
+- The Loon line and the Shadowrocket route (it is told to read the Surge-style `.conf`) are written from memory, not from the clients' documentation. **Quantumult X is left out on purpose**: I do not know it to support Snell, and a made-up format would only fail silently. No `snell://` link either, for the same reason.
+- Clash/Mihomo and Stash support for Snell v4/v5 depends on the core version.
+
+## v1.9.3 — Snell account editor and Clash file
+### Added
+- **Snell account editor** (replaces the three prompts): one dialog with the key (move the account to another free key: new port and PSK, the old key returns to the pool), volume, simultaneous IPs, renewal in days, "no expiry" and "reset used traffic".
+- **Download a Clash/Mihomo profile** per account ("⬇ YAML" in the Snell tab): `proxies` (type snell, server, port, psk, `obfs-opts` when obfs is on, version) + `proxy-groups` + `rules`, the same layout as the profiles people already use for Snell. The "Line" button keeps the Surge-style line.
+### Not verified
+- Clash/Mihomo support for Snell **v4/v5** depends on the core version (older cores speak v1-v3 only); the file carries the key's version number as is. Not tested with a real Clash core or `snell-server`. CK Client still timed out against v5.0.1 in the field (the panel and server side were checked: listening port and config are right), so that is a client-side question.
+
+## v1.9.2 — Snell keys, and a type choice in the new-user form
+### Added
+- **Snell tab > Keys**: create any number of keys (each its own port, PSK, obfs and version; several at once, port optional). A key serves **one** account: Snell has no users, so the key's own process is what carries that account's volume, expiry and device limit. A key can be deleted while it is free; deleting an account returns its key to the pool.
+- **New-user form**: first choose the account type **SSH or Snell**; for Snell the SSH-only fields are hidden and a list of free keys appears. The account is created on the chosen key (volume, days and IP limit from the form).
+- Accounts made in v1.9.1 keep working unchanged (they own their port); an account created without a key still gets a fresh key automatically (API).
+### Not verified
+- Same as v1.9.0/1.9.1: not run against the real `snell-server` and a client. Several accounts cannot share one key by design (their traffic could not be told apart).
+
+## v1.9.1 — Snell accounts (volume, expiry, device limit)
+### Added
+- **New-user form: connection type "Snell"** creates a Snell account with its own port (21000-21999) and its own PSK, the volume (GB), days and simultaneous-IP fields of the form apply. Snell has no accounts of its own, so each account is a separate `snell-server` process (`sshplus-snell@<name>`, unprivileged, systemd IP accounting on): the panel counts its bytes every 10 s, **stops the process when the volume is used up or the date passes**, starts it again after a renewal/reset, and keeps the newest over-limit client addresses out (`ss -K`; the panel says so when the kernel cannot kill sockets selectively). The Snell tab lists the accounts (used / volume, expiry, IPs / limit), shows each client line, and edits (volume, limit, renew, reset usage) or deletes them. The shared single-PSK server of v1.9.0 stays as it was.
+### Not verified
+- Not run against the real `snell-server` and a real client; unit-tested: creation/edit/delete, ports, quota and expiry logic, byte counting across process restarts, device-limit ordering. The device limit needs a kernel with socket destroy (`ss -K`); the quota counts every byte of the process (both directions, including the client's overhead).
+
 ## v1.9.0 — Snell (opt-in)
 ### Added
-- **Settings > Snell**: Surge's proxy protocol as a separate service next to the SSH ones (Game Profile and game accounts stay). "Install" downloads `snell-server` from Surge's own server (it is closed source and is not shipped here), "Enable" starts it as an unprivileged systemd service on a TCP port (>= 1024, default 20443, obfs off/http/tls, v5 or v4) and opens the port in ufw/firewalld (TCP+UDP; the provider's own firewall is up to the admin). The panel shows a ready-to-paste Surge-style client line and can make a new PSK. Nothing is installed or opened until the buttons are pressed; SSH, Dropbear and UDPGW are untouched.
+- **Snell tab**: Surge's proxy protocol as a separate service next to the SSH ones (Game Profile and game accounts stay). "Install" downloads `snell-server` from Surge's own server (it is closed source and is not shipped here), "Enable" starts it as an unprivileged systemd service on a TCP port (>= 1024, default 20443, obfs off/http/tls, v5 or v4) and opens the port in ufw/firewalld (TCP+UDP; the provider's own firewall is up to the admin). The panel shows a ready-to-paste Surge-style client line and can make a new PSK. Nothing is installed or opened until the buttons are pressed; SSH, Dropbear and UDPGW are untouched.
 ### Limits (read this)
 - One shared PSK for everybody: no per-user account, quota, expiry or device limit like the SSH accounts have. Clients: Surge, Shadowrocket, Stash, Loon; the Amnezia app and HTTP-Injector-style apps cannot use it.
 - Not tested against the real `snell-server` (the build sandbox cannot reach Surge's download server): the download URL pattern (`dl.nssurge.com/snell/snell-server-<v5.0.1|v4.1.1>-linux-<amd64|aarch64>.zip`), the release numbers, the config keys (`listen`, `psk`, `ipv6`, `obfs`), the `-c` flag and the client line come from community install scripts, not from Surge's documentation. Config/PSK/port rules are unit-tested. If the download or start fails the panel shows the exact error; whether Snell relays UDP (games) depends on the version and the client and is not verified.
