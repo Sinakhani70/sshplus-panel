@@ -828,7 +828,9 @@ def snell_client_generation(c2s,obfs):
 def snell_ver_class(ver): return "v4+" if ver in ("4","5","6") else "v1-v3"
 
 def snell_psk_mismatch(lines):
-  return any("message authentication failed" in l for l in lines)
+  # open-snell: "message authentication failed"; Surge's official server (v4/v5): "<WARN> Decryption failed, from: <ip>".
+  # Both mean: the connection was read but could not be decrypted (wrong PSK, or a record layer that does not match the server's version)
+  return any("message authentication failed" in l or "Decryption failed" in l for l in lines)
 
 def snell_server_log(name):
   # last server log lines of an account's process; open-snell prints handshake failures, the official server prints nothing

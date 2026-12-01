@@ -1123,6 +1123,7 @@ class SnellAccounts(unittest.TestCase):
         log = "I1130 main.go:48] Open-snell server, version: v3.0.1\nW1130 server.go:130] Failed to handshake from 1.2.3.4:5: chacha20poly1305: message authentication failed\n"
         app.cmd = lambda c, *a, **k: (0, log, "")
         lines = app.snell_server_log("ali"); self.assertEqual(len(lines), 1); self.assertTrue(app.snell_psk_mismatch(lines))
+        self.assertTrue(app.snell_psk_mismatch(["2026-12-01 09:16:45.261393 [server_tunnel-1] <WARN> Decryption failed, from: 5.210.149.224"]))   # official v4/v5 server
         self.assertFalse(app.snell_psk_mismatch(["I1130 started"])); self.assertEqual(app.snell_server_log("ali")[0][:1], "W")
 
     def test_ports_of_the_shared_server_keys_and_accounts_do_not_collide(self):

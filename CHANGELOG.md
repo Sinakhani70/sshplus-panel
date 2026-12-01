@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.9.13 — CK Client sources restored, official-server log recognised
+### Fixed
+- **The `ck-client/` directory (Windows, Android and iOS sources of CK Client, 81 files) and its README / `.gitignore` lines had been deleted from `main` by the v1.8.9 merge (#29).** The cause was my release routine: after each squash merge the working branch was merged into `main`'s history with `-s ours`, which keeps the branch's files and silently drops whatever `main` gained from other work (here the CK Client added by #27). All of it is restored byte for byte from the commit before the deletion. From now on the branch is restarted from `main` after every merge instead. Nothing else was lost (checked: no other file was deleted by any of the merges).
+### Changed
+- The 🔍 connection test now recognises the official Snell v4/v5 server's `Decryption failed, from: <ip>` log line (besides open-snell's `message authentication failed`) and explains it: the connection arrived and was read but could not be decrypted — wrong PSK, or a client cipher layer that does not match the server's version.
+### Field evidence (v4/v5 official server)
+- The panel's own test showed the server log `Decryption failed` for every attempt of the v4 and v5 accounts (client 617-763 bytes with TLS obfs, server FIN) while the v3 account on the same client works. The PSK path in the panel is the same for all versions, so the v4/v5 failure points at the client's v4 implementation (CK Client; the older Clash too), not at the panel's keys. Not proven: the CK Client build that has Snell is not in this repository.
+
 ## v1.9.12 — Snell protocol differences (from the open source clients) applied to the panel
 Sources read: open-snell (server v1-v3) and mihomo `transport/snell` (interoperates with Surge's servers); the full table is in `docs/SNELL-PROTOCOL.md`.
 ### Findings
