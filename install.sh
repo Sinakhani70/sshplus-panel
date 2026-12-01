@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-#  SSH Plus Panel v1.9.12  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
+#  SSH Plus Panel v1.9.13  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
 #                            + Tunnel (SSH tun to an exit server, one-click)
 #                            + SSH over TLS (stunnel, domain + Let's Encrypt from the panel)
 #  Target: Ubuntu 22.04 / 24.04 (fresh server), run as root.
@@ -15,7 +15,7 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="1.9.12"
+VERSION="1.9.13"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
@@ -1647,7 +1647,9 @@ def snell_client_generation(c2s,obfs):
 def snell_ver_class(ver): return "v4+" if ver in ("4","5","6") else "v1-v3"
 
 def snell_psk_mismatch(lines):
-  return any("message authentication failed" in l for l in lines)
+  # open-snell: "message authentication failed"; Surge's official server (v4/v5): "<WARN> Decryption failed, from: <ip>".
+  # Both mean: the connection was read but could not be decrypted (wrong PSK, or a record layer that does not match the server's version)
+  return any("message authentication failed" in l or "Decryption failed" in l for l in lines)
 
 def snell_server_log(name):
   # last server log lines of an account's process; open-snell prints handshake failures, the official server prints nothing
@@ -4843,7 +4845,7 @@ async function snellCap(u){
   const V={none:L("هیچ بسته‌ای به این پورت نرسید: کلاینت وصل نشد یا چیزی در مسیر بسته است (فایروال هاست، IP/پورت اشتباه).","No packet reached this port: the client did not connect, or something on the way blocks it (provider firewall, wrong IP/port)."),
     no_data:L("اتصال TCP برقرار شد ولی کلاینت چیزی نفرستاد.","TCP connected but the client sent nothing."),
     silent:L("کلاینت داده فرستاد ولی سرور هیچ جوابی نداد. معمولاً یعنی PSK، obfs یا نسخهٔ پروتکل کلاینت با سرور نمی‌خواند (Snell بی‌صدا رد می‌کند). این تفسیر است نه اثبات.","The client sent data but the server answered nothing. Usually the PSK, obfs or protocol version of the client does not match the server (Snell drops silently). An interpretation, not proof."),
-    psk:L("سرور لاگ کرد «message authentication failed»: PSK یا obfs کلاینت با سرور فرق دارد (نه نسخه).","The server logged “message authentication failed”: the client's PSK or obfs differs from the server's (not the version)."),
+    psk:L("سرور لاگ کرد «Decryption failed / message authentication failed»: اتصال رسید و obfs خوانده شد ولی رمزگشایی نشد. یا PSK کلاینت با سرور فرق دارد، یا لایهٔ رمزنگاری کلاینت برای این نسخه با سرور نمی‌خواند (اگر نسخهٔ دیگری از همین پنل با همین کلاینت کار می‌کند، مشکل از پیاده‌سازی کلاینت است).","The server logged “Decryption failed / message authentication failed”: the connection arrived and was read but could not be decrypted. Either the client's PSK differs from the server's, or the client's cipher layer for this version does not match the server (if another version from this panel works with the same client, the client implementation is the suspect)."),
     answered:L("سرور جواب داد: handshake رد نشده؛ مشکل جای دیگری است (مسیر برگشت، کلاینت).","The server answered: the handshake was not rejected; the problem is elsewhere (return path, client).")}[r.verdict];
   const G=r.gen_mismatch?L("⚠️ اندازهٔ بسته‌های کلاینت نشان می‌دهد نسخهٔ "+r.client_gen+" صحبت می‌کند ولی کلید این اکانت "+r.key_gen+" است (نسخهٔ کلاینت و کلید را یکی کن). این حدس از اندازهٔ بسته‌هاست.","⚠️ The client's packet sizes look like "+r.client_gen+" but this account's key is "+r.key_gen+" (make client and key the same version). A guess from packet sizes.")+"\n":"";
   e.innerText=V+"\n"+G+(r.log&&r.log.length?"server log: "+r.log.join(" | ")+"\n":"")+(r.rows||[]).map(x=>`${x.ip}:${x.port}  → ${x.c2s} B (${x.pk_c2s} pk)  ← ${x.s2c} B (${x.pk_s2c} pk)${x.syn?" SYN":""}${x.fin_srv?" server-FIN":""}${x.rst_srv?" server-RST":""}`).join("\n")
