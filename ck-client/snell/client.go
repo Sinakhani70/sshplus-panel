@@ -143,20 +143,45 @@ func (c *Config) dialRaw(ctx context.Context, ctr *Counters) (net.Conn, error) {
 	return conn, nil
 }
 
-// DialTCP opens a stream to target (host:port) through the Snell server.
-func (c *Config) DialTCP(ctx context.Context, ctr *Counters, target string) (*Conn, error) {
-	host, ps, err := net.SplitHostPort(target)
+type target struct {
+	host string
+	port int
+}
+
+func parseTarget(hostport string) (target, error) {
+	host, ps, err := net.SplitHostPort(hostport)
 	if err != nil {
-		return nil, err
+		return target{}, err
 	}
 	port, err := strconv.Atoi(ps)
-	if err != nil || len(host) > 255 {
-		return nil, errors.New("snell: bad target")
+	if err != nil || len(host) > 255 || port < 0 || port > 65535 {
+		return target{}, errors.New("snell: bad target")
+	}
+	return target{host, port}, nil
+}
+
+// DialTCP opens a stream to target (host:port) through the Snell server.
+func (c *Config) DialTCP(ctx context.Context, ctr *Counters, target string) (*Conn, error) {
+	if _, err := parseTarget(target); err != nil {
+		return nil, err
 	}
 	raw, err := c.dialRaw(ctx, ctr)
 	if err != nil {
 		return nil, err
 	}
+	return c.ConnectOver(raw, target)
+}
+
+// ConnectOver sends the connect request for target over an already established
+// connection to the server (after the obfs layer, if any). DialTCP uses it;
+// tests use it with in-memory pipes.
+func (c *Config) ConnectOver(raw net.Conn, target string) (*Conn, error) {
+	t, err := parseTarget(target)
+	if err != nil {
+		raw.Close()
+		return nil, err
+	}
+	host, port := t.host, t.port
 	rc := newStream(raw, []byte(c.PSK), c.Version)
 	cmd := byte(cmdConnect)
 	if normVersion(c.Version) == 2 {
@@ -189,6 +214,15 @@ func (c *Config) DialUDP(ctx context.Context, ctr *Counters) (*UDPConn, error) {
 	raw, err := c.dialRaw(ctx, ctr)
 	if err != nil {
 		return nil, err
+	}
+	return c.UDPOver(raw)
+}
+
+// UDPOver starts a UDP-over-TCP session on an established connection to the server.
+func (c *Config) UDPOver(raw net.Conn) (*UDPConn, error) {
+	if !c.UDPSupported() {
+		raw.Close()
+		return nil, fmt.Errorf("Snell v%d has no UDP support (v3 and later)", normVersion(c.Version))
 	}
 	rc := newStream(raw, []byte(c.PSK), c.Version)
 	if _, err := rc.Write([]byte{protoVersion, cmdUDP, 0}); err != nil {

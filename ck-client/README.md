@@ -54,6 +54,8 @@ Version 6 is **not** supported yet (a new protocol with modes and traffic profil
 
 * Every TCP flow and every UDP flow opens its own connection to the server. Ping = time to connect to the ping target through the server.
 * **Verified:** unit tests for every version, the engine end to end for v1-v5, YAML/line import, and interoperability with an independent Snell implementation (mihomo) **in both directions for v1, v2, v3 and v4** (TCP and UDP). **Not verified:** a real `snell-server` binary (Surge's download is not reachable from the build environment), `obfs` against a real server (it is the common simple-obfs code), and whether a server relays UDP. If the app says the server "did not accept the connection", check address, port, PSK, obfs and version.
+* **Diagnosing "Decryption failed" on the server** (the server could not decrypt the first bytes): the app logs `PSK fingerprint xxxxxxxx` (first 8 hex digits of sha256 of the PSK; the PSK itself is never logged). On the server compare it with the PSK of the process that owns the port, without printing it: `grep -m1 '^psk' /etc/SSHPlus/snell/<account>.conf | sed 's/^psk *= *//' | tr -d '\n' | sha256sum | cut -c1-8` (shared server: `/etc/SSHPlus/snell-server.conf`; unit `sshplus-snell@<account>` / `sshplus-snell`). Different digits = the profile carries another PSK than the server on that port.
+* `snell/flight_test.go` decodes the client's first bytes with an independent decoder and checks the v4/v5 framing rules; `snell/interop/` (separate module, mihomo is GPL) runs the client against mihomo's client/server over `net.Pipe` for v1-v5.
 * iOS: the shared core already speaks Snell v1-v5; the Swift UI has no Snell fields yet.
 
 ## Notes / limits

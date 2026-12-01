@@ -2,6 +2,7 @@ package snell
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net"
@@ -43,6 +44,8 @@ func NewClient(cfg Config, pingTarget string, logf func(string, ...any)) *Client
 // Start proves that the server answers with this PSK/obfs (so a wrong secret is
 // reported at once, not as a silent stall) and starts the latency probe.
 func (c *Client) Start() error {
+	sum := sha256.Sum256([]byte(c.cfg.PSK))
+	c.log("Snell server %s: PSK fingerprint %x (%d characters), obfs %q - compare the fingerprint with `printf %%s \"$PSK\" | sha256sum | cut -c1-8` of the server's psk", c.cfg.addr(), sum[:4], len(c.cfg.PSK), c.cfg.Obfs)
 	switch v := normVersion(c.cfg.Version); {
 	case v >= 4:
 		c.log("Snell v%d: speaking the v4 protocol (v4 and v5 servers accept it)", v)
