@@ -13,7 +13,7 @@ Everything below that is not in those sources is marked *not verified*.
 | simple-obfs (tls / http) | yes | yes | yes | yes | yes | **no** (mihomo refuses "version 6 + obfs") |
 | PSK rule | any | any | any | any | any | 12..255 bytes |
 | Per-user identity | - | - | - | - | - | **ClientID** in the request header (<= 255 bytes) |
-| Server available to the panel | open-snell v3.0.1 | open-snell v3.0.1 | open-snell v3.0.1 | Surge v4.1.1 | Surge v5.0.1 | none known (beta in third-party docs) |
+| Server available to the panel | open-snell v3.0.1 | open-snell v3.0.1 | open-snell v3.0.1 | Surge v4.1.1 | Surge v5.0.1 | Surge v6.0.0 (official download, amd64 / i386 / aarch64) |
 
 ## What the panel does with it
 - **Clash / Stash YAML writes `version: 4` for a v5 key** (same wire protocol; mihomo accepts 5 but older cores reject it). Surge / Loon lines keep `version=5`.
@@ -21,6 +21,12 @@ Everything below that is not in those sources is marked *not verified*.
 - **Plain-details file** says whether UDP works (v3+), and that v5 is written as 4 for Clash-style cores.
 - **Connection test (🔍)** reads the client's generation from the size of what it sent (obfs off only): a v4+ client opens with 256-511 padding bytes, a v1-v3 request is far smaller. If that disagrees with the key's version the panel says so. It is a heuristic from the open source clients, not a fact about Surge's own client.
 - **v1-v3 are served by open-snell**, v4/v5 by Surge's server; the account wrapper starts the binary of the key's version.
+
+## v6 (Surge server 6.0.0, from the release notes as quoted by third-party pages; the Surge page itself could not be fetched here)
+- Download: `https://dl.nssurge.com/snell/snell-server-v6.0.0-linux-{amd64,i386,aarch64}.zip`. The Surge blog still calls v6 beta; other pages call 6.0.0 the release. Closed source.
+- **Accepts v6 clients only** (5.x also accepted v4 clients). QUIC proxy mode is removed; new IPv4/IPv6 controls (`dns-ip-preference`, several listen addresses).
+- Server key `mode`: `default` (traffic shaping + AES), `unshaped` (AES only), `unsafe-raw` (no encryption; not offered by the panel). Server and client mode must match; mihomo's client has a `mode` field for it.
+- The panel writes `mode = ...` only when it is not `default`, and leaves the old `ipv6 = false` line out for v6 (not verified whether v6 still reads it).
 
 ## Not verified
 - Surge's official server could not be run in the build sandbox, so none of the v4/v5 behaviour was tested against it; v5.0.1 should accept a v4 client if mihomo's "v5 == v4" is right.

@@ -1081,7 +1081,7 @@ class SnellAccounts(unittest.TestCase):
         self.assertEqual([k["ver"] for k in app.snell_keys()], list("123456"))
         started = []; keep = app.snell_install_job; app.snell_install_job = lambda v, r: started.append((v, r))
         try:
-            self.assertEqual(app.snell_install({"ver": "6"})[0], 400)                                 # no known release for v6: it must be typed
+            self.assertEqual(app.snell_install({"ver": "6", "rel": "6.0.0"})[0], 400)                    # a release must look like v6.0.0
             self.assertEqual(app.snell_install({"ver": "3", "rel": "3.0.1; rm -rf /"})[0], 400)
             self.assertEqual(app.snell_install({"ver": "3"})[0], 200)                                 # v1-v3 default: open-snell v3.0.1
             import time as _t; _t.sleep(0.2); self.assertEqual(started, [("3", "v3.0.1")])
@@ -1152,7 +1152,7 @@ class SnellAccounts(unittest.TestCase):
             import time as _t
             self.assertEqual(app.snell_install({"ver": "all"})[0], 200); _t.sleep(0.2); self.assertEqual(started, ["all"])
         finally: app.snell_install_all_job, app.snell_install_job = keep; app.SNELLS["run"] = False
-        self.assertEqual([v for v, _ in app.SNELL_ALL], ["5", "4", "3"])
+        self.assertEqual([v for v, _ in app.SNELL_ALL], ["5", "4", "3", "6"])
         calls = []
         def fake_one(ver, rel, step, run):
             calls.append(ver)
@@ -1162,7 +1162,7 @@ class SnellAccounts(unittest.TestCase):
         try:
             app.SNELLS.update(run=True, steps=[], ok=None); app._snell_job(list(app.SNELL_ALL))
         finally: app.snell_install_one = keep1
-        self.assertEqual(calls, ["5", "4", "3"])                                                   # a failing version does not stop the others
+        self.assertEqual(calls, ["5", "4", "3", "6"])                                              # a failing version does not stop the others
         self.assertFalse(app.SNELLS["run"]); self.assertFalse(app.SNELLS["ok"]); self.assertTrue(any(not x["ok"] for x in app.SNELLS["steps"]))
         app.SNELLS.update(run=False, steps=[], ok=None)
         app.cmd = lambda c, *a, **k: (0, "", ""); st = app.snell_state("h"); self.assertEqual(set(st["bins"]), set("123456"))
@@ -1202,6 +1202,29 @@ class SnellAccounts(unittest.TestCase):
         app.snell_key_add({}); app.snell_acct_save({"u": "ali", "key": "k1"}); a = app.snell_accts()[0]
         self.assertEqual(app.snell_acct_row(a, "h")["fp"], app.snell_psk_fp(a["psk"]))
         st = app.snell_state("h"); self.assertEqual(st["keys"][0]["fp"], app.snell_psk_fp(a["psk"])); self.assertIn("fp", st)
+
+    def test_snell_v6_official_release_mode_and_config(self):
+        # Surge's v6.0.0: official download, mode default/unshaped (unsafe-raw not offered), accepts v6 clients only; no obfs
+        self.assertEqual(app.SNELL_REL["6"], "v6.0.0"); started = []
+        keep = app.snell_install_job; app.snell_install_job = lambda v, r: started.append((v, r))
+        try:
+            import time as _t
+            self.assertEqual(app.snell_install({"ver": "6"})[0], 200); _t.sleep(0.2); self.assertEqual(started, [("6", "v6.0.0")])
+        finally: app.snell_install_job = keep; app.SNELLS["run"] = False
+        self.assertEqual(app.snell_key_add({"ver": "6", "mode": "unsafe-raw"})[0], 400)
+        self.assertEqual(app.snell_key_add({"ver": "6", "mode": "unshaped"})[0], 200); self.assertEqual(app.snell_key_add({"ver": "6"})[0], 200)
+        self.assertEqual(app.snell_key_add({"ver": "5", "mode": "unshaped"})[0], 200)                  # mode is ignored outside v6
+        ks = {k["id"]: k for k in app.snell_keys()}; self.assertEqual((ks["k1"]["mode"], ks["k2"]["mode"], ks["k3"]["mode"]), ("unshaped", "default", "default"))
+        app.snell_acct_save({"u": "ali", "key": "k1"}); a = app.snell_accts()[0]; self.assertEqual(a["mode"], "unshaped")
+        conf = open(app.SNELL_DIR + "/ali.conf").read()
+        self.assertIn("mode = unshaped", conf); self.assertNotIn("ipv6", conf); self.assertNotIn("obfs", conf)
+        app.snell_acct_save({"u": "bob", "key": "k2"}); self.assertNotIn("mode", open(app.SNELL_DIR + "/bob.conf").read())    # default mode: key left out
+        app.snell_acct_save({"u": "cy", "key": "k3"}); self.assertIn("ipv6 = false", open(app.SNELL_DIR + "/cy.conf").read())  # v5 keeps the old line
+        y = app.snell_acct_file("ali", "clash", "h")[0]; self.assertIn("version: 6", y); self.assertIn("mode: unshaped", y); self.assertNotIn("obfs-opts", y)
+        self.assertEqual(json.loads(app.snell_acct_file("ali", "json", "h")[0])["mode"], "unshaped")
+        self.assertIn("only v6 clients can connect", app.snell_acct_file("ali", "text", "h")[0])
+        self.assertNotIn("mode:", app.snell_acct_file("bob", "clash", "h")[0])
+        self.assertTrue(any(k["mode"] == "unshaped" for k in app.snell_state("h")["keys"]))
 
     def test_over_quota_or_expired(self):
         a = {"name": "x", "port": 21001, "psk": "a" * 32, "q": 1.0, "exp": 0, "lim": 1, "used": 0}
