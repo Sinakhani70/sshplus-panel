@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.9.19 — AmneziaWG 3.1 tab (accounts with volume and expiry)
+### Added
+- **AmneziaWG tab** next to Snell (details in `docs/AMNEZIAWG.md`): one-click install from `ppa:amnezia/ppa`, enable on a random UDP port, **profile 3.1** (header protection key, `H1`-`H4` = 1-4, `S3`/`S4` from 12, `ContentPaddingAddition 32-128`) or **2.0** (random non-overlapping `H` ranges) for older clients; the 3.1 profile is refused on kernels older than 6.7.
+- **Accounts** (the new-user form has the type *AmneziaWG*): one WireGuard peer each with its own key and address; volume (GB), days, "no expiry", reset usage, new key; counted from `awg show awg0 dump` every 10 s; an account over its volume or date is removed from the interface and the config file and comes back after a renewal. 1 key = 1 device.
+- Downloads (`.conf`, plain details, JSON), edit dialog, delete, and a **🔍 connection test** that reads the peer's state during 10 s and names the likely cause (nothing arrived / S-H-key mismatch / no handshake / over limit).
+- AmneziaWG state is in the encrypted backup; Snell keys cannot take the AmneziaWG UDP port (Snell v5 listens on UDP too) and the other way round.
+### Security of the interface
+- VPN clients cannot reach each other and cannot open new connections to the server itself (panel, SSH): only the internet through it.
+### Not verified
+- No real AmneziaWG module or `amneziawg-go` was run (building third-party code was not possible in the build sandbox); key names and formats were checked in the official `amneziawg-tools` source, the 3.1 profile values come from a third-party installer's documentation. Client apps must support the chosen profile.
+
 ## v1.9.18 — documentation: tls on v4/v5 closed as a server limitation
 - Tested the idea that Surge's v5 server needs an `obfs-host` line for tls: the server starts with it, nothing changes, the reference client still cannot connect. `docs/SNELL-PROTOCOL.md` now lists the field results of every obfs/version combination; the panel keeps refusing v4/v5 + tls (use http, off, or v3 for tls).
 

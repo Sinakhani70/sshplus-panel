@@ -1300,6 +1300,169 @@ class SnellAccounts(unittest.TestCase):
     def test_not_installed(self):
         os.remove(app.SNELL_BIN); self.assertEqual(app.snell_acct_save({"u": "ali"})[0], 400)
 
+class AmneziaWG31(unittest.TestCase):
+    PUB = "P" * 43 + "="
+
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.mkdtemp(); self.log = []; self.dump = ""; self.n = [0]
+        names = ("AWGF", "AWG_CONF", "AWG_ENV", "SNELLF", "awg_bin", "cmd", "enc", "dec", "awg_fw", "awg_keypair", "awg_genkey", "awg_kernel_ok31", "pub_ip", "sshd_ports", "fw_kind")
+        self.keep = {k: getattr(app, k) for k in names}
+        app.AWGF = self.d + "/awg.json"; app.AWG_CONF = self.d + "/awg0.conf"; app.AWG_ENV = self.d + "/awg.env"; app.SNELLF = self.d + "/snell.json"
+        app.enc = lambda x: x; app.dec = lambda x: x; app.awg_bin = lambda: "/usr/bin/awg"; app.awg_fw = lambda *a, **k: "none"; app.fw_kind = lambda: "none"
+        app.awg_kernel_ok31 = lambda: True; app.pub_ip = lambda: ("203.0.113.5", True); app.sshd_ports = lambda: {22}
+        def kp():
+            self.n[0] += 1; return ("%043d=" % self.n[0], "K%042d=" % self.n[0], "")
+        app.awg_keypair = kp; app.awg_genkey = lambda: ("H" * 43 + "=", "")
+        def fake(c, *a, **k):
+            if c[:3] == ["/usr/bin/awg", "show", "awg0"] and c[3] == "dump": return (0, self.dump, "") if self.dump is not None else (1, "", "")
+            self.log.append(c); return 0, "", ""
+        app.cmd = fake
+
+    def tearDown(self):
+        for k, v in self.keep.items(): setattr(app, k, v)
+
+    def enable(self, profile="3.1", port=40000):
+        r = app.awg_toggle({"on": 1, "port": port, "profile": profile}); self.assertEqual(r[0], 200, r)
+
+    def test_profile_31_parameters_follow_the_documented_rules(self):
+        for _ in range(300):
+            p = app.awg_params_new("3.1", "H" * 43 + "=")
+            self.assertEqual(app.awg_params_ok(p, "3.1")[1], "", p)
+            self.assertEqual((p["h1"], p["h2"], p["h3"], p["h4"]), ("1", "2", "3", "4"))
+            self.assertTrue(3 <= p["jc"] <= 6 and 40 <= p["jmin"] <= 89 and p["jmin"] + 50 <= p["jmax"] <= p["jmin"] + 250)
+            self.assertTrue(15 <= p["s1"] <= 150 and 15 <= p["s2"] <= 150 and p["s1"] + 56 != p["s2"])
+            self.assertTrue(12 <= p["s3"] <= 55 and p["s3"] != p["s2"] + 28 and 12 <= p["s4"] <= 27 and p["s4"] != 16)
+            self.assertEqual((p["cpa"], p["hpk"]), ("32-128", "H" * 43 + "="))
+
+    def test_profile_20_has_random_ranges_and_no_header_key(self):
+        for _ in range(100):
+            p = app.awg_params_new("2.0"); self.assertEqual(app.awg_params_ok(p, "2.0")[1], "", p)
+            self.assertEqual((p["hpk"], p["cpa"]), ("", "")); self.assertTrue(8 <= p["s3"] <= 55 and 4 <= p["s4"] <= 27 and p["s4"] != 16)
+            rg = sorted(app.awg_rng(p[k]) for k in ("h1", "h2", "h3", "h4"))
+            self.assertTrue(all(a[0] >= 5 and a[0] < a[1] for a in rg) and all(rg[i][1] < rg[i + 1][0] for i in range(3)))
+
+    def test_parameter_validation(self):
+        good = app.awg_params_new("3.1", "H" * 43 + "=")
+        for k, v, frag in (("jc", 123, "Jc"), ("s1", 11, "S1..S4"), ("s4", 16, "S4"), ("s3", good["s2"] + 28, "S3"), ("hpk", "short", "HeaderProtectionKey"),
+                           ("h2", "1", "overlap"), ("h1", "0", "H1"), ("i1", "<c 4>", "I1"), ("cpa", "9-1", "ContentPadding"), ("jmax", good["jmin"], "Jmin")):
+            r, er = app.awg_params_ok(dict(good, **{k: v}), "3.1"); self.assertIsNone(r, k); self.assertIn(frag, er, k)
+        self.assertEqual(app.awg_params_ok(dict(good, s1=20, s2=76), "3.1")[1][:2], "S1")
+        self.assertEqual(app.awg_params_ok(dict(good, i1="<b 0xf1><r 64><t>"), "3.1")[1], "")
+        self.assertIsNone(app.awg_params_ok(good, "9.9")[0])
+        self.assertIn("2.0 profile", app.awg_params_ok(dict(app.awg_params_new("2.0"), h1="1-2"), "2.0")[1])
+
+    def test_kernel_rule(self):
+        app.awg_kernel_ok31 = self.keep["awg_kernel_ok31"]; keep = app.cmd
+        try:
+            for uname, want in (("6.8.0-45-generic", True), ("6.7.0", True), ("6.1.0-13-amd64", False), ("5.15.0-100", False), ("7.0.1", True), ("", False)):
+                app.cmd = lambda c, *a, **k: (0, uname, ""); self.assertEqual(app.awg_kernel_ok31(), want, uname)
+        finally: app.cmd = keep
+
+    def test_configs_carry_the_same_obfuscation_and_never_the_other_side_key(self):
+        self.enable(); app.awg_peer_save({"u": "ali"}); c = app.awg_cfg(); x = c["peers"][0]
+        srv = app.awg_server_conf(c); cli = app.awg_client_conf(c, x, "203.0.113.5")
+        for line in ("Jc = %d" % c["params"]["jc"], "S3 = %d" % c["params"]["s3"], "H1 = 1", "H4 = 4", "HeaderProtectionKey = " + "H" * 43 + "=", "ContentPaddingAddition = 32-128"):
+            self.assertIn(line, srv); self.assertIn(line, cli)
+        self.assertIn("AllowedIPs = 10.77.0.2/32", srv); self.assertNotIn("Address", srv); self.assertIn("ListenPort = 40000", srv)
+        self.assertIn("MTU = 1280", cli); self.assertIn("AllowedIPs = 0.0.0.0/0, ::/0", cli); self.assertIn("Endpoint = 203.0.113.5:40000", cli)
+        self.assertIn("PrivateKey = " + x["priv"], cli); self.assertNotIn(x["priv"], srv); self.assertNotIn(c["spriv"], cli); self.assertIn("PublicKey = " + c["spub"], cli)
+        self.assertEqual(oct(os.stat(app.AWG_CONF).st_mode & 0o777), "0o600")
+        self.assertNotIn("HeaderProtectionKey", app.awg_server_conf(dict(c, profile="2.0", params=app.awg_params_new("2.0"))))
+
+    def test_accounts_lifecycle(self):
+        self.assertEqual(app.awg_peer_save({"u": "ali"})[0], 400)                                 # not enabled yet
+        self.enable()
+        self.assertEqual(app.awg_peer_save({"u": "bad name"})[0], 400)
+        self.assertEqual(app.awg_peer_save({"u": "ali", "q": "5", "d": "10"})[0], 200); self.assertEqual(app.awg_peer_save({"u": "ali"})[0], 400)
+        self.assertEqual(app.awg_peer_save({"u": "bob"})[0], 200)
+        ps = {x["name"]: x for x in app.awg_cfg()["peers"]}
+        self.assertEqual((ps["ali"]["ip"], ps["bob"]["ip"], ps["ali"]["q"]), ("10.77.0.2", "10.77.0.3", 5.0)); self.assertGreater(ps["bob"]["exp"], 0)   # 30 days by default
+        old = ps["ali"]["pub"]
+        self.assertEqual(app.awg_peer_save({"edit": 1, "u": "ali", "newkey": 1, "d": "0", "q": "7", "rst": 1})[0], 200)
+        a = [x for x in app.awg_cfg()["peers"] if x["name"] == "ali"][0]; self.assertNotEqual(a["pub"], old); self.assertEqual((a["ip"], a["q"], a["used"]), ("10.77.0.2", 7.0, 0))
+        self.assertIn(["/usr/bin/awg", "set", "awg0", "peer", old, "remove"], self.log)             # the old key is removed from the running interface
+        self.assertEqual(app.awg_peer_save({"edit": 1, "u": "ali", "never": 1})[0], 200); self.assertEqual([x for x in app.awg_cfg()["peers"] if x["name"] == "ali"][0]["exp"], 0)
+        self.assertEqual(app.awg_peer_del({"u": "ali"})[0], 200); self.assertEqual(app.awg_peer_save({"u": "cy"})[0], 200)
+        self.assertEqual([x["ip"] for x in app.awg_cfg()["peers"] if x["name"] == "cy"], ["10.77.0.2"])    # a freed address is reused
+        self.assertEqual(app.awg_peer_save({"edit": 1, "u": "nobody"})[0], 404); self.assertEqual(app.awg_peer_del({"u": "nobody"})[0], 404)
+
+    def test_over_accounts_are_left_out_of_the_server_file(self):
+        self.enable(); app.awg_peer_save({"u": "ali", "q": "1"}); app.awg_peer_save({"u": "bob"}); c = app.awg_cfg()
+        c["peers"][0]["used"] = 1073741824; self.assertTrue(app.awg_over(c["peers"][0])); txt = app.awg_server_conf(c)
+        self.assertNotIn(c["peers"][0]["pub"], txt); self.assertIn(c["peers"][1]["pub"], txt)
+        c["peers"][1]["exp"] = 100; self.assertTrue(app.awg_over(c["peers"][1], today=100)); self.assertFalse(app.awg_over(c["peers"][1], today=99))
+
+    def test_dump_parse_and_monitor_loop(self):
+        self.enable(); app.awg_peer_save({"u": "ali", "q": "1"}); app.awg_peer_save({"u": "bob"}); c = app.awg_cfg(); a, b = c["peers"]
+        def dump(arx, atx, brx=0, btx=0, hs=0):
+            return ("PRIV\tPUB\t40000\toff\t...\n%s\t(none)\t198.51.100.7:5000\t10.77.0.2/32\t%d\t%d\t%d\toff\n%s\t(none)\t(none)\t10.77.0.3/32\t0\t%d\t%d\toff\n"
+                    % (a["pub"], hs, arx, atx, b["pub"], brx, btx))
+        self.dump = dump(100, 50, hs=int(time.time()) - 5); rows = app.awg_dump()
+        self.assertEqual(rows[a["pub"]], {"ep": "198.51.100.7", "hs": rows[a["pub"]]["hs"], "rx": 100, "tx": 50}); self.assertEqual(rows[b["pub"]]["ep"], "")
+        app.AWG_LASTC.clear(); app.awg_loop_once()                                                    # baseline
+        self.assertEqual([x["used"] for x in app.awg_cfg()["peers"]], [0, 0])
+        self.dump = dump(1100, 950); app.awg_loop_once(); self.assertEqual(app.awg_cfg()["peers"][0]["used"], 1900)
+        self.dump = dump(50, 50); app.awg_loop_once(); self.assertEqual(app.awg_cfg()["peers"][0]["used"], 2000)   # counters restarted with the interface
+        self.dump = dump(1073741824, 0); self.log.clear(); app.awg_loop_once()                       # ali is over her 1 GB: removed from the interface
+        self.assertIn(["/usr/bin/awg", "set", "awg0", "peer", a["pub"], "remove"], self.log)
+        self.assertNotIn(a["pub"], open(app.AWG_CONF).read())                                         # and from the file a restart would read
+        self.dump = "PRIV\tPUB\t40000\toff\n%s\t(none)\t(none)\t10.77.0.3/32\t0\t0\t0\toff\n" % b["pub"]; self.log.clear(); app.awg_loop_once()
+        self.assertFalse(any(x[3:5] == ["peer", a["pub"]] and "allowed-ips" in x for x in self.log))   # still over: not added back
+        app.awg_peer_save({"edit": 1, "u": "ali", "rst": 1, "q": "0"}); self.log.clear(); app.awg_loop_once()
+        self.assertTrue(any(x[:5] == ["/usr/bin/awg", "set", "awg0", "peer", a["pub"]] and "allowed-ips" in x for x in self.log))   # renewed: back on the interface
+        self.dump = None; app.awg_loop_once()                                                         # interface down: nothing happens
+
+    def test_loop_does_not_overwrite_an_edit_made_meanwhile(self):
+        self.enable(); app.awg_peer_save({"u": "ali"}); app.awg_peer_save({"u": "bob"}); a, b = app.awg_cfg()["peers"]
+        mk = lambda n: "PRIV\tPUB\t40000\toff\n%s\t(none)\t(none)\t10.77.0.2/32\t0\t%d\t0\toff\n%s\t(none)\t(none)\t10.77.0.3/32\t0\t%d\t0\toff\n" % (a["pub"], n, b["pub"], n)
+        app.AWG_LASTC.clear(); self.dump = mk(1000); app.awg_loop_once()
+        orig = app.awg_dump
+        def dump_then_edit():
+            r = orig(); app.awg_peer_save({"edit": 1, "u": "ali", "q": "9"}); app.awg_peer_del({"u": "bob"}); return r
+        self.dump = mk(5000); app.awg_dump = dump_then_edit
+        try: app.awg_loop_once()
+        finally: app.awg_dump = orig
+        ps = {x["name"]: x for x in app.awg_cfg()["peers"]}; self.assertEqual(list(ps), ["ali"]); self.assertEqual(ps["ali"]["q"], 9.0); self.assertEqual(ps["ali"]["used"], 4000)
+
+    def test_toggle_rules(self):
+        app.awg_bin = lambda: ""; self.assertEqual(app.awg_toggle({"on": 1})[0], 400)
+        app.awg_bin = lambda: "/usr/bin/awg"
+        app.awg_kernel_ok31 = lambda: False; self.assertEqual(app.awg_toggle({"on": 1, "profile": "3.1"})[0], 400)         # old kernel: no 3.1
+        self.assertEqual(app.awg_toggle({"on": 1, "profile": "2.0", "port": 40000})[0], 200); self.assertEqual(app.awg_cfg()["profile"], "2.0")
+        app.awg_toggle({"on": 0}); self.assertFalse(app.awg_cfg()["on"])
+        app.awg_kernel_ok31 = lambda: True
+        self.assertEqual(app.awg_toggle({"on": 1, "profile": "9"})[0], 400); self.assertEqual(app.awg_toggle({"on": 1, "port": 80})[0], 400)
+        app.wjson(app.SNELLF, {"keys": [{"port": 21000}], "accts": []}); self.assertEqual(app.awg_toggle({"on": 1, "port": 21000})[0], 400)   # Snell v5 also listens on UDP
+        self.assertEqual(app.awg_toggle({"on": 1, "port": 7300})[0], 400)                                               # UDPGW
+        r = app.awg_toggle({"on": 1, "profile": "3.1", "port": 40000}); self.assertEqual((r[0], r[1]["regenerated"]), (200, True))   # profile changed: new parameters
+        self.assertTrue(app.awg_cfg()["params"]["hpk"]); self.assertEqual(app.awg_toggle({"on": 1})[1]["regenerated"], False)
+        self.assertEqual(app.awg_cfg()["port"], 40000)
+        self.assertTrue(app.snell_port_taken(40000))                                                                    # and Snell keeps off the AmneziaWG port
+
+    def test_random_port_is_in_range_and_avoids_51820(self):
+        for _ in range(30): p = app.awg_random_port(); self.assertTrue(10000 <= p <= 59999 and p not in (51820, 51821))
+
+    def test_files_in_every_format(self):
+        self.enable(); app.awg_peer_save({"u": "ali"}); x = app.awg_cfg()["peers"][0]
+        t, fn = app.awg_peer_file("ali", "conf", "203.0.113.5"); self.assertEqual(fn, "ck-ali.conf"); self.assertIn("[Peer]", t); self.assertIn("PrivateKey = " + x["priv"], t)
+        t, fn = app.awg_peer_file("ali", "json", "h.example"); self.assertEqual(fn, "ck-ali-json.json"); j = json.loads(t)
+        self.assertEqual((j["server"], j["port"], j["address"], j["mtu"], j["profile"]), ("h.example", 40000, "10.77.0.2/32", 1280, "3.1")); self.assertEqual(j["params"]["h1"], "1")
+        t, fn = app.awg_peer_file("ali", "text", "bad host!"); self.assertEqual(fn, "ck-ali-text.txt"); self.assertIn("203.0.113.5", t); self.assertIn("3.1", t)
+        self.assertIsNone(app.awg_peer_file("ali", "xml", "h")); self.assertIsNone(app.awg_peer_file("nobody", "conf", "h"))
+
+    def test_capture_verdicts(self):
+        v = app.awg_verdict
+        self.assertEqual(v(0, False, "", None, False), "none"); self.assertEqual(v(5, True, "", None, False), "params"); self.assertEqual(v(5, True, "1.2.3.4", None, False), "handshake")
+        self.assertEqual(v(5, True, "1.2.3.4", 30, False), "ok"); self.assertEqual(v(5, True, "1.2.3.4", 400, False), "handshake"); self.assertEqual(v(0, True, "1.2.3.4", 400, False), "none")
+        self.assertEqual(v(0, True, "1.2.3.4", 30, True), "over"); self.assertEqual(app.awg_capture("nobody")[0], 404)
+
+    def test_state_and_backup(self):
+        self.assertIn(self.keep["AWGF"], app.BK_FILES)
+        st = app.awg_state(); self.assertEqual((st["installed"], st["on"], st["peers"], st["mtu"]), (True, False, [], 1280)); self.assertTrue(st["ok31"])
+        self.enable(); app.awg_peer_save({"u": "ali"}); self.dump = None; st = app.awg_state()
+        self.assertNotIn("hpk", st["params"]); self.assertEqual(len(st["params"]["hpk_fp"]), 8); self.assertEqual(st["peers"][0]["u"], "ali"); self.assertFalse(st["peers"][0]["present"])
+
 
 
 if __name__ == "__main__":

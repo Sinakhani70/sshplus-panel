@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-#  SSH Plus Panel v1.9.18  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
+#  SSH Plus Panel v1.9.19  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
 #                            + Tunnel (SSH tun to an exit server, one-click)
 #                            + SSH over TLS (stunnel, domain + Let's Encrypt from the panel)
 #  Target: Ubuntu 22.04 / 24.04 (fresh server), run as root.
@@ -15,7 +15,7 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="1.9.18"
+VERSION="1.9.19"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
@@ -247,6 +247,15 @@ cat > /etc/systemd/system/sshplus-snell@.service <<'EOF'
 @@INCLUDE systemd/sshplus-snell@.service@@
 EOF
 
+cat > /usr/local/bin/start-awg.sh <<'EOF'
+@@INCLUDE scripts/start-awg.sh@@
+EOF
+chmod 755 /usr/local/bin/start-awg.sh
+
+cat > /etc/systemd/system/sshplus-awg.service <<'EOF'
+@@INCLUDE systemd/sshplus-awg.service@@
+EOF
+
 cat > /usr/local/bin/start-wg.sh <<'EOF'
 @@INCLUDE scripts/start-wg.sh@@
 EOF
@@ -357,6 +366,10 @@ fi
 # Snell (opt-in from the panel) stays on after an update
 if python3 -c 'import json,sys;sys.exit(0 if json.load(open("/etc/SSHPlus/snell.json")).get("on") else 1)' 2>/dev/null; then
   systemctl enable sshplus-snell >/dev/null 2>&1; systemctl restart sshplus-snell
+fi
+# AmneziaWG (opt-in from the panel) stays on after an update
+if python3 -c 'import json,sys;sys.exit(0 if json.load(open("/etc/SSHPlus/awg.json")).get("on") else 1)' 2>/dev/null; then
+  systemctl enable sshplus-awg >/dev/null 2>&1; systemctl restart sshplus-awg
 fi
 # SSH over TLS stays on after an update if it was switched on from the panel
 if python3 -c 'import json,sys;sys.exit(0 if json.load(open("/etc/SSHPlus/tls.json")).get("on") else 1)' 2>/dev/null; then
