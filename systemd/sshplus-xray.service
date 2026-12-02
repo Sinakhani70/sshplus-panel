@@ -16,5 +16,6 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
+LogsDirectory=sshplus-xray
 [Install]
 WantedBy=multi-user.target

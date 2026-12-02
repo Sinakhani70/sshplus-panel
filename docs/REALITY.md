@@ -12,8 +12,13 @@ Opt-in tab **Reality**: one Xray process (`sshplus-xray`, runs as `nobody`), one
 - **Downloads**: `vless://` link (also copied; QR button), Clash/Mihomo YAML, Xray client config, plain details.
 - **🔍 connection test**: listens 10 s on the port; because Reality answers every connection with the camouflage site's TLS (so the network never shows a failed login), the verdict is taken from the account's own counter: *counted* (all parameters right), *nothing arrived* (address / port / firewall), *connections arrived but nothing counted* (UUID, public key, short id or SNI differ), or *account over its limit*.
 
+## Simultaneous IP limit (per account, in the edit dialog and the new-user form)
+- `0` = unlimited. Xray has no per-account connection limit, so the panel builds one: the access log (`/var/log/sshplus-xray/access.log`, lines `... from IP:port accepted ... email: name`) says which account a client address used last, the kernel's connection table (`ss`) says which addresses are connected right now. Every 10 s an account with more connected addresses than its limit loses its **newest** extra addresses (the first ones seen keep working): their sockets are killed (`ss -K`, needs a kernel with socket destroy) and the address is blocked for 5 minutes with an iptables rule tagged `sshplus-rl` (removed again after the time, when Reality is switched off, and at panel start).
+- Limits of the idea: addresses behind one NAT count as one; an address that two accounts use is attributed to the last one; a client whose log line scrolled out of the last 512 KB is not attributed (then nothing is blocked). The log is cut at 32 MB.
+- The first config rewrite after the update restarts Xray once (it now writes the access log).
+
 ## Limits (honest)
-- **No device limit**: a VLESS UUID can be used by several people; to cut one off, delete the account or make a new UUID.
+- A VLESS UUID can be shared; the IP limit above is the only brake (or delete the account / make a new UUID).
 - A change of the allowed account set restarts Xray: connected users reconnect.
 - TCP only (Reality over TCP with Vision); no UDP-specific tuning.
 - The camouflage site must be reachable from the server **and** from the clients' country: the panel can only test from the server.
@@ -24,5 +29,6 @@ Opt-in tab **Reality**: one Xray process (`sshplus-xray`, runs as `nobody`), one
 - Link format `vless://UUID@host:port?encryption=none&flow=xtls-rprx-vision&security=reality&sni=&fp=&pbk=&sid=&type=tcp#name` and the Clash `reality-opts` fields: widely used client formats, from memory.
 
 ## Not verified
+- The access-log line format used by the IP limit is from memory of Xray's output (`from ... accepted ... email: ...`), and `ss -K` / the iptables rules were not run against a real Xray: the logic is unit-tested with simulated log text and command output.
 - Xray itself was not run here (running third-party binaries was not possible in the build sandbox): config generation, key creation, site choice, links, accounting and enforcement are unit-tested with simulated command output. The install, the real start, `statsquery` against a running Xray and a real client connection have to be checked on the server.
 - Client apps (v2rayNG, Streisand, Hiddify, Shadowrocket, Clash Verge Rev ...) were not tested; the link and YAML follow their common formats.

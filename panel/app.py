@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import os, re, io, sys, json, time, ssl, socket, base64, hashlib, shutil, getpass, secrets, threading, subprocess
+import os, re, io, sys, json, time, ssl, socket, base64, hashlib, shutil, getpass, secrets, shlex, threading, subprocess
 from datetime import datetime, timedelta
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs, quote
@@ -1337,7 +1337,7 @@ def awg_verdict(pk_in,present,ep,hs,over):
 # Opt-in: nothing is installed or opened until the buttons are pressed. Config keys follow the Xray documentation (realitySettings: dest, serverNames, privateKey,
 # shortIds; client flow xtls-rprx-vision); `xray api statsquery -pattern ... -reset` and `xray x25519` were checked in the Xray-core source.
 RLF="/etc/SSHPlus/reality.json"; RL_DIR="/etc/SSHPlus/xray"; RL_CONF=RL_DIR+"/config.json"; RL_BIN="/usr/local/bin/xray"; RL_UNIT="sshplus-xray"
-RL_API_PORT=10085; RL_PORTS=(443,8443,4443,2083,2087,2096,9443,10443)
+RL_ACCESS="/var/log/sshplus-xray/access.log"; RL_BLOCK_SECS=300; RL_API_PORT=10085; RL_PORTS=(443,8443,4443,2083,2087,2096,9443,10443)
 RLS={"run":False,"steps":[],"ok":None}; RLL=threading.Lock(); RL_LOCK=threading.RLock()
 RL_NAME_RE=re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,23}\Z"); RL_HOST_RE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,251}\.[A-Za-z]{2,}\Z")
 RL_UUID_RE=re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z"); RL_KEY_RE=re.compile(r"^[A-Za-z0-9_-]{43}\Z"); RL_SID_RE=re.compile(r"^[0-9a-f]{2,16}\Z")
@@ -1350,7 +1350,7 @@ def rl_cfg():
   peers=[]
   for x in d.get("peers",[]):
     if not isinstance(x,dict) or not RL_NAME_RE.match(str(x.get("name",""))) or not RL_UUID_RE.match(str(x.get("uuid",""))): continue
-    try: peers.append({"name":x["name"],"uuid":x["uuid"],"q":max(0.0,float(x.get("q",0) or 0)),"exp":int(x.get("exp",0) or 0),"used":int(x.get("used",0) or 0)})
+    try: peers.append({"name":x["name"],"uuid":x["uuid"],"q":max(0.0,float(x.get("q",0) or 0)),"exp":int(x.get("exp",0) or 0),"used":int(x.get("used",0) or 0),"lim":min(max(int(x.get("lim",0) or 0),0),50)})
     except (ValueError,TypeError): continue
   fp=d.get("fp") if d.get("fp") in RL_FP else "chrome"; pub=str(d.get("pbk","")); sid=str(d.get("sid",""))
   return {"on":bool(d.get("on")),"port":to_port(d.get("port")),"sni":sni if RL_HOST_RE.match(sni) else "","fp":fp,"priv":str(d.get("priv","")),
@@ -1383,7 +1383,7 @@ def rl_over(x,today=None):
 def rl_xray_config(c,today=None):
   # clients that are over their volume / date are left out; the file is the whole truth of who may connect
   cl=[{"id":x["uuid"],"flow":"xtls-rprx-vision","email":x["name"],"level":0} for x in c["peers"] if not rl_over(x,today)]
-  return {"log":{"loglevel":"warning"},"stats":{},"api":{"tag":"api","services":["StatsService"]},
+  return {"log":{"loglevel":"warning","access":RL_ACCESS},"stats":{},"api":{"tag":"api","services":["StatsService"]},
     "policy":{"levels":{"0":{"statsUserUplink":True,"statsUserDownlink":True}},"system":{"statsInboundUplink":True,"statsInboundDownlink":True}},
     "inbounds":[{"tag":"api","listen":"127.0.0.1","port":RL_API_PORT,"protocol":"dokodemo-door","settings":{"address":"127.0.0.1"}},
       {"tag":"reality-in","listen":"0.0.0.0","port":c["port"],"protocol":"vless","settings":{"clients":cl,"decryption":"none"},
@@ -1469,6 +1469,68 @@ def rl_stats(reset=True):
     if m: out[m.group(1)]=out.get(m.group(1),0)+v
   return out
 
+RL_IPSEEN={}; RL_BLOCKED={}                                  # email -> {ip: first seen}; ip -> (email, until)
+RL_ACC_RE=re.compile(r"from (\[?[0-9A-Fa-f:.]+\]?):\d+ accepted .*?email: (\S+)")
+
+def rl_attribution(text):
+  # {client ip: email of the LAST accepted connection from that ip}; Xray's access log lines look like "... from 1.2.3.4:5555 accepted tcp:host:443 [reality-in >> direct] email: name"
+  m={}
+  for l in text.splitlines():
+    g=RL_ACC_RE.search(l)
+    if g: m[g.group(1).strip("[]")]=g.group(2)
+  return m
+
+def rl_log_tail(limit=524288):
+  try:
+    with open(RL_ACCESS,"rb") as f:
+      f.seek(0,2); n=f.tell(); f.seek(max(0,n-limit)); t=f.read().decode("utf-8","replace")
+    if n>33554432: os.truncate(RL_ACCESS,0)                   # the log never grows past 32 MB (Xray opens it in append mode)
+    return t
+  except OSError: return ""
+
+def rl_connected(c,text=None):
+  # {email: [client ips currently connected]}: the kernel's connection table (ss) gives the ips, the access log says which account each ip used last
+  attr=rl_attribution(rl_log_tail() if text is None else text); per={}
+  for ip in snell_ips_by_port().get(c["port"],[]):
+    e=attr.get(ip)
+    if e: per.setdefault(e,[]).append(ip)
+  return per
+
+def rl_block(c,ip,email,now=None):
+  now=time.time() if now is None else now
+  if ip in RL_BLOCKED: return
+  cmd(["iptables","-I","INPUT","-s",ip,"-p","tcp","--dport",str(c["port"]),"-m","comment","--comment","sshplus-rl","-j","DROP"])
+  cmd(["ss","-K","state","established","sport","=",":%d"%c["port"],"dst",ip])
+  RL_BLOCKED[ip]=(email,now+RL_BLOCK_SECS,c["port"])
+
+def rl_unblock(ip):
+  e=RL_BLOCKED.pop(ip,None)
+  if e: cmd(["iptables","-D","INPUT","-s",ip,"-p","tcp","--dport",str(e[2]),"-m","comment","--comment","sshplus-rl","-j","DROP"])
+
+def rl_unblock_all():
+  # also removes rules left by an earlier run of the panel (they carry the comment sshplus-rl)
+  for ip in list(RL_BLOCKED): rl_unblock(ip)
+  _,o,_=cmd(["iptables","-S","INPUT"])
+  for l in o.splitlines():
+    if "sshplus-rl" in l and l.startswith("-A "): cmd(["iptables","-D"]+shlex.split(l)[1:])
+
+def rl_limit_tick(c,text=None,now=None):
+  """cut the NEWEST extra client addresses of every account that has a limit (the first `lim` addresses seen keep working); blocked addresses
+  come back after RL_BLOCK_SECS. Returns the addresses blocked in this pass."""
+  now=time.time() if now is None else now
+  for ip in [i for i,(e,u,pt) in RL_BLOCKED.items() if now>=u]: rl_unblock(ip)
+  lims={x["name"]:x["lim"] for x in c["peers"] if x.get("lim",0)>0}
+  if not lims: return []
+  per=rl_connected(c,text); cut=[]
+  for name,lim in lims.items():
+    ips=per.get(name,[]); seen=RL_IPSEEN.setdefault(name,{})
+    for i in ips: seen.setdefault(i,now)
+    for i in [i for i in seen if i not in ips]: seen.pop(i,None)
+    for ip in snell_limit_victims(ips,seen,lim):
+      if ip in RL_BLOCKED: continue                                    # already cut: the rule is in place
+      rl_block(c,ip,name,now); cut.append(ip)
+  return cut
+
 RL_SEEN={}
 def rl_collect():
   # one stats query with reset: the bytes are added to every account's `used`, and to a running total the connection test compares
@@ -1497,6 +1559,8 @@ def rl_loop_once():
   if not c["on"] or not os.path.exists(RL_BIN) or not c["pbk"]: return
   rl_collect()
   with RL_LOCK: rl_restart_if_changed(rl_cfg())
+  if not RL_SEEN.get("_cleaned"): rl_unblock_all(); RL_SEEN["_cleaned"]=1               # rules of an earlier run
+  rl_limit_tick(rl_cfg())
 
 def rl_loop():
   while True:
@@ -1508,7 +1572,8 @@ def rl_state():
   c=rl_cfg(); now=int(time.time())
   with RLL: job=json.loads(json.dumps(RLS))
   ver=((cmd([RL_BIN,"version"])[1].splitlines() or [""])[0][:60]) if os.path.exists(RL_BIN) else ""
-  rows=[{"u":x["name"],"ugb":fmt_traffic(x["used"]),"q":x["q"],"over":rl_over(x),"exp":(datetime(1970,1,1)+timedelta(days=x["exp"])).strftime("%Y-%m-%d") if x["exp"] else "Never",
+  per=rl_connected(c) if c["on"] else {}
+  rows=[{"u":x["name"],"lim":x.get("lim",0),"ips":per.get(x["name"],[]),"blocked":sorted(i for i,(e,u,pt) in RL_BLOCKED.items() if e==x["name"]),"ugb":fmt_traffic(x["used"]),"q":x["q"],"over":rl_over(x),"exp":(datetime(1970,1,1)+timedelta(days=x["exp"])).strftime("%Y-%m-%d") if x["exp"] else "Never",
          "dl":max(0,x["exp"]-int(now//86400)) if x["exp"] else 0,"fp":hashlib.sha256(x["uuid"].encode()).hexdigest()[:8]} for x in c["peers"]]
   return {"installed":os.path.exists(RL_BIN),"ver":ver,"on":c["on"],"up":cmd(["systemctl","is-active",RL_UNIT])[0]==0,"port":c["port"],"sni":c["sni"],"fp":c["fp"],
           "pbk_fp":hashlib.sha256(c["pbk"].encode()).hexdigest()[:8] if c["pbk"] else "","sid":c["sid"],"tests":c["tests"],"job":job,"fw":fw_kind(),"peers":rows,"candidates":list(RL_CANDIDATES)}
@@ -1558,7 +1623,7 @@ def rl_toggle(d):
 def _rl_toggle_impl(d):
   c=rl_cfg()
   if not d.get("on"):
-    cmd(["systemctl","disable","--now",RL_UNIT],60)
+    cmd(["systemctl","disable","--now",RL_UNIT],60); rl_unblock_all()
     if c["on"] and c["port"]: rl_fw(c["port"],False)
     c["on"]=False; rl_save(c); return 200,dict(rl_state(),ok=1)
   if not os.path.exists(RL_BIN): return 400,{"ok":0,"msg":"Xray is not installed (press Install first)"}
@@ -1614,12 +1679,13 @@ def _rl_peer_save_impl(d):
     if not RL_NAME_RE.match(n): return 400,{"ok":0,"msg":"Name: letters, digits, _ and - (starts with a letter, max 24)"}
     if x: return 400,{"ok":0,"msg":"An account with this name exists"}
     import uuid
-    x={"name":n,"uuid":str(uuid.uuid4()),"q":0.0,"exp":0,"used":0}; c["peers"].append(x)
+    x={"name":n,"uuid":str(uuid.uuid4()),"q":0.0,"exp":0,"used":0,"lim":0}; c["peers"].append(x)
   elif d.get("newid"):
     import uuid
     x["uuid"]=str(uuid.uuid4())
   try:
     if str(d.get("q","")).strip()!="": x["q"]=min(max(float(d["q"]),0.0),100000.0)
+    if str(d.get("l","")).strip()!="": x["lim"]=min(max(int(float(d["l"])),0),50)                # simultaneous client IPs, 0 = unlimited
     days=int(float(d.get("d") or 0))
   except (ValueError,TypeError): return 400,{"ok":0,"msg":"Invalid number"}
   if not edit and days<=0: days=30

@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.9.24 — Reality: simultaneous IP limit per account
+### Added
+- **"Simultaneous IPs (0 = unlimited)"** in the Reality account edit dialog (and from the new-user form): the panel reads Xray's access log (which account used which address) and the kernel's connection table (which addresses are connected) every 10 s; an account over its limit loses its **newest** extra addresses: sockets killed with `ss -K` and the address blocked for 5 minutes by an iptables rule tagged `sshplus-rl` (removed after the time, when Reality is turned off, and at panel start). The accounts table shows `connected/limit` and blocked addresses.
+- Xray now writes its access log to `/var/log/sshplus-xray/access.log` (the unit got `LogsDirectory`; the file is cut at 32 MB). The first config rewrite after the update restarts Xray once.
+### Limits
+- Addresses behind one NAT count as one; an address used by two accounts goes to the last one; the log format and `ss -K` / iptables were not run against a real Xray (unit-tested with simulated output).
+
 ## v1.9.23 — Reality: copy the link
 - A **📋 button** on every Reality account copies its `vless://` link; the link is also shown in a selectable box (clicking selects it, and the 📋 next to it copies again) for browsers that refuse clipboard access.
 
