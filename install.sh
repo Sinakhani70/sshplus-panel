@@ -5092,7 +5092,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
 <div id="awEdit" class="modal hid"><div class="card" style="width:100%;max-width:420px">
   <h3 id="awETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت AmneziaWG</h3>
   <input type="hidden" id="awEu">
-  <label>خروج (Out) — با IP کدام سرور خارج شود</label><select id="awEex"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
+  <label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="awEex"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
   <label>حجم (GB | 0=نامحدود)</label><input id="awEq" type="number" step="0.5" min="0">
   <label>تمدید: اعتبار از امروز (روز) — خالی/۰ = بدون تغییر</label><input id="awEd" type="number" min="0" placeholder="0">
   <div id="awEexp" style="font-size:.76rem;color:var(--mu);margin:-.2rem 0 .5rem"></div>
@@ -5105,7 +5105,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
 <div id="rlEdit" class="modal hid"><div class="card" style="width:100%;max-width:420px">
   <h3 id="rlETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت Reality</h3>
   <input type="hidden" id="rlEu">
-  <label>خروج (Out) — با IP کدام سرور خارج شود</label><select id="rlEex"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
+  <label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="rlEex"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
   <label>حجم (GB | 0=نامحدود)</label><input id="rlEq" type="number" step="0.5" min="0">
   <label>تعداد IP همزمان (۰ = نامحدود)</label><input id="rlEl" type="number" min="0" max="50">
   <label>تمدید: اعتبار از امروز (روز) — خالی/۰ = بدون تغییر</label><input id="rlEd" type="number" min="0" placeholder="0">
@@ -5120,7 +5120,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <h3 id="snETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت Snell</h3>
   <input type="hidden" id="snEu">
   <label>کلید (پورت + PSK)</label><select id="snEkey"></select>
-  <label>خروج (Out) — با IP کدام سرور خارج شود</label><select id="snEex"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
+  <label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="snEex"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
   <div style="display:flex;gap:.5rem">
     <div style="flex:1"><label>حجم (GB | 0=نامحدود)</label><input id="snEq" type="number" step="0.5" min="0"></div>
     <div style="flex:1"><label>تعداد IP همزمان</label><input id="snEl" type="number" min="1"></div>
