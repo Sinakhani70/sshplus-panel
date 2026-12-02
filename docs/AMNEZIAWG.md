@@ -49,3 +49,7 @@ Changing the profile or the parameters makes **every account import its config a
 - Not run against a real AmneziaWG module or `amneziawg-go`: the build/run of third-party code was not possible in the build sandbox. Config generation, validation, accounting, enforcement and the verdict rules are unit-tested with simulated `awg` output; the install steps, `awg setconf` with these exact files and a real handshake have to be checked on the server.
 - Client apps: the documentation says Android needs WG Tunnel or AmneziaWG, iPhone/Mac/Windows AmneziaWG, all with 3.1 support; the app version you have may only know 2.0 (then use the 2.0 profile).
 - The Amnezia `vpn://` share link and QR codes are not generated (their format was not checked).
+
+## Out route (tunnel)
+
+An account can leave through server 2 instead of this server (create/edit form: **Out**). It needs the Tunnel tab to be set up first; while the tunnel is down these accounts do not connect (they never fall back to a direct exit), and removing the tunnel turns them into direct accounts. See the changelog of v1.9.28 for how AmneziaWG does it.

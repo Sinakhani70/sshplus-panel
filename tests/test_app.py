@@ -6,6 +6,8 @@ import importlib.util
 import json
 import os
 import re
+import shutil
+from unittest import mock
 import subprocess
 import tempfile
 import time
@@ -1754,6 +1756,72 @@ class IpLimitsTogether(unittest.TestCase):
         finally: app.snell_unit_info = keep
         self.assertIn("sn1", json.load(open(app.SNELL_SEEN_F)))
 
+class TunnelRouteTests(IpLimitsTogether):
+    """Out route (direct / through the tunnel) of Snell, AmneziaWG and Reality accounts."""
+    def setUp(self):
+        IpLimitsTogether.setUp(self); self.tmp = tempfile.mkdtemp(); self.keep2 = {k: getattr(app, k) for k in ("AWG_TUNLIST", "tun_conf_ok", "tun_table_ok")}
+        app.AWG_TUNLIST = os.path.join(self.tmp, "awg-tun.list"); self.ok = [True, True]
+        app.tun_conf_ok = lambda: self.ok[0]; app.tun_table_ok = lambda: self.ok[1]
+    def tearDown(self):
+        IpLimitsTogether.tearDown(self)
+        for k, v in self.keep2.items(): setattr(app, k, v)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_tm_norm(self):
+        self.assertEqual((app.tm_norm("tunnel"), app.tm_norm("x"), app.tm_norm(None)), ("tunnel", "direct", "direct"))
+
+    def peers(self):
+        return [{"name": "a", "uuid": "11111111-1111-1111-1111-111111111111", "q": 0.0, "exp": 0, "used": 0, "lim": 0, "tm": "tunnel"},
+                {"name": "b", "uuid": "22222222-2222-2222-2222-222222222222", "q": 0.0, "exp": 0, "used": 0, "lim": 0, "tm": "direct"}]
+
+    def test_reality_routes_only_tunnel_accounts_through_the_marked_outbound(self):
+        c = {"port": 443, "sni": "www.example.com", "fp": "chrome", "priv": "x", "pbk": "y", "sid": "ab", "peers": self.peers(), "on": True, "tests": []}
+        j = app.rl_xray_config(c)
+        tun = [o for o in j["outbounds"] if o["tag"] == "tunnel"][0]
+        self.assertEqual(tun["streamSettings"]["sockopt"]["mark"], 100); self.assertEqual(tun["settings"]["domainStrategy"], "UseIPv4")
+        rules = [r for r in j["routing"]["rules"] if r.get("outboundTag") == "tunnel"]
+        self.assertEqual(rules[0]["user"], ["a"])
+        # tunnel not usable: the tunnel account is left out entirely (never falls back to a direct exit)
+        j2 = app.rl_xray_config(c, tun_ok=False); ids = [x["email"] for ib in j2["inbounds"] for x in ib.get("settings", {}).get("clients", [])]
+        self.assertEqual(ids, ["b"]); self.assertFalse([o for o in j2["outbounds"] if o["tag"] == "tunnel"])
+
+    def test_amneziawg_tunnel_peers_are_listed_and_blocked_when_the_tunnel_is_down(self):
+        c = {"port": 51820, "on": True, "profile": "2.0", "params": app.awg_params_new("2.0"), "spub": "x", "spriv": app.enc("k"), "peers": [
+            {"name": "a", "pub": "A" * 43 + "=", "priv": "", "ip": "10.77.0.2", "q": 0.0, "exp": 0, "used": 0, "tm": "tunnel"},
+            {"name": "b", "pub": "B" * 43 + "=", "priv": "", "ip": "10.77.0.3", "q": 0.0, "exp": 0, "used": 0, "tm": "direct"}]}
+        self.assertIn("10.77.0.2/32", app.awg_server_conf(c)); self.assertIn("10.77.0.3/32", app.awg_server_conf(c))
+        down = app.awg_server_conf(c, tun_ok=False); self.assertNotIn("10.77.0.2/32", down); self.assertIn("10.77.0.3/32", down)
+        self.assertTrue(app.awg_blocked(c["peers"][0], False)); self.assertFalse(app.awg_blocked(c["peers"][1], False))
+        with mock.patch.object(app, "cmd", return_value=(0, "", "")): app.awg_tun_sync(c)
+        self.assertEqual(open(app.AWG_TUNLIST).read(), "10.77.0.2\n")
+
+    def test_a_tunnel_account_is_refused_while_no_tunnel_is_installed(self):
+        self.ok[0] = False
+        r = app.rl_toggle({"on": 1}); self.assertEqual(r[0], 200)
+        self.assertEqual(app.rl_peer_save({"u": "t1", "tm": "tunnel"})[0], 400)
+        self.ok[0] = True
+        self.assertEqual(app.rl_peer_save({"u": "t1", "tm": "tunnel"})[0], 200)
+        self.assertEqual([x["tm"] for x in app.rl_cfg()["peers"]], ["tunnel"])
+
+    def test_snell_tunnel_account_runs_as_the_tunnel_user_through_a_dropin(self):
+        keep = (app.SNELL_SYSTEMD, app.tun_user_ensure); app.SNELL_SYSTEMD = self.tmp; app.tun_user_ensure = lambda: None
+        try:
+            app.snell_tun_apply("sn1", "tunnel"); p = app.snell_dropin("sn1"); t = open(p).read()
+            self.assertIn("User=sshplus-tun", t); self.assertTrue(p.startswith(self.tmp))
+            app.snell_tun_apply("sn1", "direct"); self.assertFalse(os.path.exists(p))
+        finally: app.SNELL_SYSTEMD, app.tun_user_ensure = keep
+
+    def test_removing_the_tunnel_makes_the_accounts_direct(self):
+        c = app.rl_cfg(); c["peers"] = self.peers(); c["on"] = True; app.rl_save(c)
+        with mock.patch.object(app, "cmd", return_value=(0, "", "")), mock.patch.object(app, "snell_accts", return_value=[]):
+            self.assertEqual(app.tun_accounts_to_direct(), 1)
+        self.assertEqual({x["tm"] for x in app.rl_cfg()["peers"]}, {"direct"})
+
+    def test_the_tunnel_script_marks_only_new_connections_of_the_snell_tunnel_user(self):
+        t = open(os.path.join(os.path.dirname(app.__file__), "..", "scripts", "sshplus-tunnel-net")).read()
+        self.assertIn('--uid-owner "$tu" -m conntrack --ctstate NEW -j MARK', t); self.assertIn("--restore-mark", t); self.assertIn("lookup", t)
+        self.assertIn("PRIO_AWG", t)
+        x = open(os.path.join(os.path.dirname(app.__file__), "..", "systemd", "sshplus-xray.service")).read(); self.assertIn("CAP_NET_ADMIN", x)
 
 
 if __name__ == "__main__":

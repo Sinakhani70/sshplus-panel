@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.9.28 — the tunnel (Out through server 2) for Snell, AmneziaWG and Reality
+- **Every account type now has the Out route**: when you create or edit a Snell, AmneziaWG or VLESS Reality account you choose **Out = server 1 (direct)** or **server 2 (through the tunnel)**; the same select as for SSH. The tables show an `Out↪S2` badge on tunnel accounts. "In = server 2" (entering through the exit server) is **not** offered for these three.
+- How each one leaves: **Reality** — an Xray routing rule by account sends it to a second `freedom` outbound that carries `sockopt.mark=100` (the tunnel's policy-routing table); the unit gets `CAP_NET_ADMIN` for it. **AmneziaWG** — one `ip rule from <peer>/32 lookup 100` per tunnel peer (kept by the tunnel script from `/etc/SSHPlus/awg-tun.list`); traffic leaves through `tun99` with the existing MASQUERADE. **Snell** — the account's unit runs as the system user `sshplus-tun` (systemd drop-in) and the tunnel script marks only the connections *it opens* (conntrack NEW, mark kept on the connection); replies to its clients stay unmarked.
+- **Fail-closed**: while the tunnel is not configured or its routing table is empty, tunnel Reality accounts are left out of the Xray config, tunnel AmneziaWG peers are removed from the interface, and Snell connections hit the table's `unreachable` default — none of them ever falls back to this server's own address. Creating a tunnel account without an installed tunnel is refused.
+- Removing the tunnel converts these accounts to direct (like the SSH ones). Not run against a real tunnel in this build: check each protocol's exit IP once after the first account is created.
+
 ## v1.9.27 — volume counters every 5 seconds
 - The volume counters of **Snell, AmneziaWG and Reality** are read every **5 s** (was 10 s; one constant, `USAGE_TICK`), and the Users tab and the three live tabs redraw every **5 s** (was 4 s; one constant, `LIVE_MS`). The SSH accounts' counters were already read every 3 s by the monitor loop and are only redrawn at the new 5 s rhythm.
 - Cost per pass: Snell one `systemctl show` + one `ss`; AmneziaWG one `awg show dump`; Reality one `xray api statsquery` + one `ss` (+ a log read when a limit is set).

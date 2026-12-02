@@ -32,3 +32,7 @@ Opt-in tab **Reality**: one Xray process (`sshplus-xray`, runs as `nobody`), one
 - The access-log line format used by the IP limit is from memory of Xray's output (`from ... accepted ... email: ...`), and `ss -K` / the iptables rules were not run against a real Xray: the logic is unit-tested with simulated log text and command output.
 - Xray itself was not run here (running third-party binaries was not possible in the build sandbox): config generation, key creation, site choice, links, accounting and enforcement are unit-tested with simulated command output. The install, the real start, `statsquery` against a running Xray and a real client connection have to be checked on the server.
 - Client apps (v2rayNG, Streisand, Hiddify, Shadowrocket, Clash Verge Rev ...) were not tested; the link and YAML follow their common formats.
+
+## Out route (tunnel)
+
+An account can leave through server 2 instead of this server (create/edit form: **Out**). It needs the Tunnel tab to be set up first; while the tunnel is down these accounts do not connect (they never fall back to a direct exit), and removing the tunnel turns them into direct accounts. See the changelog of v1.9.28 for how Reality does it.

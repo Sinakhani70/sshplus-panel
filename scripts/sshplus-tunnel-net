@@ -4,7 +4,8 @@
 # (the tunnel is IPv4-only), so they can never leave through this server's own IPv6 address.
 # UDPGW: tunnel accounts that connect to 127.0.0.1:UDP_PORT are transparently redirected to a second
 # badvpn instance (UDP_PORT+1) that itself runs in the tunnel routing path.
-TBL=100; MARK=0x64; PRIO_MARK=90; PRIO_SRC=91; PRIO_UID=100
+TBL=100; MARK=0x64; PRIO_MARK=90; PRIO_SRC=91; PRIO_UID=100; PRIO_AWG=95
+TUN_USER=sshplus-tun; AWG_LIST=/etc/SSHPlus/awg-tun.list      # Snell tunnel accounts run as TUN_USER; AmneziaWG tunnel peers are listed in AWG_LIST
 CG_DBS="system.slice/sshplus-dropbear-t.service system.slice/sshplus-dropbear-ts.service"      # tunnel Dropbear: normal + TLS back end
 CGS="$CG_DBS system.slice/badvpn-t.service"
 UDP_PORT=7300
@@ -51,6 +52,18 @@ mark() {
     iptables -t mangle -A SSHPLUS_TUN -m cgroup --path "$cg" -j MARK --set-xmark $MARK/0xffffffff || return 1
     if [ "$V6" = 1 ]; then ip6tables -t mangle -A SSHPLUS_TUN -m cgroup --path "$cg" -j MARK --set-xmark $MARK/0xffffffff || return 1; fi
   done
+  # Snell tunnel accounts: only connections the service itself OPENS (conntrack NEW) are marked and the mark is kept on the connection;
+  # replies to its clients (connections it accepted) stay unmarked and go back the normal way
+  local tu; tu=$(id -u "$TUN_USER" 2>/dev/null)
+  if [ -n "$tu" ]; then
+    local T
+    for T in iptables ip6tables; do
+      [ "$T" = ip6tables ] && [ "$V6" != 1 ] && continue
+      $T -t mangle -A SSHPLUS_TUN -m owner --uid-owner "$tu" -m conntrack --ctstate ESTABLISHED,RELATED -j CONNMARK --restore-mark --nfmask 0xffffffff --ctmask 0xffffffff || return 1
+      $T -t mangle -A SSHPLUS_TUN -m owner --uid-owner "$tu" -m conntrack --ctstate NEW -j MARK --set-xmark $MARK/0xffffffff || return 1
+      $T -t mangle -A SSHPLUS_TUN -m owner --uid-owner "$tu" -m conntrack --ctstate NEW -j CONNMARK --save-mark --nfmask 0xffffffff --ctmask 0xffffffff || return 1
+    done
+  fi
   for cg in $CG_DBS; do
     cgdir "$cg" || continue
     iptables -t nat -A SSHPLUS_UDPGW_C -p tcp -d 127.0.0.1 --dport "$UDP_PORT" -m cgroup --path "$cg" \
@@ -66,9 +79,9 @@ up() {
 down() { ip route del default dev "$TUN_DEV" table $TBL metric 1 2>/dev/null; return 0; }
 sync() {
 local out uids u
-out=$(python3 - "$TBL" "$PRIO_UID" <<'PY'
+out=$(python3 - "$TBL" "$PRIO_UID" "$PRIO_AWG" "$AWG_LIST" <<'PY'
 import subprocess,sys
-tbl,prio=sys.argv[1],sys.argv[2]
+tbl,prio,pawg,awgf=sys.argv[1:5]
 SH={"/usr/local/bin/sshplus-shell-"+x for x in ("t","tn","ts")}        # tunnel accounts: both / normal only / TLS only
 want=set()
 for l in open("/etc/passwd"):
@@ -85,6 +98,15 @@ for fam in ("-4","-6"):
             if a==b and a.isdigit(): have[int(a)]=x
     for u in sorted(want-set(have)): subprocess.run(["ip",fam,"rule","add","uidrange","%d-%d"%(u,u),"lookup",tbl,"priority",prio],stdout=2)
     for u in sorted(set(have)-want): subprocess.run(["ip",fam,"rule","del","uidrange",have[u],"lookup",tbl,"priority",prio],stdout=2)
+# AmneziaWG tunnel peers: everything coming from their address is looked up in the tunnel table
+try: peers={l.strip() for l in open(awgf) if l.strip().replace(".","").isdigit()}
+except OSError: peers=set()
+r=subprocess.run(["ip","-4","-o","rule","show"],capture_output=True,text=True); have=set()
+for l in r.stdout.splitlines():
+    t=l.replace("\t"," ").split()
+    if t and t[0]==pawg+":" and "from" in t and "lookup" in t and t[t.index("lookup")+1]==tbl: have.add(t[t.index("from")+1].split("/")[0])
+for a in sorted(peers-have): subprocess.run(["ip","-4","rule","add","from",a+"/32","lookup",tbl,"priority",pawg],stdout=2)
+for a in sorted(have-peers): subprocess.run(["ip","-4","rule","del","from",a+"/32","lookup",tbl,"priority",pawg],stdout=2)
 print("UIDS:"+" ".join(str(u) for u in sorted(want)))
 PY
 )
@@ -99,6 +121,7 @@ PY
 clean() {
   for F in -4 -6; do
     while ip $F rule del priority $PRIO_UID 2>/dev/null; do :; done
+    while ip $F rule del priority $PRIO_AWG 2>/dev/null; do :; done
     ip $F rule del priority $PRIO_MARK 2>/dev/null; ip $F rule del priority $PRIO_SRC 2>/dev/null
     ip $F route flush table $TBL 2>/dev/null
   done
