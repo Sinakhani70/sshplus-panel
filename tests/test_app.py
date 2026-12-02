@@ -1463,6 +1463,128 @@ class AmneziaWG31(unittest.TestCase):
         self.enable(); app.awg_peer_save({"u": "ali"}); self.dump = None; st = app.awg_state()
         self.assertNotIn("hpk", st["params"]); self.assertEqual(len(st["params"]["hpk_fp"]), 8); self.assertEqual(st["peers"][0]["u"], "ali"); self.assertFalse(st["peers"][0]["present"])
 
+class VlessReality(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.mkdtemp(); self.log = []; self.stats = {}; self.sites = {}
+        names = ("RLF", "RL_DIR", "RL_CONF", "RL_BIN", "SNELLF", "AWGF", "PORTS", "cmd", "enc", "dec", "fw_kind", "listen_ports", "tls_taken", "sshd_ports", "pub_ip")
+        self.keep = {k: getattr(app, k) for k in names}
+        app.RLF = self.d + "/reality.json"; app.RL_DIR = self.d + "/xray"; app.RL_CONF = self.d + "/xray/config.json"; app.RL_BIN = self.d + "/xray-bin"
+        app.SNELLF = self.d + "/snell.json"; app.AWGF = self.d + "/awg.json"; app.PORTS = self.d + "/ports.json"; open(app.RL_BIN, "w").write("x")
+        app.wjson(app.PORTS, {"ssh": 22, "db": [442, 444], "tdb": [2087], "gdb": [4455]})
+        app.enc = lambda x: x; app.dec = lambda x: x; app.fw_kind = lambda: "none"; app.listen_ports = lambda: {}; app.tls_taken = lambda c=None: set()
+        app.sshd_ports = lambda: {22}; app.pub_ip = lambda: ("203.0.113.5", True)
+        def fake(c, *a, **k):
+            if c[0] == "curl":
+                host = c[-1].split("//")[1].rstrip("/"); return self.sites.get(host, (28, "", "timeout"))
+            if len(c) > 2 and c[1:3] == ["api", "statsquery"]:
+                items = [{"name": "user>>>%s>>>traffic>>>%s" % (n, dr), "value": str(v // 2)} for n, v in self.stats.items() for dr in ("uplink", "downlink")]
+                self.stats = {}; return 0, json.dumps({"stat": items}), ""
+            self.log.append(c); return 0, "", ""
+        app.cmd = fake
+
+    def tearDown(self):
+        for k, v in self.keep.items(): setattr(app, k, v)
+
+    def site(self, host, ms, h2="2"): self.sites[host] = (0, "%s %.3f" % (h2, ms / 1000.0), "")
+
+    def enable(self, **kw):
+        self.site("www.apple.com", 40); r = app.rl_toggle(dict({"on": 1}, **kw)); self.assertEqual(r[0], 200, r); return r
+
+    def test_keys_are_base64url_x25519_pairs(self):
+        a = app.rl_keypair(); b = app.rl_keypair()
+        self.assertEqual(a[2], ""); self.assertTrue(app.RL_KEY_RE.match(a[0]) and app.RL_KEY_RE.match(a[1])); self.assertNotEqual(a[0], b[0])
+        import base64
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        from cryptography.hazmat.primitives import serialization as S
+        raw = base64.urlsafe_b64decode(a[0] + "="); pub = X25519PrivateKey.from_private_bytes(raw).public_key().public_bytes(S.Encoding.Raw, S.PublicFormat.Raw)
+        self.assertEqual(app.rl_b64(pub), a[1])                                                  # the public key really belongs to the private key
+        old = "Private key: %s\nPublic key: %s\n" % (a[0], a[1]); new = "PrivateKey: %s\nPassword (PublicKey): %s\nHash32: xyz\n" % (a[0], a[1])
+        self.assertEqual(app.rl_parse_x25519(old), (a[0], a[1])); self.assertEqual(app.rl_parse_x25519(new), (a[0], a[1])); self.assertIsNone(app.rl_parse_x25519("nonsense"))
+
+    def test_site_test_and_choice(self):
+        self.site("www.microsoft.com", 90); self.site("www.apple.com", 40); self.site("www.samsung.com", 20, h2="1.1")      # fastest but no HTTP/2
+        res, best = app.rl_scan()
+        self.assertEqual(best, "www.apple.com"); by = {r["host"]: r for r in res}
+        self.assertEqual((by["www.apple.com"]["ms"], by["www.apple.com"]["h2"]), (40, True)); self.assertFalse(by["www.samsung.com"]["h2"]); self.assertFalse(by["www.amazon.com"]["ok"])
+        self.assertEqual(app.rl_pick_site([{"host": "a.example", "ok": False, "ms": 0, "h2": False}]), "")
+
+    def test_port_choice(self):
+        self.assertEqual(app.rl_pick_port(), 443); app.listen_ports = lambda: {443: {"nginx"}}; self.assertEqual(app.rl_pick_port(), 8443)
+        app.tls_taken = lambda c=None: {8443}; self.assertEqual(app.rl_pick_port(), 4443)
+        self.assertEqual(app.rl_pick_port(443), 0); self.assertEqual(app.rl_pick_port(9999), 9999)
+        app.wjson(app.SNELLF, {"keys": [{"port": 4443}], "accts": []}); self.assertEqual(app.rl_pick_port(), 2083)                  # Snell ports are respected
+        app.wjson(app.PORTS, {"db": [2083, 444]}); self.assertEqual(app.rl_pick_port(), 2087); self.assertEqual(app.rl_pick_port(444), 0)   # so are the Dropbear ports
+
+    def test_automatic_enable_builds_the_best_config(self):
+        app.RL_BIN = self.d + "/missing"; self.assertEqual(app.rl_toggle({"on": 1})[0], 400); app.RL_BIN = self.d + "/xray-bin"
+        self.assertEqual(app.rl_toggle({"on": 1})[0], 400)                                         # no site answered: a clear refusal
+        self.site("www.microsoft.com", 90); self.site("www.apple.com", 40)
+        r = app.rl_toggle({"on": 1}); self.assertEqual(r[0], 200); c = app.rl_cfg()
+        self.assertEqual((c["on"], c["port"], c["sni"], c["fp"]), (True, 443, "www.apple.com", "chrome")); self.assertTrue(c["pbk"] and c["priv"] and len(c["sid"]) == 8)
+        self.assertIn(["systemctl", "restart", "sshplus-xray"], self.log); self.assertEqual(len(c["tests"]), len(app.RL_CANDIDATES))
+        cfg = json.load(open(app.RL_CONF)); inb = {i["tag"]: i for i in cfg["inbounds"]}["reality-in"]; rs = inb["streamSettings"]["realitySettings"]
+        self.assertEqual((inb["port"], inb["protocol"], inb["settings"]["decryption"], inb["streamSettings"]["security"]), (443, "vless", "none", "reality"))
+        self.assertEqual((rs["dest"], rs["serverNames"], rs["shortIds"], rs["privateKey"]), ("www.apple.com:443", ["www.apple.com"], [c["sid"]], c["priv"])); self.assertNotEqual(rs["privateKey"], c["pbk"])
+        self.assertEqual({i["tag"]: i for i in cfg["inbounds"]}["api"]["port"], app.RL_API_PORT); self.assertIn("StatsService", cfg["api"]["services"])
+        self.assertEqual(cfg["routing"]["rules"][0], {"type": "field", "inboundTag": ["api"], "outboundTag": "api"}); self.assertTrue(cfg["policy"]["levels"]["0"]["statsUserUplink"])
+        self.assertEqual(oct(os.stat(app.RL_CONF).st_mode & 0o777), "0o640")
+        keys = (c["priv"], c["pbk"], c["sid"]); r = app.rl_toggle({"on": 1}); c2 = app.rl_cfg(); self.assertEqual((c2["priv"], c2["pbk"], c2["sid"]), keys)   # enabling again keeps the keys
+        self.assertEqual(app.rl_toggle({"on": 0})[0], 200); self.assertFalse(app.rl_cfg()["on"]); self.assertIn(["systemctl", "disable", "--now", "sshplus-xray"], self.log)
+
+    def test_enable_validation(self):
+        self.assertEqual(app.rl_toggle({"on": 1, "sni": "bad host!"})[0], 400); self.assertEqual(app.rl_toggle({"on": 1, "fp": "netscape", "sni": "www.apple.com"})[0], 400)
+        r = app.rl_toggle({"on": 1, "sni": "www.example.org", "port": 8443, "fp": "firefox"}); self.assertEqual(r[0], 200); c = app.rl_cfg()
+        self.assertEqual((c["sni"], c["port"], c["fp"]), ("www.example.org", 8443, "firefox"))                                 # an own SNI skips the site scan
+        app.listen_ports = lambda: {9000: {"x"}}; app.rl_toggle({"on": 0}); self.assertEqual(app.rl_toggle({"on": 1, "sni": "www.example.org", "port": 9000})[0], 400)
+
+    def test_accounts_and_links(self):
+        self.assertEqual(app.rl_peer_save({"u": "ali"})[0], 400); self.enable()
+        self.assertEqual(app.rl_peer_save({"u": "bad name"})[0], 400); self.assertEqual(app.rl_peer_save({"u": "ali", "q": "5", "d": "10"})[0], 200); self.assertEqual(app.rl_peer_save({"u": "ali"})[0], 400)
+        c = app.rl_cfg(); x = c["peers"][0]; self.assertTrue(app.RL_UUID_RE.match(x["uuid"])); self.assertEqual(x["q"], 5.0)
+        inb = {i["tag"]: i for i in json.load(open(app.RL_CONF))["inbounds"]}["reality-in"]; self.assertEqual(inb["settings"]["clients"], [{"id": x["uuid"], "flow": "xtls-rprx-vision", "email": "ali", "level": 0}])
+        link = app.rl_peer_file("ali", "link", "203.0.113.5")[0].strip()
+        self.assertTrue(link.startswith("vless://%s@203.0.113.5:443?" % x["uuid"])); self.assertTrue(link.endswith("#CK-ali"))
+        for frag in ("encryption=none", "flow=xtls-rprx-vision", "security=reality", "sni=www.apple.com", "fp=chrome", "pbk=" + c["pbk"], "sid=" + c["sid"], "type=tcp"): self.assertIn(frag, link)
+        y = app.rl_peer_file("ali", "clash", "h.example")[0]
+        for frag in ("type: vless", "server: h.example", "uuid: " + x["uuid"], "flow: xtls-rprx-vision", "servername: www.apple.com", "public-key: " + c["pbk"], "short-id: " + c["sid"], "client-fingerprint: chrome"): self.assertIn(frag, y)
+        j = json.loads(app.rl_peer_file("ali", "xray", "h.example")[0]); rs = j["outbounds"][0]["streamSettings"]["realitySettings"]
+        self.assertEqual((rs["publicKey"], rs["shortId"], rs["serverName"]), (c["pbk"], c["sid"], "www.apple.com")); self.assertEqual(j["outbounds"][0]["settings"]["vnext"][0]["users"][0]["flow"], "xtls-rprx-vision")
+        t, fn = app.rl_peer_file("ali", "text", "bad host!"); self.assertEqual(fn, "ck-ali-text.txt"); self.assertIn("203.0.113.5", t)
+        self.assertIsNone(app.rl_peer_file("ali", "xml", "h")); self.assertIsNone(app.rl_peer_file("nobody", "link", "h"))
+        self.log.clear(); self.assertEqual(app.rl_peer_save({"edit": 1, "u": "ali", "q": "5"})[0], 200); self.assertNotIn(["systemctl", "restart", "sshplus-xray"], self.log)   # nothing changed for Xray: no restart
+        old = x["uuid"]; self.assertEqual(app.rl_peer_save({"edit": 1, "u": "ali", "newid": 1, "never": 1, "rst": 1})[0], 200)
+        x = app.rl_cfg()["peers"][0]; self.assertNotEqual(x["uuid"], old); self.assertEqual(x["exp"], 0); self.assertIn(["systemctl", "restart", "sshplus-xray"], self.log)
+        self.assertEqual(app.rl_peer_del({"u": "ali"})[0], 200); self.assertEqual(app.rl_peer_del({"u": "ali"})[0], 404)
+        self.assertEqual(json.load(open(app.RL_CONF))["inbounds"][1]["settings"]["clients"], [])
+
+    def test_accounting_and_enforcement(self):
+        self.enable(); app.rl_peer_save({"u": "ali", "q": "1"}); app.rl_peer_save({"u": "bob"})
+        self.stats = {"ali": 3000, "bob": 500}; app.rl_loop_once()
+        self.assertEqual({x["name"]: x["used"] for x in app.rl_cfg()["peers"]}, {"ali": 3000, "bob": 500})
+        self.stats = {"ali": 1073741824}; self.log.clear(); app.rl_loop_once()                       # ali is over her 1 GB: left out and Xray restarted
+        self.assertIn(["systemctl", "restart", "sshplus-xray"], self.log)
+        self.assertEqual([c["email"] for c in json.load(open(app.RL_CONF))["inbounds"][1]["settings"]["clients"]], ["bob"])
+        self.log.clear(); app.rl_loop_once(); self.assertNotIn(["systemctl", "restart", "sshplus-xray"], self.log)      # no change: no restart
+        app.rl_peer_save({"edit": 1, "u": "ali", "rst": 1, "q": "0"}); self.assertEqual(sorted(c["email"] for c in json.load(open(app.RL_CONF))["inbounds"][1]["settings"]["clients"]), ["ali", "bob"])
+        self.assertTrue(app.rl_over({"q": 0, "used": 0, "exp": 100}, today=100)); self.assertFalse(app.rl_over({"q": 0, "used": 0, "exp": 100}, today=99))
+        app.RL_BIN = self.d + "/missing"; app.rl_loop_once()                                         # not installed: nothing happens
+
+    def test_stats_parse(self):
+        self.stats = {"ali": 1000}; self.assertEqual(app.rl_stats(), {"ali": 1000}); self.assertEqual(app.rl_stats(), {})
+        keep = app.cmd; app.cmd = lambda c, *a, **k: (0, "not json", ""); self.assertIsNone(app.rl_stats()); app.cmd = lambda c, *a, **k: (1, "", ""); self.assertIsNone(app.rl_stats()); app.cmd = keep
+
+    def test_connection_test_verdicts(self):
+        v = app.rl_verdict
+        self.assertEqual(v(0, 0, False), "none"); self.assertEqual(v(3, 0, False), "auth"); self.assertEqual(v(3, 5000, False), "ok"); self.assertEqual(v(0, 5000, False), "ok"); self.assertEqual(v(3, 0, True), "over")
+        self.assertEqual(app.rl_capture("nobody")[0], 404)
+
+    def test_state_backup_and_ports(self):
+        self.assertIn(self.keep["RLF"], app.BK_FILES)
+        st = app.rl_state(); self.assertEqual((st["installed"], st["on"], st["peers"]), (True, False, []))
+        self.enable(); app.rl_peer_save({"u": "ali"}); st = app.rl_state(); self.assertEqual((st["port"], st["sni"], st["peers"][0]["u"]), (443, "www.apple.com", "ali")); self.assertEqual(len(st["pbk_fp"]), 8)
+        self.assertNotIn("uuid", st["peers"][0]); self.assertNotIn("priv", st); self.assertIn(443, app.snell_ports_used())            # Snell keys keep off the Reality port
+
 
 
 if __name__ == "__main__":

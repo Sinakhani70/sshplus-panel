@@ -78,6 +78,18 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <div style="display:flex;gap:.5rem"><button class="btn" style="flex:1" onclick="awgSave()">ذخیره</button><button class="btn btn-e" onclick="$('awEdit').classList.add('hid')">بستن</button></div>
 </div></div>
 
+<div id="rlEdit" class="modal hid"><div class="card" style="width:100%;max-width:420px">
+  <h3 id="rlETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت Reality</h3>
+  <input type="hidden" id="rlEu">
+  <label>حجم (GB | 0=نامحدود)</label><input id="rlEq" type="number" step="0.5" min="0">
+  <label>تمدید: اعتبار از امروز (روز) — خالی/۰ = بدون تغییر</label><input id="rlEd" type="number" min="0" placeholder="0">
+  <div id="rlEexp" style="font-size:.76rem;color:var(--mu);margin:-.2rem 0 .5rem"></div>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.4rem"><input type="checkbox" id="rlEnever" style="width:auto;margin:0"> بدون انقضا</label>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.4rem;color:var(--wn)"><input type="checkbox" id="rlErst" style="width:auto;margin:0"> صفر کردن ترافیک مصرفی</label>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.8rem;color:var(--wn)"><input type="checkbox" id="rlEid" style="width:auto;margin:0"> UUID جدید (لینک و کانفیگ باید دوباره وارد شود)</label>
+  <div style="display:flex;gap:.5rem"><button class="btn" style="flex:1" onclick="rlSave()">ذخیره</button><button class="btn btn-e" onclick="$('rlEdit').classList.add('hid')">بستن</button></div>
+</div></div>
+
 <div id="snEdit" class="modal hid"><div class="card" style="width:100%;max-width:420px">
   <h3 id="snETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت Snell</h3>
   <input type="hidden" id="snEu">
@@ -131,6 +143,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <button id="bTabH" class="tab-btn" onclick="swTab('h')">📈 آمار</button>
   <button id="bTabN" class="tab-btn" onclick="swTab('n')">🐚 Snell</button>
   <button id="bTabW" class="tab-btn" onclick="swTab('w')">🛡️ AmneziaWG</button>
+  <button id="bTabR" class="tab-btn" onclick="swTab('r')">🔮 Reality</button>
   <button id="bTabS" class="tab-btn" onclick="swTab('s')">⚙️ تنظیمات سرور</button>
 </div>
 
@@ -153,7 +166,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
       <button class="btn btn-s btn-e" onclick="delTpl()">🗑️</button>
     </div>
     <div class="row">
-      <div><label>نوع اکانت</label><select id="ntype" onchange="ntypeSw()"><option value="ssh">SSH</option><option value="snell">🐚 Snell</option><option value="awg">🛡️ AmneziaWG</option></select></div>
+      <div><label>نوع اکانت</label><select id="ntype" onchange="ntypeSw()"><option value="ssh">SSH</option><option value="snell">🐚 Snell</option><option value="awg">🛡️ AmneziaWG</option><option value="rl">🔮 VLESS Reality</option></select></div>
       <div id="nkeyBox" class="hid"><label>کلید Snell (آزاد)</label><select id="nkey"></select></div>
       <div><label>نام کاربری (انگلیسی)</label><input id="nu" placeholder="user1" autocapitalize="none"></div>
       <div><label>رمز عبور</label><input id="npw" placeholder="123456" autocapitalize="none"></div>
@@ -410,6 +423,30 @@ uname -r; modinfo amneziawg | head -3</pre>
       <select id="awgFmt" style="width:auto"><option value="conf">AmneziaWG / WireGuard (.conf)</option><option value="text">Plain details (.txt)</option><option value="json">JSON</option></select></div>
     <pre id="awgCapOut" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;margin:.4rem 0"></pre>
     <div id="awgPeers" style="margin:.6rem 0;overflow-x:auto"></div>
+  </div>
+</div>
+
+<div id="secR" class="hid">
+  <div class="card" id="rlCard">
+    <h3 style="margin-bottom:.6rem;color:var(--pr)">🔮 VLESS Reality (Xray)</h3>
+    <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">VLESS با Reality و XTLS-Vision: ترافیک شبیه اتصال TLS واقعی به یک سایت معروف است و روی TCP کار می‌کند. «فعال‌سازی» خودکار بهترین تنظیم را می‌سازد: پورت آزاد (اول ۴۴۳)، سریع‌ترین سایت پوششی که از خود سرور با TLS 1.3 و HTTP/2 جواب می‌دهد، و کلیدهای تازه. هر اکانت یک UUID دارد و حجم و تاریخ انقضایش شمرده می‌شود. محدودیت تعداد دستگاه ندارد (UUID را می‌شود به چند نفر داد؛ برای قطع، اکانت را حذف یا UUID جدید بساز). نصب فقط با فشردن دکمه انجام می‌شود و به SSH، Dropbear، Snell و AmneziaWG دست نمی‌زند.</div>
+    <div id="rlStatus" style="font-size:.8rem;line-height:1.9;margin-bottom:.5rem"></div>
+    <div id="rlJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.5rem">
+      <button class="btn btn-s" id="rlInst" onclick="rlInstall()">نصب Xray</button>
+      <input id="rlPort" type="number" min="1" max="65535" style="width:6.5rem" placeholder="TCP (auto)">
+      <input id="rlSni" style="width:11rem" placeholder="SNI (auto)" autocapitalize="none">
+      <select id="rlFp" style="width:6rem"><option>chrome</option><option>firefox</option><option>safari</option><option>ios</option><option>android</option><option>edge</option><option>random</option></select>
+      <button class="btn btn-s" id="rlTog" onclick="rlToggle()">فعال‌سازی خودکار</button>
+    </div>
+    <div id="rlParams" style="font-size:.74rem;direction:ltr;text-align:left;color:var(--mu);margin-bottom:.5rem;word-break:break-all"></div>
+    <div id="rlTests" style="font-size:.74rem;direction:ltr;text-align:left;color:var(--mu);margin-bottom:.5rem"></div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
+      <select id="rlFmt" style="width:auto"><option value="link">vless:// link (.txt)</option><option value="clash">Clash / Mihomo (.yaml)</option><option value="xray">Xray client config (.json)</option><option value="text">Plain details (.txt)</option></select></div>
+    <pre id="rlCapOut" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;margin:.4rem 0"></pre>
+    <div id="rlLinkBox" style="display:none;margin:.5rem 0"><div style="display:flex;gap:.4rem"><input id="rlLink" readonly style="flex:1;direction:ltr;text-align:left;font-size:.72rem" onclick="this.select()"><button class="btn btn-s" onclick="rlCopyAgain()">📋</button></div><div id="rlCopied" style="font-size:.74rem;color:var(--mu);margin-top:.2rem"></div></div>
+    <div id="rlQrBox" style="display:none;margin:.5rem 0;text-align:center"><img id="rlQr" alt="QR" style="width:220px;max-width:100%;background:#fff;padding:6px;border-radius:8px"></div>
+    <div id="rlPeers" style="margin:.6rem 0;overflow-x:auto"></div>
   </div>
 </div>
 
