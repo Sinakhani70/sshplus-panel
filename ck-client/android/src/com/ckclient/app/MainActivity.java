@@ -30,6 +30,8 @@ import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
+    private static final int Color_PINK = android.graphics.Color.parseColor("#EC4899");
+    private static final int Color_VIOLET = android.graphics.Color.parseColor("#8B5CF6");
     private static final int REQ_VPN = 1;
     private static final int REQ_FILE = 2;
 
@@ -42,8 +44,11 @@ public class MainActivity extends Activity {
     private Spinner spinner;
     private String pendingStart;
     private Dashboard dashboard;
+    private ProfilesPage profilesPage;
     private View[] pages;
     private TextView[] tabs;
+    private View tabIndicator;
+    private int curTab = -1;
 
     private final Runnable tick = new Runnable() {
         public void run() {
@@ -88,7 +93,7 @@ public class MainActivity extends Activity {
     private void buildUi() {
         int pad = Ui.dp(this, 16);
         ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(Ui.BG);
+        sv.setBackground(Ui.pageBackground(this));
         sv.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -219,15 +224,27 @@ public class MainActivity extends Activity {
 
         // ---- tabs: Home (this page), Dashboard, Unlock - the same pages as the Windows app
         dashboard = new Dashboard(this);
-        pages = new View[]{sv, dashboard.dashView(), dashboard.unlockView()};
+        profilesPage = new ProfilesPage(this, new ProfilesPage.Host() {
+            public List<Profile> profiles() { return profiles; }
+            public int selectedIndex() { return spinner == null ? -1 : spinner.getSelectedItemPosition(); }
+            public void select(int i) { if (spinner != null && i >= 0 && i < profiles.size()) spinner.setSelection(i); }
+            public void connectOrDisconnect() { toggle(); }
+            public void edit(Profile p) { editProfile(p); }
+            public void deleteSelected() { MainActivity.this.deleteSelected(); }
+            public void importClipboard() { importFromClipboard(); }
+            public void importFile() { pickFile(); }
+            public void newProfile() { editProfile(null); }
+        });
+        pages = new View[]{sv, dashboard.dashView(), profilesPage.view(), dashboard.unlockView()};
         android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
         for (int i = 0; i < pages.length; i++) frame.addView(pages[i], new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout bar = new LinearLayout(this);
-        bar.setBackgroundColor(Ui.CARD);
-        bar.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
-        int[] names = {R.string.tab_home, R.string.tab_dash, R.string.tab_unlock};
-        tabs = new TextView[3];
-        for (int i = 0; i < 3; i++) {
+        bar.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 6));
+        tabIndicator = new View(this);
+        tabIndicator.setBackground(Ui.rounded(this, Ui.PRIMARY, 0, 2));
+        int[] names = {R.string.tab_home, R.string.tab_dash, R.string.tab_profiles, R.string.tab_unlock};
+        tabs = new TextView[4];
+        for (int i = 0; i < 4; i++) {
             final int idx = i;
             tabs[i] = Ui.text(this, getString(names[i]), 13, Ui.MUTED, true);
             tabs[i].setGravity(Gravity.CENTER);
@@ -244,22 +261,48 @@ public class MainActivity extends Activity {
         View line = new View(this);
         line.setBackgroundColor(Ui.BORDER);
         outer.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 1)));
-        outer.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        android.widget.FrameLayout barBox = new android.widget.FrameLayout(this);
+        barBox.setBackgroundColor(Ui.CARD);
+        barBox.addView(bar, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        android.widget.FrameLayout.LayoutParams ilp = new android.widget.FrameLayout.LayoutParams(Ui.dp(this, 28), Ui.dp(this, 3), Gravity.BOTTOM);
+        ilp.bottomMargin = Ui.dp(this, 3);
+        barBox.addView(tabIndicator, ilp);
+        outer.addView(barBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(outer);
         showTab(0);
     }
 
-    private void showTab(int i) {
+    private void showTab(final int i) {
+        final boolean first = curTab < 0;
         for (int k = 0; k < pages.length; k++) {
             pages[k].setVisibility(k == i ? View.VISIBLE : View.GONE);
             tabs[k].setTextColor(k == i ? Ui.PRIMARY : Ui.MUTED);
+        }
+        curTab = i;
+        // the indicator glides to the middle of the selected tab
+        tabs[i].post(new Runnable() {
+            public void run() {
+                float x = tabs[i].getLeft() + (tabs[i].getWidth() - tabIndicator.getWidth()) / 2f;
+                if (first) tabIndicator.setTranslationX(x);
+                else tabIndicator.animate().translationX(x).setDuration(260).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+            }
+        });
+        if (first) return;
+        // the page and its cards fade and rise in one after the other
+        ViewGroup content = (ViewGroup) ((ScrollView) pages[i]).getChildAt(0);
+        for (int k = 0; k < content.getChildCount(); k++) {
+            View v = content.getChildAt(k);
+            v.setAlpha(0f);
+            v.setTranslationY(Ui.dp(this, 14));
+            v.animate().alpha(1f).translationY(0f).setStartDelay(k * 55L).setDuration(260).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
         }
     }
 
     private LinearLayout card() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(Ui.rounded(this, Ui.CARD, Ui.BORDER, 18));
+        c.setBackground(Ui.glass(this, 18, android.graphics.Color.parseColor("#8B5CF6")));
+        c.setElevation(Ui.dp(this, 4));
         int p = Ui.dp(this, 16);
         c.setPadding(p, p, p, p);
         return c;
@@ -340,12 +383,14 @@ public class MainActivity extends Activity {
         }
 
         connectBtn.setText(active ? R.string.disconnect : R.string.connect);
-        connectBtn.setBackground(Ui.rounded(this, active ? Ui.ERROR : Ui.PRIMARY, 0, 14));
+        connectBtn.setBackground(active ? Ui.gradient(this, Ui.ERROR, Color_PINK, 14) : Ui.gradient(this, Ui.PRIMARY, Color_VIOLET, 14));
         connectBtn.setTextColor(active ? Color_WHITE : Ui.ON_PRIMARY);
         spinner.setEnabled(!active);
 
         Profile p = selected();
-        if (p != null && p.isAwg()) {
+        if (p != null && p.isVless()) {
+            udpgwInfo.setText("VLESS  ·  " + p.host + ":" + p.port);
+        } else if (p != null && p.isAwg()) {
             udpgwInfo.setText("AmneziaWG  ·  " + p.host + ":" + p.port);
         } else if (p != null && p.isSnell()) {
             udpgwInfo.setText("Snell v" + snellVer(p) + "  ·  obfs " + (p.obfs.length() == 0 ? "off" : p.obfs) + "  ·  UDP " + getString(snellVer(p) >= 3 ? R.string.on : R.string.off));
@@ -357,6 +402,7 @@ public class MainActivity extends Activity {
         String log = CkVpnService.logText();
         if (!log.equals(logView.getText().toString())) logView.setText(log);
         dashboard.tick();
+        profilesPage.refresh();
     }
 
     private static final int Color_WHITE = 0xFFFFFFFF;
@@ -415,6 +461,7 @@ public class MainActivity extends Activity {
     }
 
     private static String tag(Profile p) {
+        if (p.isVless()) return "VLESS";
         if (p.isAwg()) return "AmneziaWG";
         if (p.isSnell()) return "Snell v" + snellVer(p) + (p.obfs.length() > 0 ? " " + p.obfs : "");
         return p.isTls() ? "SSH + TLS" : "SSH";
@@ -433,8 +480,8 @@ public class MainActivity extends Activity {
     }
 
     private void editProfile(final Profile original) {
-        if (original != null && original.isAwg()) {
-            Toast.makeText(this, R.string.awg_import_only, Toast.LENGTH_LONG).show();
+        if (original != null && (original.isAwg() || original.isVless())) {
+            Toast.makeText(this, original.isVless() ? R.string.vless_import_only : R.string.awg_import_only, Toast.LENGTH_LONG).show();
             return;
         }
         final Profile p = original == null ? new Profile() : original;
@@ -811,7 +858,7 @@ public class MainActivity extends Activity {
 
     private void confirmImport(final List<Profile> found) {
         StringBuilder sb = new StringBuilder();
-        for (Profile p : found) sb.append("• ").append(p.name).append("  (").append(p.host).append(':').append(p.port).append(p.isAwg() ? ", AmneziaWG" : p.isSnell() ? ", Snell" : (p.isTls() ? ", TLS" : "")).append(")\n");
+        for (Profile p : found) sb.append("• ").append(p.name).append("  (").append(p.host).append(':').append(p.port).append(p.isVless() ? ", VLESS" : p.isAwg() ? ", AmneziaWG" : p.isSnell() ? ", Snell" : (p.isTls() ? ", TLS" : "")).append(")\n");
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(R.string.import_title)
                 .setMessage(getString(R.string.import_n, found.size(), sb.toString().trim()))

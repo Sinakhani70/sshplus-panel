@@ -29,6 +29,7 @@ type Profile struct {
 	DNS          []string `json:"dns,omitempty"`
 	PingTarget   string   `json:"pingTarget,omitempty"` // host:port measured through the tunnel; "off" = SSH server only
 	HostKey      string   `json:"hostKey,omitempty"`    // pinned SHA256 fingerprint (TOFU)
+	Link         string   `json:"link,omitempty"`       // vless: the vless:// share link
 	Conf         string   `json:"conf,omitempty"`       // awg: the AmneziaWG .conf text (holds the private key)
 	Address      string   `json:"address,omitempty"`    // awg: tunnel address from the .conf
 	MTU          int      `json:"mtu,omitempty"`        // awg
@@ -38,6 +39,7 @@ type Profile struct {
 
 func (p *Profile) isSnell() bool { return p.Type == "snell" }
 func (p *Profile) isAWG() bool   { return p.Type == "awg" }
+func (p *Profile) isVLESS() bool { return p.Type == "vless" }
 
 func (p *Profile) applyDefaults() {
 	if p.Type == "" {

@@ -22,6 +22,7 @@ import (
 	"github.com/lxn/walk"
 
 	"ckclient/awg"
+	"ckclient/vless"
 	"github.com/lxn/win"
 	"golang.org/x/sys/windows"
 )
@@ -131,6 +132,7 @@ type flatButton struct {
 func newFlatButton(parent walk.Container, text string, bg, fg walk.Color, fnt *walk.Font, onClick func()) *flatButton {
 	b := &flatButton{text: text, bg: bg, fg: fg, enabled: true, onClick: onClick, fnt: fnt}
 	cw, _ := walk.NewCustomWidgetPixels(parent, 0, b.paint)
+	cw.SetPaintMode(walk.PaintBuffered) // no white erase flash, double buffered
 	b.CustomWidget = cw
 	cw.SetCursor(walk.CursorHand())
 	cw.MouseDown().Attach(func(x, y int, btn walk.MouseButton) {
@@ -158,40 +160,54 @@ func (b *flatButton) set(text string, bg, fg walk.Color) {
 
 func (b *flatButton) paint(c *walk.Canvas, _ walk.Rectangle) error {
 	r := b.ClientBoundsPixels()
-	c.FillRectanglePixels(brush(cBG), r)
-	bg := b.bg
-	if b.down {
-		bg = walk.RGB(uint8(max(int(bg.R())-25, 0)), uint8(max(int(bg.G())-25, 0)), uint8(max(int(bg.B())-25, 0)))
-	}
+	backdropFill(c, b.CustomWidget, r)
 	fg := b.fg
 	if !b.enabled {
 		fg = cMuted
 	}
 	rad := r.Height / 3
-	c.FillRoundedRectanglePixels(brush(bg), r, walk.Size{Width: rad, Height: rad})
+	body := r
+	if b.down { // pressed: a pixel smaller
+		body = walk.Rectangle{X: r.X + 1, Y: r.Y + 1, Width: r.Width - 2, Height: r.Height - 2}
+	}
+	var pill *walk.Bitmap
+	switch b.bg {
+	case cPrim:
+		pill = pillBitmap(body.Width, body.Height, cPrim, walk.RGB(0x8b, 0x5c, 0xf6))
+	case cErr:
+		pill = pillBitmap(body.Width, body.Height, cErr, walk.RGB(0xec, 0x48, 0x99))
+	}
+	if pill != nil && b.enabled {
+		c.DrawBitmapWithOpacityPixels(pill, body, 255)
+	} else if b.bg == cPrim || b.bg == cErr { // disabled primary
+		c.FillRoundedRectanglePixels(brush(walk.RGB(0x1f, 0x29, 0x37)), body, walk.Size{Width: rad, Height: rad})
+	} else {
+		drawGlassTint(c, body, rad, cyanTint)
+	}
 	if b.left {
 		tr := walk.Rectangle{X: r.X + 14, Y: r.Y, Width: r.Width - 14, Height: r.Height}
 		return c.DrawTextPixels(b.text, b.fnt, fg, tr, walk.TextLeft|walk.TextVCenter|walk.TextSingleLine)
 	}
-	return c.DrawTextPixels(b.text, b.fnt, fg, r,
-		walk.TextCenter|walk.TextVCenter|walk.TextSingleLine)
+	return c.DrawTextPixels(b.text, b.fnt, fg, r, walk.TextCenter|walk.TextVCenter|walk.TextSingleLine)
 }
 
 // ---------------------------------------------------------------- main window
 
 type gui struct {
-	app   *App
-	mw    *walk.MainWindow
-	hero  *walk.CustomWidget
-	conn  *flatButton
-	cmb   *walk.ComboBox
-	lb    *walk.ListBox
-	pages []*walk.Composite
-	nav   []*flatButton
-	cur   int
-	dash  *dashboard
-	logs  *walk.TextEdit
-	ni    *walk.NotifyIcon
+	app    *App
+	mw     *walk.MainWindow
+	hero   *walk.CustomWidget
+	conn   *flatButton
+	cmb    *walk.ComboBox
+	pv     *profilesView
+	pvConn *flatButton
+	bd     backdropState
+	pages  []*walk.Composite
+	navw   *navBar
+	cur    int
+	dash   *dashboard
+	logs   *walk.TextEdit
+	ni     *walk.NotifyIcon
 
 	logo     *walk.Bitmap
 	snap     Snapshot
@@ -210,6 +226,7 @@ func runUI(app *App, connect string) {
 	}
 
 	g := &gui{app: app}
+	theGUI = g
 	if err := g.build(); err != nil {
 		walk.MsgBox(nil, appName, "UI error: "+err.Error(), walk.MsgBoxIconError)
 		return
@@ -261,6 +278,7 @@ func (g *gui) build() error {
 	// ---- layout: sidebar (navigation) + pages, in the style of Clash Verge
 	shell, _ := walk.NewComposite(mw)
 	shell.SetBackground(brush(cBG))
+	g.bdReg(shell)
 	sl := walk.NewHBoxLayout()
 	sl.SetMargins(walk.Margins{})
 	sl.SetSpacing(0)
@@ -268,6 +286,7 @@ func (g *gui) build() error {
 
 	side, _ := walk.NewComposite(shell)
 	side.SetBackground(brush(cBG))
+	g.bdReg(side)
 	sdl := walk.NewVBoxLayout()
 	sdl.SetMargins(walk.Margins{HNear: 10, VNear: 14, HFar: 6, VFar: 10})
 	sdl.SetSpacing(6)
@@ -276,6 +295,7 @@ func (g *gui) build() error {
 
 	content, _ := walk.NewComposite(shell)
 	content.SetBackground(brush(cBG))
+	g.bdReg(content)
 	cl := walk.NewVBoxLayout()
 	cl.SetMargins(walk.Margins{})
 	cl.SetSpacing(0)
@@ -284,6 +304,7 @@ func (g *gui) build() error {
 	newPage := func() *walk.Composite {
 		p, _ := walk.NewComposite(content)
 		p.SetBackground(brush(cBG))
+		g.bdReg(p)
 		pl := walk.NewVBoxLayout()
 		pl.SetMargins(walk.Margins{HNear: 8, VNear: 0, HFar: 16, VFar: 14})
 		pl.SetSpacing(10)
@@ -292,31 +313,27 @@ func (g *gui) build() error {
 		return p
 	}
 	pageHome, pageDash, pageProfiles, pageUnlock, pageLogs, pageSettings := newPage(), newPage(), newPage(), newPage(), newPage(), newPage()
-	brand, _ := walk.NewCustomWidgetPixels(side, 0, func(c *walk.Canvas, _ walk.Rectangle) error {
+	var brand *walk.CustomWidget
+	brand, _ = walk.NewCustomWidgetPixels(side, 0, func(c *walk.Canvas, _ walk.Rectangle) error {
 		dpi := g.mw.DPI()
 		px := func(v int) int { return v * dpi / 96 }
 		r := walk.Rectangle{X: 0, Y: 0, Width: px(134), Height: px(44)}
-		c.FillRectanglePixels(brush(cBG), r)
+		backdropFill(c, brand, r)
 		if g.logo != nil {
 			c.DrawBitmapWithOpacityPixels(g.logo, walk.Rectangle{X: px(8), Y: px(6), Width: px(32), Height: px(32)}, 255)
 		}
 		return c.DrawTextPixels(appName, font(11, walk.FontBold), cText,
 			walk.Rectangle{X: px(48), Y: 0, Width: px(86), Height: px(44)}, walk.TextLeft|walk.TextVCenter|walk.TextSingleLine)
 	})
+	brand.SetPaintMode(walk.PaintBuffered)
 	brand.SetMinMaxSize(walk.Size{Height: 44}, walk.Size{Height: 44})
-	navFont := font(10, walk.FontBold)
-	for i, t := range []string{"\u2302   Home", "\u25a6   Dashboard", "\u21c4   Profiles", "\u2605   Unlock", "\u2630   Logs", "\u2699   Settings"} {
-		i := i
-		fb := newFlatButton(side, t, cBG, cMuted, navFont, func() { g.showPage(i) })
-		fb.left = true
-		fb.SetMinMaxSize(walk.Size{Height: 40}, walk.Size{Height: 40})
-		g.nav = append(g.nav, fb)
-	}
+	g.navw = newNavBar(side, g, []string{"\u2302   Home", "\u25a6   Dashboard", "\u21c4   Profiles", "\u2605   Unlock", "\u2630   Logs", "\u2699   Settings"}, func(i int) { g.showPage(i) })
 	walk.NewVSpacer(side)
 
 	// ---- Home: status card, connect button, quick profile switch
 	g.hero, _ = walk.NewCustomWidgetPixels(pageHome, 0, g.paintHero)
-	g.hero.SetMinMaxSize(walk.Size{Width: 440, Height: 250}, walk.Size{Width: 440, Height: 250})
+	g.hero.SetPaintMode(walk.PaintBuffered) // no white erase flash, double buffered
+	g.hero.SetMinMaxSize(walk.Size{Width: 380, Height: 250}, walk.Size{Height: 250})
 	g.conn = newFlatButton(pageHome, "Connect", cPrim, cPrimDk, font(12, walk.FontBold), g.toggle)
 	g.conn.SetMinMaxSize(walk.Size{Height: 50}, walk.Size{Height: 50})
 	hl, _ := walk.NewLabel(pageHome)
@@ -327,8 +344,8 @@ func (g *gui) build() error {
 	g.cmb.SetFont(font(10, 0))
 	darkControl(g.cmb, "DarkMode_CFD")
 	g.cmb.CurrentIndexChanged().Attach(func() {
-		if i := g.cmb.CurrentIndex(); i >= 0 && g.lb != nil && g.lb.CurrentIndex() != i {
-			g.lb.SetCurrentIndex(i)
+		if g.pv != nil {
+			g.pv.sync()
 		}
 	})
 	walk.NewVSpacer(pageHome)
@@ -337,12 +354,15 @@ func (g *gui) build() error {
 	g.dash = newDashboard(g)
 	dsh := g.dash
 	dsh.trafficW, _ = walk.NewCustomWidgetPixels(pageDash, 0, dsh.paintTraffic)
-	dsh.trafficW.SetMinMaxSize(walk.Size{Width: 440, Height: 212}, walk.Size{Width: 440, Height: 212})
+	dsh.trafficW.SetPaintMode(walk.PaintBuffered) // no white erase flash, double buffered
+	dsh.trafficW.SetMinMaxSize(walk.Size{Width: 380, Height: 212}, walk.Size{Height: 212})
 	dsh.ipW, _ = walk.NewCustomWidgetPixels(pageDash, 0, dsh.paintIP)
-	dsh.ipW.SetMinMaxSize(walk.Size{Width: 440, Height: 156}, walk.Size{Width: 440, Height: 156})
+	dsh.ipW.SetPaintMode(walk.PaintBuffered) // no white erase flash, double buffered
+	dsh.ipW.SetMinMaxSize(walk.Size{Width: 380, Height: 156}, walk.Size{Height: 156})
 	dsh.ipW.MouseDown().Attach(dsh.ipMouse)
 	dsh.siteW, _ = walk.NewCustomWidgetPixels(pageDash, 0, dsh.paintSites)
-	dsh.siteW.SetMinMaxSize(walk.Size{Width: 440, Height: 118}, walk.Size{Width: 440, Height: 118})
+	dsh.siteW.SetPaintMode(walk.PaintBuffered) // no white erase flash, double buffered
+	dsh.siteW.SetMinMaxSize(walk.Size{Width: 380, Height: 118}, walk.Size{Height: 118})
 	walk.NewVSpacer(pageDash) // content stays compact at the top
 	dsh.siteW.MouseDown().Attach(dsh.siteMouse)
 
@@ -354,43 +374,58 @@ func (g *gui) build() error {
 	ua := newFlatButton(pageUnlock, "Test all", cPrim, cPrimDk, font(9, walk.FontBold), dsh.testAllUnlock)
 	ua.SetMinMaxSize(walk.Size{Height: 32}, walk.Size{Height: 32})
 	dsh.unlockW, _ = walk.NewCustomWidgetPixels(pageUnlock, 0, dsh.paintUnlock)
-	dsh.unlockW.SetMinMaxSize(walk.Size{Width: 440, Height: 300}, walk.Size{Width: 440, Height: 300})
+	dsh.unlockW.SetPaintMode(walk.PaintBuffered) // no white erase flash, double buffered
+	dsh.unlockW.SetMinMaxSize(walk.Size{Width: 380, Height: 300}, walk.Size{Height: 300})
 	walk.NewVSpacer(pageUnlock)
 	dsh.unlockW.MouseDown().Attach(dsh.unlockMouse)
 
-	// ---- Profiles: list (SSH / Snell tags) + actions
-	g.lb, _ = walk.NewListBox(pageProfiles)
-	g.lb.SetFont(font(10, 0))
-	g.lb.SetBackground(brush(cInput))
-	darkControl(g.lb, "DarkMode_Explorer")
-	g.lb.CurrentIndexChanged().Attach(func() {
-		if i := g.lb.CurrentIndex(); i >= 0 && g.cmb.CurrentIndex() != i {
-			g.cmb.SetCurrentIndex(i)
-		}
-	})
-	g.lb.ItemActivated().Attach(func() { g.edit(g.selected()) })
-	row, _ := walk.NewComposite(pageProfiles)
-	row.SetBackground(brush(cBG))
-	rl := walk.NewHBoxLayout()
-	rl.SetMargins(walk.Margins{})
-	rl.SetSpacing(8)
-	row.SetLayout(rl)
+	// ---- Profiles: cover-flow of the profiles, toolbar above, actions below
 	small := font(9, walk.FontBold)
-	for _, b := range []struct {
+	toolbar := func(parent walk.Container, spacerFirst bool, items []struct {
 		t  string
 		bg walk.Color
 		fg walk.Color
+		w  int
 		fn func()
-	}{
-		{"Import", cCard, cPrim, g.importClipboard},
-		{"File...", cCard, cPrim, g.importFile},
-		{"New", cCard, cText, func() { g.edit(nil) }},
-		{"Edit", cCard, cText, func() { g.edit(g.selected()) }},
-		{"Delete", cCard, cErr, g.deleteSelected},
-	} {
-		fb := newFlatButton(row, b.t, b.bg, b.fg, small, b.fn)
-		fb.SetMinMaxSize(walk.Size{Width: 64, Height: 30}, walk.Size{Width: 64, Height: 30})
+	}) (bs []*flatButton) {
+		row, _ := walk.NewComposite(parent)
+		row.SetBackground(brush(cBG))
+		g.bdReg(row)
+		rl := walk.NewHBoxLayout()
+		rl.SetMargins(walk.Margins{})
+		rl.SetSpacing(8)
+		row.SetLayout(rl)
+		row.SetMinMaxSize(walk.Size{Height: 36}, walk.Size{Height: 36})
+		if spacerFirst {
+			walk.NewHSpacer(row)
+		}
+		for _, b := range items {
+			fb := newFlatButton(row, b.t, b.bg, b.fg, small, b.fn)
+			fb.SetMinMaxSize(walk.Size{Width: b.w, Height: 32}, walk.Size{Width: b.w, Height: 32})
+			bs = append(bs, fb)
+		}
+		walk.NewHSpacer(row)
+		return bs
 	}
+	type btn = struct {
+		t  string
+		bg walk.Color
+		fg walk.Color
+		w  int
+		fn func()
+	}
+	toolbar(pageProfiles, false, []btn{
+		{"Import", cPrim, cPrimDk, 84, g.importClipboard},
+		{"File...", cCard, cPrim, 76, g.importFile},
+		{"New", cCard, cText, 64, func() { g.edit(nil) }},
+	})
+	g.pv = newProfilesView(pageProfiles, g)
+	pvBtns := toolbar(g.pv.right, true, []btn{
+		{"Connect", cPrim, cPrimDk, 96, g.toggle},
+		{"Edit", cCard, cText, 72, func() { g.edit(g.selected()) }},
+		{"Delete", cCard, cErr, 72, g.deleteSelected},
+	})
+	g.pvConn = pvBtns[0]
 	g.reloadProfiles("")
 
 	// ---- Logs
@@ -402,6 +437,7 @@ func (g *gui) build() error {
 	darkControl(g.logs, "DarkMode_Explorer")
 	lrow, _ := walk.NewComposite(pageLogs)
 	lrow.SetBackground(brush(cBG))
+	g.bdReg(lrow)
 	lrl := walk.NewHBoxLayout()
 	lrl.SetMargins(walk.Margins{})
 	lrl.SetSpacing(8)
@@ -437,11 +473,11 @@ func (g *gui) build() error {
 	walk.NewVSpacer(pageSettings)
 	g.showPage(0)
 
-	mw.SetMinMaxSize(walk.Size{Width: 646, Height: 580}, walk.Size{Width: 646, Height: 580})
+	mw.SetMinMaxSize(walk.Size{Width: 640, Height: 560}, walk.Size{})
 	mw.SetSize(walk.Size{Width: 646, Height: 580})
 	hw := mw.Handle()
 	st := win.GetWindowLong(hw, win.GWL_STYLE)
-	win.SetWindowLong(hw, win.GWL_STYLE, st&^win.WS_MAXIMIZEBOX&^win.WS_THICKFRAME)
+	win.SetWindowLong(hw, win.GWL_STYLE, st|win.WS_MAXIMIZEBOX|win.WS_THICKFRAME)
 	darkTitleBar(mw)
 
 	// close = hide to tray while connected, otherwise quit
@@ -473,6 +509,8 @@ func (g *gui) build() error {
 	}
 
 	mw.Show()
+	g.refreshBackdrop()
+	mw.SizeChanged().Attach(g.scheduleBackdrop)
 	g.refresh()
 	return nil
 }
@@ -486,6 +524,9 @@ func (g *gui) selected() *Profile {
 }
 
 func (g *gui) reloadProfiles(sel string) {
+	if g.pv != nil {
+		defer g.pv.invalidate()
+	}
 	g.profiles = g.app.store.List()
 	names := make([]string, len(g.profiles))
 	idx := 0
@@ -496,13 +537,10 @@ func (g *gui) reloadProfiles(sel string) {
 		}
 	}
 	g.cmb.SetModel(names)
-	if g.lb != nil {
-		g.lb.SetModel(names)
-	}
 	if len(names) > 0 {
 		g.cmb.SetCurrentIndex(idx)
-		if g.lb != nil {
-			g.lb.SetCurrentIndex(idx)
+		if g.pv != nil {
+			g.pv.sync()
 		}
 	}
 }
@@ -513,12 +551,8 @@ func (g *gui) showPage(i int) {
 	for k, p := range g.pages {
 		p.SetVisible(k == i)
 	}
-	for k, b := range g.nav {
-		if k == i {
-			b.set(b.text, cCard, cPrim)
-		} else {
-			b.set(b.text, cBG, cMuted)
-		}
+	if g.navw != nil {
+		g.navw.setSel(i)
 	}
 }
 
@@ -583,6 +617,11 @@ func (g *gui) importText(text string) {
 // profileTag is the short protocol label shown next to a profile's name.
 func profileTag(p *Profile) string {
 	switch {
+	case p.isVLESS():
+		if l, err := vless.ParseLink(p.Link); err == nil {
+			return l.Tag()
+		}
+		return "VLESS"
 	case p.isAWG():
 		if c, err := awg.Parse(p.Conf); err == nil {
 			return "AmneziaWG " + c.Version()
@@ -643,7 +682,18 @@ func (g *gui) refresh() {
 		g.conn.set("Connect", cPrim, cPrimDk)
 	}
 	g.conn.enabled = s.State != "connecting"
+	if g.pvConn != nil {
+		if s.State == "connected" || s.State == "connecting" {
+			g.pvConn.set("Disconnect", cErr, walk.RGB(255, 255, 255))
+		} else {
+			g.pvConn.set("Connect", cPrim, cPrimDk)
+		}
+		g.pvConn.enabled = s.State != "connecting"
+	}
 	g.hero.Invalidate()
+	if g.cur == 2 && g.pv != nil {
+		g.pv.invalidate()
+	}
 	g.dash.tick(s)
 	if len(s.Logs) != g.logCount {
 		g.logCount = len(s.Logs)
@@ -678,7 +728,7 @@ func (g *gui) paintHero(c *walk.Canvas, _ walk.Rectangle) error {
 	r := g.hero.ClientBoundsPixels()
 	dpi := c.DPI()
 	px := func(v int) int { return v * dpi / 96 }
-	c.FillRectanglePixels(brush(cBG), r)
+	backdropFill(c, g.hero, r)
 
 	// logo + title
 	lg := walk.Rectangle{X: px(16), Y: px(16), Width: px(52), Height: px(52)}
@@ -692,9 +742,7 @@ func (g *gui) paintHero(c *walk.Canvas, _ walk.Rectangle) error {
 
 	// status card
 	card := walk.Rectangle{X: px(16), Y: px(84), Width: r.Width - px(32), Height: px(152)}
-	c.FillRoundedRectanglePixels(brush(cBorder), card, walk.Size{Width: px(16), Height: px(16)})
-	inner := walk.Rectangle{X: card.X + 1, Y: card.Y + 1, Width: card.Width - 2, Height: card.Height - 2}
-	c.FillRoundedRectanglePixels(brush(cCard), inner, walk.Size{Width: px(15), Height: px(15)})
+	drawGlassTint(c, card, px(16), 0x8b5cf6)
 
 	col := cMuted
 	switch g.snap.State {
@@ -768,6 +816,10 @@ func (g *gui) paintHero(c *walk.Canvas, _ walk.Rectangle) error {
 // ---------------------------------------------------------------- profile editor
 
 func (g *gui) edit(p *Profile) {
+	if p != nil && p.isVLESS() {
+		walk.MsgBox(g.mw, appName, "VLESS accounts come from their link. To change one, delete it and import the new vless:// link (Import from the clipboard).", walk.MsgBoxIconInformation)
+		return
+	}
 	if p != nil && p.isAWG() {
 		walk.MsgBox(g.mw, appName, "AmneziaWG profiles come from the panel's .conf file. To change one, delete it and import the new file (Profiles > File... or Import from the clipboard).", walk.MsgBoxIconInformation)
 		return

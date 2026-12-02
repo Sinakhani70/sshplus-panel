@@ -1,6 +1,7 @@
 package main
 
 import (
+	"ckclient/vless"
 	"errors"
 	"fmt"
 	"sync"
@@ -72,7 +73,21 @@ func (a *App) connect(name string) error {
 		return nil
 	}
 	var t Outbound
-	if p.isSnell() {
+	if p.isVLESS() {
+		a.logf("connecting to the VLESS server %s:%d (mode %s)", p.Host, p.Port, p.Mode)
+		if l, err := vless.ParseLink(p.Link); err == nil {
+			a.logf("%s", l.Describe())
+		}
+		vo, err := newVlessOutbound(p)
+		if err != nil {
+			return err
+		}
+		if err := vo.Start(); err != nil {
+			return err
+		}
+		t = vo
+		a.logf("VLESS server reachable")
+	} else if p.isSnell() {
 		a.logf("connecting to the Snell server %s:%d (obfs %q, mode %s)", p.Host, p.Port, p.Obfs, p.Mode)
 		t = newSnellOutbound(p, a.logf)
 		if err := t.Start(); err != nil {

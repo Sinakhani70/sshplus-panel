@@ -16,6 +16,7 @@ import (
 
 	"ckclient/awg"
 	"ckclient/snell"
+	"ckclient/vless"
 )
 
 // ImportText turns text copied from the CK.VPN panel into profiles and returns
@@ -79,6 +80,17 @@ func awgProfile(conf string) (*profile, error) {
 	return p, nil
 }
 
+// vlessProfile builds a profile from a vless:// share link.
+func vlessProfile(link string) (*profile, error) {
+	l, err := vless.ParseLink(link)
+	if err != nil {
+		return nil, err
+	}
+	p := &profile{Type: "vless", Name: l.Name, Host: l.Server, Port: l.Port, Link: link}
+	p.applyDefaults()
+	return p, nil
+}
+
 func snellProfile(sp snell.Proxy) *profile {
 	p := &profile{Type: "snell", Name: sp.Name, Host: sp.Host, Port: sp.Port, PSK: sp.PSK, Obfs: sp.Obfs, ObfsHost: sp.ObfsHost, SnellVersion: sp.Version}
 	p.applyDefaults()
@@ -102,13 +114,24 @@ func parseLinks(text string) ([]*profile, error) {
 			out = append(out, snellProfile(sp))
 		}
 	}
-	if !strings.Contains(text, "ssh://") && len(out) == 0 {
-		if dec, ok := decodeB64(text); ok && strings.Contains(dec, "ssh://") {
+	if !strings.Contains(text, "ssh://") && !strings.Contains(text, "vless://") && len(out) == 0 {
+		if dec, ok := decodeB64(text); ok && (strings.Contains(dec, "ssh://") || strings.Contains(dec, "vless://")) {
 			text = dec
 		}
 	}
 	var firstErr error
 	for _, line := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' || r == ' ' || r == '\t' }) {
+		if vless.IsLink(line) {
+			p, err := vlessProfile(line)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			out = append(out, p)
+			continue
+		}
 		if !strings.HasPrefix(line, "ssh://") {
 			continue
 		}
@@ -125,7 +148,7 @@ func parseLinks(text string) ([]*profile, error) {
 		if firstErr != nil {
 			return nil, firstErr
 		}
-		return nil, errors.New("no ssh:// link, Snell line or Snell YAML found - copy the account link (or the Snell line) from the panel, or open a .yaml file")
+		return nil, errors.New("no ssh:// or vless:// link, Snell line or Snell YAML found - copy the account link (or the Snell line) from the panel, or open a .yaml file")
 	}
 	return out, nil
 }

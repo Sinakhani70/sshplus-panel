@@ -1,11 +1,17 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"net"
 	"net/netip"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"ckclient/snell"
+	"ckclient/vless"
 )
 
 // Outbound is where the traffic of the app goes: an SSH tunnel (UDP via UDPGW)
@@ -64,3 +70,150 @@ func (s *snellOutbound) OpenUDP(dst netip.AddrPort) (UDPFlow, error) {
 	}
 	return f, nil
 }
+
+// ---- VLESS ----
+
+type vlessOutbound struct {
+	c        *vless.Client
+	addr     string
+	up, down atomic.Int64
+	ping     atomic.Int64
+	link     atomic.Bool
+	done     chan struct{}
+}
+
+type vlessCount struct {
+	net.Conn
+	o *vlessOutbound
+}
+
+func (c *vlessCount) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	c.o.down.Add(int64(n))
+	return n, err
+}
+
+func (c *vlessCount) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	c.o.up.Add(int64(n))
+	return n, err
+}
+
+func newVlessOutbound(p *Profile) (*vlessOutbound, error) {
+	l, err := vless.ParseLink(p.Link)
+	if err != nil {
+		return nil, err
+	}
+	c, err := vless.New(l.Map, p.dialAddr)
+	if err != nil {
+		return nil, err
+	}
+	o := &vlessOutbound{c: c, addr: c.Addr(), done: make(chan struct{})}
+	o.ping.Store(-1)
+	return o, nil
+}
+
+// Start checks that the server's port answers and starts the latency measurement (TCP connect time
+// to the server, like a ping to it).
+func (o *vlessOutbound) Start() error {
+	ms, err := o.rtt(8 * time.Second)
+	if err != nil {
+		return fmt.Errorf("cannot reach the VLESS server %s: %v", o.addr, err)
+	}
+	// a real handshake (REALITY / TLS / the VLESS header) so a wrong key shows up now, not on the first page
+	hctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	hc, herr := o.c.DialTCP(hctx, "1.1.1.1:80")
+	cancel()
+	if herr != nil && (strings.Contains(herr.Error(), "REALITY") || strings.Contains(herr.Error(), "certificate") || strings.Contains(herr.Error(), "x509")) {
+		return errors.New(vless.Explain(herr))
+	}
+	if hc != nil {
+		hc.Close()
+	}
+	o.ping.Store(ms)
+	o.link.Store(true)
+	go func() {
+		t := time.NewTicker(3 * time.Second)
+		defer t.Stop()
+		fails := 0
+		for {
+			select {
+			case <-o.done:
+				return
+			case <-t.C:
+				if ms, err := o.rtt(5 * time.Second); err == nil {
+					fails = 0
+					o.ping.Store(ms)
+					o.link.Store(true)
+				} else if fails++; fails >= 3 {
+					o.ping.Store(-1)
+					o.link.Store(false)
+				}
+			}
+		}
+	}()
+	return nil
+}
+
+func (o *vlessOutbound) rtt(timeout time.Duration) (int64, error) {
+	start := time.Now()
+	c, err := net.DialTimeout("tcp", o.addr, timeout)
+	if err != nil {
+		return -1, err
+	}
+	c.Close()
+	return max(time.Since(start).Milliseconds(), 1), nil
+}
+
+func (o *vlessOutbound) Stop() {
+	select {
+	case <-o.done:
+	default:
+		close(o.done)
+	}
+	o.c.Close()
+	o.link.Store(false)
+}
+
+func (o *vlessOutbound) DialTCP(hp string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c, err := o.c.DialTCP(ctx, hp)
+	if err != nil {
+		return nil, err
+	}
+	return &vlessCount{Conn: c, o: o}, nil
+}
+
+type vlessFlow struct {
+	f *vless.Flow
+	o *vlessOutbound
+}
+
+func (v *vlessFlow) Send(b []byte) error {
+	v.o.up.Add(int64(len(b)))
+	return v.f.Send(b)
+}
+
+func (v *vlessFlow) Recv(t time.Duration) ([]byte, error) {
+	b, err := v.f.Recv(t)
+	v.o.down.Add(int64(len(b)))
+	return b, err
+}
+
+func (v *vlessFlow) Close() { v.f.Close() }
+
+func (o *vlessOutbound) OpenUDP(dst netip.AddrPort) (UDPFlow, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	f, err := o.c.OpenUDP(ctx, dst)
+	if err != nil {
+		return nil, err
+	}
+	return &vlessFlow{f: f, o: o}, nil
+}
+
+func (o *vlessOutbound) UDPEnabled() bool         { return o.c.UDPSupported() }
+func (o *vlessOutbound) Counters() (int64, int64) { return o.up.Load(), o.down.Load() }
+func (o *vlessOutbound) PingMs() int64            { return o.ping.Load() }
+func (o *vlessOutbound) Connected() bool          { return o.link.Load() }

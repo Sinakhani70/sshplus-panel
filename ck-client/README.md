@@ -81,3 +81,11 @@ The panel's **AmneziaWG** tab hands out a `.conf` file per account. CK Client im
 Windows: VPN mode (own adapter and routes, server pinned to the real gateway, DNS forced through the tunnel). Android: the same engine behind the VPN service. On Android the dashboard tests (IP information, website tests, unlock, ping) run through a small user-space stack of the engine on the tunnel address (source ports 61000-65000; the engine process itself is outside the VPN). `RandomTrailers`, `DisableCookies`, `J1-J3` and `Itime` are ignored (the engine does not implement them; the panel never writes them).
 
 Verified: two real engines over loopback UDP (our parser on the client side) complete a handshake and carry TCP with 1.x, 2.0 and 3.1 parameters; the Android packet path is tested with a user-space server. **Not verified:** a real panel server (kernel module `amneziawg`), the Windows adapter/routes, and the Android VPN interface.
+
+## VLESS
+
+Paste a `vless://` share link (3x-ui, Xray, v2rayN format) with **Import** (clipboard) - one per line or a base64 list. CK Client runs it on the mihomo outbound, so all common variants work: **TCP, TLS, REALITY, XTLS Vision (`flow=xtls-rprx-vision`), WebSocket, HTTPUpgrade, gRPC, HTTP/2, XHTTP**, UDP with XUDP, VLESS encryption. Unsupported: `type=kcp/quic`, TCP with `headerType=http` (the link is refused with a message).
+
+Windows: VPN or proxy mode like the other types. Android: the same engine behind the VPN service. Ping = TCP connect time to the server.
+
+Verified: link parsing for every transport (mihomo accepts each resulting node) and the client against a wire-format VLESS server over plain TCP and TLS, in the engine as well. **Not verified:** REALITY, Vision, WebSocket, gRPC, H2 and XHTTP against a real Xray server, and the Windows/Android runtime. The binaries grow by about 15 MB per platform because of the mihomo outbound code.
