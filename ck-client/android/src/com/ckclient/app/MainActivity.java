@@ -30,6 +30,8 @@ import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
+    private static final int Color_PINK = android.graphics.Color.parseColor("#EC4899");
+    private static final int Color_VIOLET = android.graphics.Color.parseColor("#8B5CF6");
     private static final int REQ_VPN = 1;
     private static final int REQ_FILE = 2;
 
@@ -90,7 +92,7 @@ public class MainActivity extends Activity {
     private void buildUi() {
         int pad = Ui.dp(this, 16);
         ScrollView sv = new ScrollView(this);
-        sv.setBackground(Ui.pageBackground());
+        sv.setBackground(Ui.pageBackground(this));
         sv.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -287,7 +289,7 @@ public class MainActivity extends Activity {
     private LinearLayout card() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(Ui.glass(this, 18));
+        c.setBackground(Ui.glass(this, 18, android.graphics.Color.parseColor("#8B5CF6")));
         c.setElevation(Ui.dp(this, 4));
         int p = Ui.dp(this, 16);
         c.setPadding(p, p, p, p);
@@ -369,7 +371,7 @@ public class MainActivity extends Activity {
         }
 
         connectBtn.setText(active ? R.string.disconnect : R.string.connect);
-        connectBtn.setBackground(Ui.rounded(this, active ? Ui.ERROR : Ui.PRIMARY, 0, 14));
+        connectBtn.setBackground(active ? Ui.gradient(this, Ui.ERROR, Color_PINK, 14) : Ui.gradient(this, Ui.PRIMARY, Color_VIOLET, 14));
         connectBtn.setTextColor(active ? Color_WHITE : Ui.ON_PRIMARY);
         spinner.setEnabled(!active);
 

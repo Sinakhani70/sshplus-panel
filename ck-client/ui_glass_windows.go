@@ -14,7 +14,7 @@ import (
 // a bright 1 px top edge and a fading border; cached per size (steps of 8 px, at most 24 bitmaps,
 // the oldest is disposed) so a resized window cannot leak GDI objects.
 
-type glassKey [3]int
+type glassKey [4]int // width, height, radius, tint (0xRRGGBB)
 
 var (
 	glassMu    sync.Mutex
@@ -22,14 +22,14 @@ var (
 	glassOrder []glassKey
 )
 
-func glassBitmap(w, h, rad int) *walk.Bitmap {
-	k := glassKey{(w + 7) / 8 * 8, (h + 7) / 8 * 8, rad}
+func glassBitmap(w, h, rad int, tint int) *walk.Bitmap {
+	k := glassKey{(w + 7) / 8 * 8, (h + 7) / 8 * 8, rad, tint}
 	glassMu.Lock()
 	defer glassMu.Unlock()
 	if bm, ok := glassCache[k]; ok {
 		return bm
 	}
-	bm, err := walk.NewBitmapFromImageForDPI(renderGlass(k[0], k[1], rad), 96)
+	bm, err := walk.NewBitmapFromImageForDPI(renderGlass(k[0], k[1], rad, tint), 96)
 	if err != nil {
 		return nil
 	}
@@ -45,8 +45,6 @@ func glassBitmap(w, h, rad int) *walk.Bitmap {
 	}
 	return bm
 }
-
-func lerp(a, b, t float64) float64 { return a + (b-a)*t }
 
 // roundedCoverage is the anti-aliased coverage (0..1) of pixel (x, y) in a w x h rounded rectangle.
 func roundedCoverage(x, y, w, h, r int) float64 {
@@ -69,7 +67,8 @@ func roundedCoverage(x, y, w, h, r int) float64 {
 	return math.Max(0, math.Min(1, fr-d+0.5))
 }
 
-func renderGlass(w, h, rad int) image.Image {
+func renderGlass(w, h, rad int, tint int) image.Image {
+	tr, tg, tb := float64(tint>>16&255), float64(tint>>8&255), float64(tint&255)
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
 	for y := 0; y < h; y++ {
 		ty := float64(y) / float64(h)
@@ -81,9 +80,11 @@ func renderGlass(w, h, rad int) image.Image {
 			tx := float64(x) / float64(w)
 			// body: slate blue at the top, deep navy at the bottom, a cyan glow from the top left
 			glow := math.Max(0, 1-(tx*0.9+ty*1.6)) * 0.55
-			r := lerp(33, 14, ty) + 6*glow
-			g := lerp(45, 21, ty) + 22*glow
-			b := lerp(68, 37, ty) + 26*glow
+			r := lerp(33, 14, ty)
+			g := lerp(45, 21, ty)
+			b := lerp(68, 37, ty)
+			gl := math.Min(1, glow*1.15)
+			r, g, b = lerp(r, tr, gl*0.30), lerp(g, tg, gl*0.30), lerp(b, tb, gl*0.30)
 			// border ring: bright at the top, faint at the bottom
 			edge := math.Min(float64(x), math.Min(float64(y), math.Min(float64(w-1-x), float64(h-1-y))))
 			if edge < 1.2 {
@@ -98,9 +99,17 @@ func renderGlass(w, h, rad int) image.Image {
 	return img
 }
 
-// drawGlass paints one glass card.
-func drawGlass(c *walk.Canvas, r walk.Rectangle, rad int) {
-	if bm := glassBitmap(r.Width, r.Height, rad); bm != nil {
+var cyanTint = 0x06b6d4
+
+// drawGlass paints one glass card with the default cyan glow.
+func drawGlass(c *walk.Canvas, r walk.Rectangle, rad int) { drawGlassTint(c, r, rad, cyanTint) }
+
+// tintOf packs a colour for glassBitmap.
+func tintOf(col walk.Color) int { return int(col.R())<<16 | int(col.G())<<8 | int(col.B()) }
+
+// drawGlassTint paints one glass card whose top-left glow has the given colour.
+func drawGlassTint(c *walk.Canvas, r walk.Rectangle, rad int, tint int) {
+	if bm := glassBitmap(r.Width, r.Height, rad, tint); bm != nil {
 		c.DrawImageStretchedPixels(bm, r)
 		return
 	}
@@ -194,7 +203,7 @@ func (n *navBar) setSel(i int) {
 
 func (n *navBar) paint(c *walk.Canvas, _ walk.Rectangle) error {
 	r := n.ClientBoundsPixels()
-	c.FillRectanglePixels(brush(cBG), r)
+	backdropFill(c, n.CustomWidget, r)
 	dpi := n.dpi()
 	px := func(v int) int { return v * dpi / 96 }
 	n.mu.Lock()
@@ -221,3 +230,60 @@ func (n *navBar) paint(c *walk.Canvas, _ walk.Rectangle) error {
 }
 
 func (n *navBar) targetLocked(sel int) int { return sel * (navItemH + navGap) * n.dpi() / 96 }
+
+// ---- gradient pills (primary buttons): left to right colour, a bright top edge, rounded, cached
+
+type pillKey struct {
+	w, h int
+	a, b int
+}
+
+var (
+	pillMu    sync.Mutex
+	pillCache = map[pillKey]*walk.Bitmap{}
+	pillOrder []pillKey
+)
+
+func pillBitmap(w, h int, a, b walk.Color) *walk.Bitmap {
+	k := pillKey{w, h, tintOf(a), tintOf(b)}
+	pillMu.Lock()
+	defer pillMu.Unlock()
+	if bm, ok := pillCache[k]; ok {
+		return bm
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	rad := h / 3
+	for y := 0; y < h; y++ {
+		ty := float64(y) / float64(h)
+		for x := 0; x < w; x++ {
+			cov := roundedCoverage(x, y, w, h, rad)
+			if cov <= 0 {
+				continue
+			}
+			t := float64(x) / float64(w)
+			r, g, bl := lerp(float64(a.R()), float64(b.R()), t), lerp(float64(a.G()), float64(b.G()), t), lerp(float64(a.B()), float64(b.B()), t)
+			sh := 0.18 * (1 - ty*2) // lighter on top, darker at the bottom
+			if sh > 0 {
+				r, g, bl = lerp(r, 255, sh), lerp(g, 255, sh), lerp(bl, 255, sh)
+			} else {
+				r, g, bl = lerp(r, 0, -sh*0.6), lerp(g, 0, -sh*0.6), lerp(bl, 0, -sh*0.6)
+			}
+			img.SetNRGBA(x, y, color.NRGBA{uint8(r), uint8(g), uint8(bl), uint8(255 * cov)})
+		}
+	}
+	bm, err := walk.NewBitmapFromImageForDPI(img, 96)
+	if err != nil {
+		return nil
+	}
+	pillCache[k] = bm
+	pillOrder = append(pillOrder, k)
+	if len(pillOrder) > 24 {
+		old := pillOrder[0]
+		pillOrder = pillOrder[1:]
+		if o := pillCache[old]; o != nil {
+			o.Dispose()
+		}
+		delete(pillCache, old)
+	}
+	return bm
+}

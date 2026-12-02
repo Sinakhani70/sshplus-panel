@@ -163,8 +163,8 @@ func (c *cover) face(p *Profile, w, h int, ping int64, active bool, state string
 	px := func(v int) int { return v * c.dpi() / 96 }
 	rect := walk.Rectangle{X: 0, Y: 0, Width: w, Height: h}
 	cv.FillRectanglePixels(brush(cBG), rect)
-	drawGlass(cv, rect, px(18))
 	col, glyph := protoColor(p)
+	drawGlassTint(cv, rect, px(18), tintOf(col))
 	// protocol badge
 	tag := profileTag(p)
 	tw := px(8*len(tag)) + px(18)
@@ -251,7 +251,7 @@ func (c *cover) bitmap(p *Profile, w, h, variant int, active bool, ping int64, s
 
 func (c *cover) paint(cv *walk.Canvas, _ walk.Rectangle) error {
 	r := c.ClientBoundsPixels()
-	cv.FillRectanglePixels(brush(cBG), r)
+	backdropFill(cv, c.CustomWidget, r)
 	profs := c.g.profiles
 	if len(profs) == 0 {
 		cv.DrawTextPixels("No profiles yet.\nImport a link, a .conf or a Snell line with the buttons above.", font(10, 0), cMuted, r, walk.TextCenter|walk.TextVCenter|walk.TextWordbreak)

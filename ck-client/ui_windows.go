@@ -159,23 +159,35 @@ func (b *flatButton) set(text string, bg, fg walk.Color) {
 
 func (b *flatButton) paint(c *walk.Canvas, _ walk.Rectangle) error {
 	r := b.ClientBoundsPixels()
-	c.FillRectanglePixels(brush(cBG), r)
-	bg := b.bg
-	if b.down {
-		bg = walk.RGB(uint8(max(int(bg.R())-25, 0)), uint8(max(int(bg.G())-25, 0)), uint8(max(int(bg.B())-25, 0)))
-	}
+	backdropFill(c, b.CustomWidget, r)
 	fg := b.fg
 	if !b.enabled {
 		fg = cMuted
 	}
 	rad := r.Height / 3
-	c.FillRoundedRectanglePixels(brush(bg), r, walk.Size{Width: rad, Height: rad})
+	body := r
+	if b.down { // pressed: a pixel smaller
+		body = walk.Rectangle{X: r.X + 1, Y: r.Y + 1, Width: r.Width - 2, Height: r.Height - 2}
+	}
+	var pill *walk.Bitmap
+	switch b.bg {
+	case cPrim:
+		pill = pillBitmap(body.Width, body.Height, cPrim, walk.RGB(0x8b, 0x5c, 0xf6))
+	case cErr:
+		pill = pillBitmap(body.Width, body.Height, cErr, walk.RGB(0xec, 0x48, 0x99))
+	}
+	if pill != nil && b.enabled {
+		c.DrawBitmapWithOpacityPixels(pill, body, 255)
+	} else if b.bg == cPrim || b.bg == cErr { // disabled primary
+		c.FillRoundedRectanglePixels(brush(walk.RGB(0x1f, 0x29, 0x37)), body, walk.Size{Width: rad, Height: rad})
+	} else {
+		drawGlassTint(c, body, rad, cyanTint)
+	}
 	if b.left {
 		tr := walk.Rectangle{X: r.X + 14, Y: r.Y, Width: r.Width - 14, Height: r.Height}
 		return c.DrawTextPixels(b.text, b.fnt, fg, tr, walk.TextLeft|walk.TextVCenter|walk.TextSingleLine)
 	}
-	return c.DrawTextPixels(b.text, b.fnt, fg, r,
-		walk.TextCenter|walk.TextVCenter|walk.TextSingleLine)
+	return c.DrawTextPixels(b.text, b.fnt, fg, r, walk.TextCenter|walk.TextVCenter|walk.TextSingleLine)
 }
 
 // ---------------------------------------------------------------- main window
@@ -187,6 +199,7 @@ type gui struct {
 	conn  *flatButton
 	cmb   *walk.ComboBox
 	cover *cover
+	bd    backdropState
 	pages []*walk.Composite
 	navw  *navBar
 	cur   int
@@ -211,6 +224,7 @@ func runUI(app *App, connect string) {
 	}
 
 	g := &gui{app: app}
+	theGUI = g
 	if err := g.build(); err != nil {
 		walk.MsgBox(nil, appName, "UI error: "+err.Error(), walk.MsgBoxIconError)
 		return
@@ -262,6 +276,7 @@ func (g *gui) build() error {
 	// ---- layout: sidebar (navigation) + pages, in the style of Clash Verge
 	shell, _ := walk.NewComposite(mw)
 	shell.SetBackground(brush(cBG))
+	g.bdReg(shell)
 	sl := walk.NewHBoxLayout()
 	sl.SetMargins(walk.Margins{})
 	sl.SetSpacing(0)
@@ -269,6 +284,7 @@ func (g *gui) build() error {
 
 	side, _ := walk.NewComposite(shell)
 	side.SetBackground(brush(cBG))
+	g.bdReg(side)
 	sdl := walk.NewVBoxLayout()
 	sdl.SetMargins(walk.Margins{HNear: 10, VNear: 14, HFar: 6, VFar: 10})
 	sdl.SetSpacing(6)
@@ -277,6 +293,7 @@ func (g *gui) build() error {
 
 	content, _ := walk.NewComposite(shell)
 	content.SetBackground(brush(cBG))
+	g.bdReg(content)
 	cl := walk.NewVBoxLayout()
 	cl.SetMargins(walk.Margins{})
 	cl.SetSpacing(0)
@@ -285,6 +302,7 @@ func (g *gui) build() error {
 	newPage := func() *walk.Composite {
 		p, _ := walk.NewComposite(content)
 		p.SetBackground(brush(cBG))
+		g.bdReg(p)
 		pl := walk.NewVBoxLayout()
 		pl.SetMargins(walk.Margins{HNear: 8, VNear: 0, HFar: 16, VFar: 14})
 		pl.SetSpacing(10)
@@ -293,11 +311,12 @@ func (g *gui) build() error {
 		return p
 	}
 	pageHome, pageDash, pageProfiles, pageUnlock, pageLogs, pageSettings := newPage(), newPage(), newPage(), newPage(), newPage(), newPage()
-	brand, _ := walk.NewCustomWidgetPixels(side, 0, func(c *walk.Canvas, _ walk.Rectangle) error {
+	var brand *walk.CustomWidget
+	brand, _ = walk.NewCustomWidgetPixels(side, 0, func(c *walk.Canvas, _ walk.Rectangle) error {
 		dpi := g.mw.DPI()
 		px := func(v int) int { return v * dpi / 96 }
 		r := walk.Rectangle{X: 0, Y: 0, Width: px(134), Height: px(44)}
-		c.FillRectanglePixels(brush(cBG), r)
+		backdropFill(c, brand, r)
 		if g.logo != nil {
 			c.DrawBitmapWithOpacityPixels(g.logo, walk.Rectangle{X: px(8), Y: px(6), Width: px(32), Height: px(32)}, 255)
 		}
@@ -363,6 +382,7 @@ func (g *gui) build() error {
 	}) {
 		row, _ := walk.NewComposite(parent)
 		row.SetBackground(brush(cBG))
+		g.bdReg(row)
 		rl := walk.NewHBoxLayout()
 		rl.SetMargins(walk.Margins{})
 		rl.SetSpacing(8)
@@ -414,6 +434,7 @@ func (g *gui) build() error {
 	darkControl(g.logs, "DarkMode_Explorer")
 	lrow, _ := walk.NewComposite(pageLogs)
 	lrow.SetBackground(brush(cBG))
+	g.bdReg(lrow)
 	lrl := walk.NewHBoxLayout()
 	lrl.SetMargins(walk.Margins{})
 	lrl.SetSpacing(8)
@@ -485,6 +506,8 @@ func (g *gui) build() error {
 	}
 
 	mw.Show()
+	g.refreshBackdrop()
+	mw.SizeChanged().Attach(g.scheduleBackdrop)
 	g.refresh()
 	return nil
 }
@@ -694,7 +717,7 @@ func (g *gui) paintHero(c *walk.Canvas, _ walk.Rectangle) error {
 	r := g.hero.ClientBoundsPixels()
 	dpi := c.DPI()
 	px := func(v int) int { return v * dpi / 96 }
-	c.FillRectanglePixels(brush(cBG), r)
+	backdropFill(c, g.hero, r)
 
 	// logo + title
 	lg := walk.Rectangle{X: px(16), Y: px(16), Width: px(52), Height: px(52)}
@@ -708,7 +731,7 @@ func (g *gui) paintHero(c *walk.Canvas, _ walk.Rectangle) error {
 
 	// status card
 	card := walk.Rectangle{X: px(16), Y: px(84), Width: r.Width - px(32), Height: px(152)}
-	drawGlass(c, card, px(16))
+	drawGlassTint(c, card, px(16), 0x8b5cf6)
 
 	col := cMuted
 	switch g.snap.State {

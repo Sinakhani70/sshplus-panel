@@ -2,6 +2,7 @@ package com.ckclient.app;
 
 import android.app.Activity;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.view.Gravity;
@@ -119,6 +120,7 @@ final class Dashboard {
         TextView note = Ui.text(a, a.getString(R.string.d_unlock_note), 11, Ui.MUTED, false);
         u.addView(note, wrap(0, 0, 10));
         TextView uAll = Ui.button(a, a.getString(R.string.d_test_all), Ui.PRIMARY, Ui.ON_PRIMARY, 13);
+        uAll.setBackground(Ui.gradient(a, Ui.PRIMARY, Color.parseColor("#8B5CF6"), 14));
         uAll.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { for (int i = 0; i < UNLOCK.length; i++) testUnlock(i); }
         });
@@ -132,7 +134,7 @@ final class Dashboard {
             final int idx = i;
             LinearLayout tile = new LinearLayout(a);
             tile.setOrientation(LinearLayout.VERTICAL);
-            tile.setBackground(Ui.glass(a, 14));
+            tile.setBackground(Ui.glass(a, 14, new int[]{0x06B6D4, 0x8B5CF6, 0xEC4899}[idx % 3]));
             tile.setPadding(Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12));
             tile.addView(Ui.text(a, UNLOCK[i], 13, Ui.TEXT, true));
             unlockState[i] = Ui.text(a, a.getString(R.string.d_tap), 12, Ui.MUTED, true);
@@ -313,7 +315,7 @@ final class Dashboard {
 
     private ScrollView page() {
         ScrollView sv = new ScrollView(a);
-        sv.setBackground(Ui.pageBackground());
+        sv.setBackground(Ui.pageBackground(a));
         sv.setFillViewport(true);
         LinearLayout root = new LinearLayout(a);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -324,10 +326,13 @@ final class Dashboard {
     }
 
     /** A card with a title row (optional action at the right); returns the card to fill. */
+    private int cardTint = 0;
+
     private LinearLayout card(LinearLayout parent, String title, TextView action) {
         LinearLayout c = new LinearLayout(a);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(Ui.glass(a, 18));
+        int[] tints = {0x06B6D4, 0x8B5CF6, 0xEC4899};
+        c.setBackground(Ui.glass(a, 18, tints[cardTint++ % 3]));
         c.setElevation(Ui.dp(a, 4));
         int p = Ui.dp(a, 16);
         c.setPadding(p, p, p, p);
