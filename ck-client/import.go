@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"ckclient/awg"
 	"ckclient/snell"
 )
 
@@ -40,6 +42,32 @@ func ImportFromText(text string) ([]*Profile, error) {
 }
 
 // ParseLinks parses ssh:// links (plain text, or a base64 blob containing them).
+// awgProfile builds a profile from the text of a .conf file.
+func awgProfile(conf string) (*Profile, error) {
+	c, err := awg.Parse(conf)
+	if err != nil {
+		return nil, fmt.Errorf("AmneziaWG configuration: %w", err)
+	}
+	_, port, _ := net.SplitHostPort(c.Endpoint)
+	pn, _ := strconv.Atoi(port)
+	name := c.Name
+	if name == "" {
+		name = "AWG-" + c.Host()
+	}
+	p := &Profile{Type: "awg", Name: name, Host: c.Host(), Port: pn, Conf: conf, MTU: c.MTU, Mode: "vpn"}
+	for _, a := range c.Addresses {
+		if a.Addr().Is4() {
+			p.Address = a.String()
+			break
+		}
+	}
+	for _, d := range c.DNS {
+		p.DNS = append(p.DNS, d.String())
+	}
+	p.applyDefaults()
+	return p, nil
+}
+
 func snellProfile(sp snell.Proxy) *Profile {
 	p := &Profile{Type: "snell", Name: sp.Name, Host: sp.Host, Port: sp.Port, PSK: sp.PSK, Obfs: sp.Obfs, ObfsHost: sp.ObfsHost, SnellVersion: sp.Version}
 	p.applyDefaults()
@@ -49,6 +77,13 @@ func snellProfile(sp snell.Proxy) *Profile {
 // ParseLinks understands ssh:// links (plain text or base64) and Surge-style Snell lines
 // ("CK-Snell = snell, host, port, psk=..., version=5, obfs=tls").
 func ParseLinks(text string) ([]*Profile, error) {
+	if awg.LooksLikeConf(text) { // an AmneziaWG / WireGuard .conf file
+		p, err := awgProfile(text)
+		if err != nil {
+			return nil, err
+		}
+		return []*Profile{p}, nil
+	}
 	text = strings.TrimSpace(text)
 	var out []*Profile
 	if sps, err := snell.Parse(text); err == nil {

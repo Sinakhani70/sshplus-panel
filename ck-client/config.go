@@ -29,11 +29,15 @@ type Profile struct {
 	DNS          []string `json:"dns,omitempty"`
 	PingTarget   string   `json:"pingTarget,omitempty"` // host:port measured through the tunnel; "off" = SSH server only
 	HostKey      string   `json:"hostKey,omitempty"`    // pinned SHA256 fingerprint (TOFU)
+	Conf         string   `json:"conf,omitempty"`       // awg: the AmneziaWG .conf text (holds the private key)
+	Address      string   `json:"address,omitempty"`    // awg: tunnel address from the .conf
+	MTU          int      `json:"mtu,omitempty"`        // awg
 
 	dialAddr string // resolved IP of Host, set when connecting (not saved)
 }
 
 func (p *Profile) isSnell() bool { return p.Type == "snell" }
+func (p *Profile) isAWG() bool   { return p.Type == "awg" }
 
 func (p *Profile) applyDefaults() {
 	if p.Type == "" {
