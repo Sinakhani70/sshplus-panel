@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -54,16 +55,44 @@ func (c *Client) Start() error {
 	default:
 		c.log("Snell v%d: TCP only (no UDP in this version; DNS goes over TCP)", v)
 	}
-	target := c.probeTarget()
-	if _, err := c.measure(target, 15*time.Second); err != nil {
+	// The server only answers a request after it has connected to the requested destination, so a
+	// destination its network cannot reach looks exactly like a dead server (silence, no error).
+	// Try the configured target first, then the server's own address, which it can always reach.
+	targets := []string{c.probeTarget()}
+	if self := net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port)); self != targets[0] {
+		targets = append(targets, self)
+	}
+	var lastErr error
+	answered := false
+	for i, target := range targets {
+		_, err := c.measure(target, probeTimeout)
 		var se *ServerError
-		if errors.As(err, &se) {
+		switch {
+		case err == nil:
+			answered = true
+		case errors.As(err, &se):
 			// the server answered with an error for the probe target: the PSK and obfs are right
-			c.log("Snell server reachable (it refused the probe target: %s)", se.Msg)
-		} else {
+			c.log("Snell server reachable (it refused the probe target %s: %s)", target, se.Msg)
+			answered = true
+		case errors.Is(err, context.DeadlineExceeded) || isTimeout(err):
+			lastErr = err
+			c.log("Snell: no answer for the probe target %s within %v (the server may not be able to reach it)", target, probeTimeout)
+			continue
+		default:
 			c.cancel()
-			return fmt.Errorf("%s", explain(err))
+			return fmt.Errorf("%s", explain(err)) // closed / refused / wrong secret: report at once
 		}
+		if answered {
+			if i > 0 {
+				c.log("Snell: the server works, but cannot reach %s; latency is measured to the server itself (%s)", targets[0], target)
+				c.pingTarget = target
+			}
+			break
+		}
+	}
+	if !answered {
+		c.cancel()
+		return fmt.Errorf("%s", explain(lastErr))
 	}
 	c.link.Store(true)
 	if c.pingTarget != "" && c.pingTarget != "off" {
@@ -189,4 +218,12 @@ func explain(err error) string {
 		return "the Snell server closed the connection - the PSK, obfs or version does not match the server"
 	}
 	return "the Snell server did not accept the connection (" + msg + ") - check address, port, PSK and obfs"
+}
+
+// probeTimeout bounds one start-up probe (a variable so tests can shorten it).
+var probeTimeout = 8 * time.Second
+
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
