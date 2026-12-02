@@ -4,7 +4,7 @@ name: CK Client release
 # always points at the newest build), so they need not live in the git history.
 #  - With the repository secrets CK_KEYSTORE_B64 (the Android signing key, base64) and CK_KEYPASS the
 #    apps are built here from ck-client/ and published.
-#  - Without them the binaries committed under ck-client/dist/ are published as they are.
+#  - Without them nothing can be built and the job fails (the binaries are not kept in git).
 
 on:
   workflow_dispatch:
@@ -49,6 +49,8 @@ jobs:
           printf '%s' "$KS_PASS" > ck-client/android/signing/ck.pass
           ck-client/build.sh
           ck-client/android/build.sh
+          echo "== signing certificate of the APK built here"
+          apksigner verify --print-certs ck-client/dist/CK-Client.apk | grep -i "SHA-256"
 
       - name: Publish
         run: |

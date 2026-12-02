@@ -2,7 +2,7 @@
 
 Native Android app (plain Java, no libraries) + the shared Go engine. Works with the CK.VPN panel: SSH + BadVPN UDPGW, SSH over TLS/SNI, full-device VPN through Android's `VpnService`.
 
-**APK (universal, Android 5.0+ / API 21, arm64-v8a · armeabi-v7a · x86_64):** `../dist/CK-Client.apk`
+**APK (universal, Android 5.0+ / API 21, arm64-v8a · armeabi-v7a · x86_64):** [CK-Client.apk on the release](https://github.com/Sinakhani70/sshplus-panel/releases/download/ck-client-latest/CK-Client.apk) (built by `.github/workflows/ck-client-release.yml`)
 
 ## How it works
 ```
