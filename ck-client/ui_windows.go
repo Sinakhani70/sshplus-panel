@@ -178,21 +178,18 @@ func (b *flatButton) paint(c *walk.Canvas, _ walk.Rectangle) error {
 // ---------------------------------------------------------------- main window
 
 type gui struct {
-	app              *App
-	mw               *walk.MainWindow
-	hero             *walk.CustomWidget
-	conn             *flatButton
-	cmb              *walk.ComboBox
-	lb               *walk.ListBox
-	pages            []*walk.Composite
-	nav              []*flatButton
-	speed            *walk.Label
-	cur              int
-	dash             *dashboard
-	lastUp, lastDown int64
-	lastAt           time.Time
-	logs             *walk.TextEdit
-	ni               *walk.NotifyIcon
+	app   *App
+	mw    *walk.MainWindow
+	hero  *walk.CustomWidget
+	conn  *flatButton
+	cmb   *walk.ComboBox
+	lb    *walk.ListBox
+	pages []*walk.Composite
+	nav   []*flatButton
+	cur   int
+	dash  *dashboard
+	logs  *walk.TextEdit
+	ni    *walk.NotifyIcon
 
 	logo     *walk.Bitmap
 	snap     Snapshot
@@ -314,10 +311,6 @@ func (g *gui) build() error {
 		g.nav = append(g.nav, fb)
 	}
 	walk.NewVSpacer(side)
-	g.speed, _ = walk.NewLabel(side)
-	g.speed.SetTextColor(cMuted)
-	g.speed.SetFont(font(8, 0))
-	g.speed.SetText("\u2191 0 B/s   \u2193 0 B/s")
 
 	// ---- Home: status card, connect button, quick profile switch
 	g.hero, _ = walk.NewCustomWidgetPixels(pageHome, 0, g.paintHero)
@@ -342,14 +335,13 @@ func (g *gui) build() error {
 	g.dash = newDashboard(g)
 	dsh := g.dash
 	dsh.trafficW, _ = walk.NewCustomWidgetPixels(pageDash, 0, dsh.paintTraffic)
-	dsh.trafficW.SetMinMaxSize(walk.Size{Width: 440, Height: 212}, walk.Size{Width: 440, Height: 212})
+	dsh.trafficW.SetMinMaxSize(walk.Size{Width: 440, Height: 200}, walk.Size{Width: 440})
 	dsh.ipW, _ = walk.NewCustomWidgetPixels(pageDash, 0, dsh.paintIP)
-	dsh.ipW.SetMinMaxSize(walk.Size{Width: 440, Height: 124}, walk.Size{Width: 440, Height: 124})
+	dsh.ipW.SetMinMaxSize(walk.Size{Width: 440, Height: 156}, walk.Size{Width: 440, Height: 156})
 	dsh.ipW.MouseDown().Attach(dsh.ipMouse)
 	dsh.siteW, _ = walk.NewCustomWidgetPixels(pageDash, 0, dsh.paintSites)
-	dsh.siteW.SetMinMaxSize(walk.Size{Width: 440, Height: 118}, walk.Size{Width: 440, Height: 118})
+	dsh.siteW.SetMinMaxSize(walk.Size{Width: 440, Height: 118}, walk.Size{Width: 440})
 	dsh.siteW.MouseDown().Attach(dsh.siteMouse)
-	walk.NewVSpacer(pageDash)
 
 	// ---- Unlock: reachability of streaming / AI services through the tunnel
 	ut, _ := walk.NewLabel(pageUnlock)
@@ -359,9 +351,8 @@ func (g *gui) build() error {
 	ua := newFlatButton(pageUnlock, "Test all", cPrim, cPrimDk, font(9, walk.FontBold), dsh.testAllUnlock)
 	ua.SetMinMaxSize(walk.Size{Height: 32}, walk.Size{Height: 32})
 	dsh.unlockW, _ = walk.NewCustomWidgetPixels(pageUnlock, 0, dsh.paintUnlock)
-	dsh.unlockW.SetMinMaxSize(walk.Size{Width: 440, Height: 300}, walk.Size{Width: 440, Height: 300})
+	dsh.unlockW.SetMinMaxSize(walk.Size{Width: 440, Height: 300}, walk.Size{Width: 440})
 	dsh.unlockW.MouseDown().Attach(dsh.unlockMouse)
-	walk.NewVSpacer(pageUnlock)
 
 	// ---- Profiles: list (SSH / Snell tags) + actions
 	g.lb, _ = walk.NewListBox(pageProfiles)
@@ -645,15 +636,6 @@ func (g *gui) refresh() {
 	g.conn.enabled = s.State != "connecting"
 	g.hero.Invalidate()
 	g.dash.tick(s)
-	now := time.Now()
-	if s.State == "connected" && !g.lastAt.IsZero() && g.lastUp <= s.Up && g.lastDown <= s.Down {
-		if dt := now.Sub(g.lastAt).Seconds(); dt > 0.2 {
-			g.speed.SetText(fmt.Sprintf("\u2191 %s/s   \u2193 %s/s", fmtBytes(int64(float64(s.Up-g.lastUp)/dt)), fmtBytes(int64(float64(s.Down-g.lastDown)/dt))))
-		}
-	} else if s.State != "connected" {
-		g.speed.SetText("\u2191 0 B/s   \u2193 0 B/s")
-	}
-	g.lastUp, g.lastDown, g.lastAt = s.Up, s.Down, now
 	if len(s.Logs) != g.logCount {
 		g.logCount = len(s.Logs)
 		g.logs.SetText(strings.Join(s.Logs, "\r\n"))

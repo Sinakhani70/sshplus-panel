@@ -1,29 +1,29 @@
-package main
+// Package netinfo holds the tunnel tests of the dashboard: exit-IP information, website timing,
+// service reachability. Everything goes through a dial function (the tunnel), so the results describe
+// the server side of the connection. Shared by the Windows app and the Android engine.
+package netinfo
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/png"
 	"io"
 	"net"
 	"net/http"
-	"sync/atomic"
+	"strings"
 	"time"
 )
 
-// Everything here goes through the tunnel (the Outbound's DialTCP), so the results describe the
-// server's side of the connection, in VPN mode and in proxy mode alike.
+type DialFn func(hostport string) (net.Conn, error)
 
-// activeTCP counts the TCP flows that are open right now (shown as "Active Connections").
-var activeTCP atomic.Int64
-
-type dialFn func(hostport string) (net.Conn, error)
-
-// httpGet fetches one URL through dial. It returns the status, up to 64 KB of the body and the
+// HTTPGet fetches one URL through dial. It returns the status, up to 64 KB of the body and the
 // time until the status line arrived.
-func httpGet(dial dialFn, host, path string, useTLS bool, timeout time.Duration) (status int, body []byte, ms int64, err error) {
+func HTTPGet(dial DialFn, host, path string, useTLS bool, timeout time.Duration) (status int, body []byte, ms int64, err error) {
 	port := "80"
 	if useTLS {
 		port = "443"
@@ -60,9 +60,9 @@ type IPInfo struct {
 	Lat, Lon                                        float64
 }
 
-// fetchIPInfo asks ip-api.com (plain HTTP on purpose: its free plan has no HTTPS).
-func fetchIPInfo(dial dialFn) (IPInfo, error) {
-	st, body, _, err := httpGet(dial, "ip-api.com", "/json/?fields=status,message,country,countryCode,regionName,city,lat,lon,timezone,isp,org,as,query", false, 12*time.Second)
+// FetchIPInfo asks ip-api.com (plain HTTP on purpose: its free plan has no HTTPS).
+func FetchIPInfo(dial DialFn) (IPInfo, error) {
+	st, body, _, err := HTTPGet(dial, "ip-api.com", "/json/?fields=status,message,country,countryCode,regionName,city,lat,lon,timezone,isp,org,as,query", false, 12*time.Second)
 	if err != nil {
 		return IPInfo{}, err
 	}
@@ -82,16 +82,16 @@ func fetchIPInfo(dial dialFn) (IPInfo, error) {
 	return IPInfo{IP: r.Query, Country: r.Country, CC: r.CountryCode, Region: r.RegionName, City: r.City, TZ: r.Timezone, ISP: r.ISP, Org: r.Org, AS: r.AS, Lat: r.Lat, Lon: r.Lon}, nil
 }
 
-// siteTest times "HTTPS to host through the tunnel" until the first response byte.
-func siteTest(dial dialFn, host string) (ms int64, status int, err error) {
-	status, _, ms, err = httpGet(dial, host, "/", true, 12*time.Second)
+// SiteTest times "HTTPS to host through the tunnel" until the first response byte.
+func SiteTest(dial DialFn, host string) (ms int64, status int, err error) {
+	status, _, ms, err = HTTPGet(dial, host, "/", true, 12*time.Second)
 	return
 }
 
 // UnlockService is one streaming / AI service of the unlock page.
 type UnlockService struct{ Name, Host, Path string }
 
-var unlockServices = []UnlockService{
+var UnlockServices = []UnlockService{
 	{"ChatGPT", "chatgpt.com", "/"},
 	{"Claude", "claude.ai", "/"},
 	{"Gemini", "gemini.google.com", "/app"},
@@ -110,18 +110,18 @@ type UnlockResult struct {
 	Ms    int64
 }
 
-// checkUnlock is a REACHABILITY check through the tunnel: can the service's front page be fetched
+// CheckUnlock is a REACHABILITY check through the tunnel: can the service's front page be fetched
 // (HTTP 2xx/3xx), is it refused (403/451, typical for a blocked country or address) or did the
 // request fail. It does not decide whether a catalogue or a feature is available in the region.
-func checkUnlock(dial dialFn, s UnlockService) UnlockResult {
-	st, _, ms, err := httpGet(dial, s.Host, s.Path, true, 15*time.Second)
+func CheckUnlock(dial DialFn, s UnlockService) UnlockResult {
+	st, _, ms, err := HTTPGet(dial, s.Host, s.Path, true, 15*time.Second)
 	if err != nil {
 		return UnlockResult{State: "failed", Note: err.Error()}
 	}
-	return UnlockResult{State: classifyStatus(st), Note: fmt.Sprintf("HTTP %d", st), Ms: ms}
+	return UnlockResult{State: ClassifyStatus(st), Note: fmt.Sprintf("HTTP %d", st), Ms: ms}
 }
 
-func classifyStatus(st int) string {
+func ClassifyStatus(st int) string {
 	switch {
 	case st >= 200 && st < 400:
 		return "ok"
@@ -129,4 +129,45 @@ func classifyStatus(st int) string {
 		return "blocked"
 	}
 	return "failed"
+}
+
+// FetchFlag downloads the country flag (PNG, ~2 KB) from flagcdn.com through the tunnel. Windows
+// has no flag emoji, so the picture is drawn instead; cc is the ISO 3166 code ("TR").
+func FetchFlag(dial DialFn, cc string, useTLS bool) (image.Image, error) {
+	cc = strings.ToLower(strings.TrimSpace(cc))
+	if len(cc) != 2 {
+		return nil, errors.New("no country code")
+	}
+	st, body, _, err := HTTPGet(dial, "flagcdn.com", "/w80/"+cc+".png", useTLS, 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if st != 200 {
+		return nil, fmt.Errorf("flagcdn.com answered HTTP %d", st)
+	}
+	img, _, err := image.Decode(bytes.NewReader(body))
+	return img, err
+}
+
+// SiteHosts are the hosts of the "website tests" (the only ones a site test may contact).
+var SiteHosts = []string{"www.apple.com", "github.com", "www.google.com", "www.youtube.com"}
+
+// SiteAllowed reports whether host is one of the dashboard's test hosts.
+func SiteAllowed(host string) bool {
+	for _, h := range SiteHosts {
+		if h == host {
+			return true
+		}
+	}
+	return false
+}
+
+// UnlockByName finds a service of the unlock page.
+func UnlockByName(name string) (UnlockService, bool) {
+	for _, s := range UnlockServices {
+		if s.Name == name {
+			return s, true
+		}
+	}
+	return UnlockService{}, false
 }

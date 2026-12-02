@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/lxn/walk"
+
+	"ckclient/netinfo"
 )
 
 // Dashboard (traffic, IP information, website tests) and Unlock pages. All widgets are painted by
@@ -31,13 +33,15 @@ type dashboard struct {
 	g *gui
 
 	mu     sync.Mutex
-	ip     *IPInfo
+	ip     *netinfo.IPInfo
 	ipErr  string
 	ipBusy bool
 	showIP bool
+	flag   *walk.Bitmap // drawn next to the country (Windows has no flag emoji)
+	flagCC string
 
 	sites  map[string]*siteRes
-	unlock map[string]*UnlockResult
+	unlock map[string]*netinfo.UnlockResult
 	ubusy  map[string]bool
 
 	// traffic
@@ -57,7 +61,7 @@ var dashSites = []struct{ Name, Host string }{
 }
 
 func newDashboard(g *gui) *dashboard {
-	return &dashboard{g: g, sites: map[string]*siteRes{}, unlock: map[string]*UnlockResult{}, ubusy: map[string]bool{}}
+	return &dashboard{g: g, sites: map[string]*siteRes{}, unlock: map[string]*netinfo.UnlockResult{}, ubusy: map[string]bool{}}
 }
 
 func (d *dashboard) px(v int) int { return v * d.g.mw.DPI() / 96 }
@@ -134,7 +138,8 @@ func (d *dashboard) paintTraffic(c *walk.Canvas, _ walk.Rectangle) error {
 	defer d.mu.Unlock()
 	w := r.Width
 	// 10-minute graph: peak speed per 10 s, download (cyan) behind upload (orange)
-	gx, gy, gw, gh := d.px(14), d.px(38), w-d.px(28), d.px(64)
+	gx, gy, gw := d.px(14), d.px(38), w-d.px(28)
+	gh := max(r.Height-d.px(38)-d.px(112), d.px(44)) // the graph takes the height the layout gives the card
 	c.FillRoundedRectanglePixels(brush(cInput), walk.Rectangle{X: gx, Y: gy, Width: gw, Height: gh}, walk.Size{Width: d.px(8), Height: d.px(8)})
 	peak := 1024.0
 	for i := 0; i < histBuckets; i++ {
@@ -160,7 +165,7 @@ func (d *dashboard) paintTraffic(c *walk.Canvas, _ walk.Rectangle) error {
 	runtime.ReadMemStats(&ms)
 	cell := func(i int, label, val string, col walk.Color) {
 		cx := 14 + (i%3)*140
-		cy := 112 + (i/3)*46
+		cy := (gy+gh)*96/d.g.mw.DPI() + 10 + (i/3)*46
 		d.text(c, label, 8, false, cMuted, cx, cy, 130, 16, walk.TextLeft)
 		d.text(c, val, 11, true, col, cx, cy+16, 130, 22, walk.TextLeft)
 	}
@@ -175,7 +180,7 @@ func (d *dashboard) paintTraffic(c *walk.Canvas, _ walk.Rectangle) error {
 
 // ---------------------------------------------------------------- IP information
 
-func (d *dashboard) dial() dialFn {
+func (d *dashboard) dial() netinfo.DialFn {
 	d.g.app.mu.Lock()
 	t := d.g.app.tunnel
 	d.g.app.mu.Unlock()
@@ -200,7 +205,7 @@ func (d *dashboard) refreshIP() {
 	}
 	d.ipBusy, d.ipErr = true, ""
 	d.mu.Unlock()
-	ip, err := fetchIPInfo(dial)
+	ip, err := netinfo.FetchIPInfo(dial)
 	d.mu.Lock()
 	d.ipBusy = false
 	if err != nil {
@@ -208,8 +213,30 @@ func (d *dashboard) refreshIP() {
 	} else {
 		d.ip = &ip
 	}
+	cc := ""
+	if d.ip != nil {
+		cc = d.ip.CC
+	}
 	d.mu.Unlock()
 	d.g.mw.Synchronize(func() { d.ipW.Invalidate() })
+	if cc != "" && cc != d.flagCC {
+		if img, err := netinfo.FetchFlag(dial, cc, true); err == nil {
+			d.g.mw.Synchronize(func() {
+				bm, err := walk.NewBitmapFromImageForDPI(img, 96)
+				if err != nil {
+					return
+				}
+				d.mu.Lock()
+				old := d.flag
+				d.flag, d.flagCC = bm, cc
+				d.mu.Unlock()
+				if old != nil {
+					old.Dispose()
+				}
+				d.ipW.Invalidate()
+			})
+		}
+	}
 }
 
 func (d *dashboard) paintIP(c *walk.Canvas, _ walk.Rectangle) error {
@@ -229,20 +256,28 @@ func (d *dashboard) paintIP(c *walk.Canvas, _ walk.Rectangle) error {
 		d.text(c, msg, 9, false, cMuted, 14, 44, 400, 40, walk.TextLeft)
 	default:
 		ip := d.ip
+		// flag (or the country code in a badge) + country name
+		fr := walk.Rectangle{X: d.px(14), Y: d.px(38), Width: d.px(36), Height: d.px(24)}
+		if d.flag != nil && d.flagCC == ip.CC {
+			c.DrawImageStretchedPixels(d.flag, fr)
+		} else {
+			c.FillRoundedRectanglePixels(brush(cInput), fr, walk.Size{Width: d.px(5), Height: d.px(5)})
+			c.DrawTextPixels(ip.CC, font(9, walk.FontBold), cMuted, fr, walk.TextCenter|walk.TextVCenter|walk.TextSingleLine)
+		}
+		d.text(c, ip.Country, 11, true, cText, 58, 38, 360, 24, walk.TextLeft|walk.TextVCenter)
 		addr := "••••••••••  (show)"
 		if d.showIP {
 			addr = ip.IP + "  (hide)"
 		}
 		rows := [][2]string{
 			{"IP", addr},
-			{"Country", strings.TrimSpace(ip.CC + "  " + ip.Country)},
 			{"ISP", ip.ISP},
 			{"ASN", ip.AS},
 			{"Location", strings.Trim(ip.City+", "+ip.Region, ", ")},
 			{"Timezone", ip.TZ},
 		}
 		for i, row := range rows {
-			y := 38 + i*13
+			y := 70 + i*15
 			d.text(c, row[0], 8, false, cMuted, 14, y, 70, 14, walk.TextLeft)
 			col := cText
 			if i == 0 {
@@ -262,7 +297,7 @@ func (d *dashboard) ipMouse(x, y int, b walk.MouseButton) {
 	switch {
 	case x > w-d.px(100) && y < d.px(34):
 		go d.refreshIP()
-	case y >= d.px(38) && y < d.px(52): // the address row toggles masking
+	case y >= d.px(70) && y < d.px(85): // the address row toggles masking
 		d.mu.Lock()
 		d.showIP = !d.showIP
 		d.mu.Unlock()
@@ -293,7 +328,7 @@ func (d *dashboard) testSite(host string) {
 	}
 	*r = siteRes{busy: true}
 	d.mu.Unlock()
-	ms, st, err := siteTest(dial, host)
+	ms, st, err := netinfo.SiteTest(dial, host)
 	d.mu.Lock()
 	*r = siteRes{done: true, ms: ms, status: st}
 	if err != nil {
@@ -313,8 +348,10 @@ func (d *dashboard) paintSites(c *walk.Canvas, _ walk.Rectangle) error {
 	for i, s := range dashSites {
 		x := d.px(14) + i*(tw+d.px(8))
 		y := d.px(40)
-		c.FillRoundedRectanglePixels(brush(cInput), walk.Rectangle{X: x, Y: y, Width: tw, Height: d.px(64)}, walk.Size{Width: d.px(10), Height: d.px(10)})
-		c.DrawTextPixels(s.Name, font(10, walk.FontBold), cText, walk.Rectangle{X: x, Y: y + d.px(8), Width: tw, Height: d.px(22)}, walk.TextCenter|walk.TextVCenter|walk.TextSingleLine)
+		th := max(r.Height-y-d.px(14), d.px(64))
+		mid := (th - d.px(46)) / 2
+		c.FillRoundedRectanglePixels(brush(cInput), walk.Rectangle{X: x, Y: y, Width: tw, Height: th}, walk.Size{Width: d.px(10), Height: d.px(10)})
+		c.DrawTextPixels(s.Name, font(10, walk.FontBold), cText, walk.Rectangle{X: x, Y: y + mid + d.px(2), Width: tw, Height: d.px(22)}, walk.TextCenter|walk.TextVCenter|walk.TextSingleLine)
 		label, col := "Test", cPrim
 		if res := d.sites[s.Host]; res != nil {
 			switch {
@@ -328,7 +365,7 @@ func (d *dashboard) paintSites(c *walk.Canvas, _ walk.Rectangle) error {
 				label, col = fmt.Sprintf("%d ms", res.ms), cOK
 			}
 		}
-		c.DrawTextPixels(label, font(9, walk.FontBold), col, walk.Rectangle{X: x, Y: y + d.px(34), Width: tw, Height: d.px(22)}, walk.TextCenter|walk.TextVCenter|walk.TextSingleLine)
+		c.DrawTextPixels(label, font(9, walk.FontBold), col, walk.Rectangle{X: x, Y: y + mid + d.px(30), Width: tw, Height: d.px(22)}, walk.TextCenter|walk.TextVCenter|walk.TextSingleLine)
 	}
 	return nil
 }
@@ -347,7 +384,7 @@ func (d *dashboard) siteMouse(x, y int, b walk.MouseButton) {
 	tw := (w - d.px(28) - 3*d.px(8)) / 4
 	for i, s := range dashSites {
 		x0 := d.px(14) + i*(tw+d.px(8))
-		if x >= x0 && x < x0+tw && y >= d.px(40) && y < d.px(104) {
+		if x >= x0 && x < x0+tw && y >= d.px(40) {
 			go d.testSite(s.Host)
 		}
 	}
@@ -355,7 +392,7 @@ func (d *dashboard) siteMouse(x, y int, b walk.MouseButton) {
 
 // ---------------------------------------------------------------- unlock
 
-func (d *dashboard) testUnlock(s UnlockService) {
+func (d *dashboard) testUnlock(s netinfo.UnlockService) {
 	defer recoverLog()
 	dial := d.dial()
 	d.mu.Lock()
@@ -364,14 +401,14 @@ func (d *dashboard) testUnlock(s UnlockService) {
 		return
 	}
 	if dial == nil {
-		d.unlock[s.Name] = &UnlockResult{State: "failed", Note: "connect first"}
+		d.unlock[s.Name] = &netinfo.UnlockResult{State: "failed", Note: "connect first"}
 		d.mu.Unlock()
 		d.g.mw.Synchronize(func() { d.unlockW.Invalidate() })
 		return
 	}
 	d.ubusy[s.Name] = true
 	d.mu.Unlock()
-	res := checkUnlock(dial, s)
+	res := netinfo.CheckUnlock(dial, s)
 	d.mu.Lock()
 	d.ubusy[s.Name] = false
 	d.unlock[s.Name] = &res
@@ -380,12 +417,17 @@ func (d *dashboard) testUnlock(s UnlockService) {
 }
 
 func (d *dashboard) testAllUnlock() {
-	for _, s := range unlockServices {
+	for _, s := range netinfo.UnlockServices {
 		go d.testUnlock(s)
 	}
 }
 
-const unlockRowH = 52
+const unlockRowH = 52 // minimum; rows grow to fill the page
+
+func (d *dashboard) unlockRow(h int) int {
+	n := (len(netinfo.UnlockServices) + 1) / 2
+	return max((h-(n-1)*d.px(8))/n, d.px(unlockRowH))
+}
 
 func (d *dashboard) paintUnlock(c *walk.Canvas, _ walk.Rectangle) error {
 	r := d.unlockW.ClientBoundsPixels()
@@ -393,13 +435,14 @@ func (d *dashboard) paintUnlock(c *walk.Canvas, _ walk.Rectangle) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	tw := (r.Width - d.px(8)) / 2
-	for i, s := range unlockServices {
+	for i, s := range netinfo.UnlockServices {
 		x := (i % 2) * (tw + d.px(8))
-		y := (i / 2) * d.px(unlockRowH+8)
-		box := walk.Rectangle{X: x, Y: y, Width: tw, Height: d.px(unlockRowH)}
+		rh := d.unlockRow(r.Height)
+		y := (i / 2) * (rh + d.px(8))
+		box := walk.Rectangle{X: x, Y: y, Width: tw, Height: rh}
 		c.FillRoundedRectanglePixels(brush(cBorder), box, walk.Size{Width: d.px(12), Height: d.px(12)})
-		c.FillRoundedRectanglePixels(brush(cCard), walk.Rectangle{X: x + 1, Y: y + 1, Width: tw - 2, Height: d.px(unlockRowH) - 2}, walk.Size{Width: d.px(12), Height: d.px(12)})
-		c.DrawTextPixels(s.Name, font(10, walk.FontBold), cText, walk.Rectangle{X: x + d.px(12), Y: y + d.px(6), Width: tw - d.px(24), Height: d.px(20)}, walk.TextLeft|walk.TextVCenter|walk.TextSingleLine)
+		c.FillRoundedRectanglePixels(brush(cCard), walk.Rectangle{X: x + 1, Y: y + 1, Width: tw - 2, Height: rh - 2}, walk.Size{Width: d.px(12), Height: d.px(12)})
+		c.DrawTextPixels(s.Name, font(10, walk.FontBold), cText, walk.Rectangle{X: x + d.px(12), Y: y + rh/2 - d.px(22), Width: tw - d.px(24), Height: d.px(20)}, walk.TextLeft|walk.TextVCenter|walk.TextSingleLine)
 		label, col, note := "Tap to test", cMuted, ""
 		if d.ubusy[s.Name] {
 			label, col = "Testing...", cMuted
@@ -417,8 +460,8 @@ func (d *dashboard) paintUnlock(c *walk.Canvas, _ walk.Rectangle) error {
 				note += fmt.Sprintf(" · %d ms", res.Ms)
 			}
 		}
-		c.DrawTextPixels(label, font(9, walk.FontBold), col, walk.Rectangle{X: x + d.px(12), Y: y + d.px(28), Width: tw/2 - d.px(12), Height: d.px(18)}, walk.TextLeft|walk.TextVCenter|walk.TextSingleLine)
-		c.DrawTextPixels(note, font(8, 0), cMuted, walk.Rectangle{X: x + tw/2, Y: y + d.px(28), Width: tw/2 - d.px(10), Height: d.px(18)}, walk.TextRight|walk.TextVCenter|walk.TextSingleLine|walk.TextEndEllipsis)
+		c.DrawTextPixels(label, font(9, walk.FontBold), col, walk.Rectangle{X: x + d.px(12), Y: y + rh/2 + d.px(2), Width: tw/2 - d.px(12), Height: d.px(18)}, walk.TextLeft|walk.TextVCenter|walk.TextSingleLine)
+		c.DrawTextPixels(note, font(8, 0), cMuted, walk.Rectangle{X: x + tw/2, Y: y + rh/2 + d.px(2), Width: tw/2 - d.px(10), Height: d.px(18)}, walk.TextRight|walk.TextVCenter|walk.TextSingleLine|walk.TextEndEllipsis)
 	}
 	return nil
 }
@@ -433,8 +476,8 @@ func (d *dashboard) unlockMouse(x, y int, b walk.MouseButton) {
 	if x >= tw+d.px(8) {
 		col = 1
 	}
-	row := y / d.px(unlockRowH+8)
-	if i := row*2 + col; i >= 0 && i < len(unlockServices) {
-		go d.testUnlock(unlockServices[i])
+	row := y / (d.unlockRow(d.unlockW.ClientBoundsPixels().Height) + d.px(8))
+	if i := row*2 + col; i >= 0 && i < len(netinfo.UnlockServices) {
+		go d.testUnlock(netinfo.UnlockServices[i])
 	}
 }
