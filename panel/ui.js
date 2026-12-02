@@ -420,7 +420,7 @@ async function loadSnellKeys(){
   if(cur&&free.some(k=>k.id===cur)) $("nkey").value=cur
 }
 function skVerSw(){const v=$("skVer").value, v6=v==="6"; if(v6) $("skObfs").value="off"; $("skObfs").disabled=v6; $("skMode").classList.toggle("hid",!v6); if(!v6) $("skMode").value="default";
-  $("skWarn").innerText=(+v>=4&&!v6&&$("skObfs").value!=="off")?L("⚠️ در آزمون واقعی، v5 با obfs tls حتی روی کلاینت مرجع (mihomo) وصل نشد، در حالی‌که v4/v5 بدون obfs و v3 با obfs کار کردند. برای v4/v5 فعلاً obfs را خاموش بگذار.","⚠️ In a field test v5 with obfs tls did not connect even with the reference client (mihomo), while v4/v5 without obfs and v3 with obfs worked. Keep obfs off for v4/v5 for now."):""}
+  $("skWarn").innerText=(+v>=4&&!v6&&$("skObfs").value==="tls")?L("⛔ obfs tls با Snell v4/v5 کار نمی‌کند (آزمون واقعی با کلاینت مرجع: tls ناموفق، http و بدون obfs موفق). obfs را خاموش یا http بگذار، یا برای tls از v3 استفاده کن.","⛔ obfs tls does not work with Snell v4/v5 (field test with the reference client: tls failed, http and off worked). Use obfs off or http, or v3 for tls."):""}
 async function snellKeyAdd(){
   const n=Math.min(Math.max(parseInt($("skCount").value)||1,1),20); let err="";
   for(let i=0;i<n;i++){

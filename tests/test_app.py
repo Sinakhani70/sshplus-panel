@@ -1001,23 +1001,23 @@ class SnellAccounts(unittest.TestCase):
 
     def test_keys_pool_one_key_one_account(self):
         self.assertEqual(app.snell_key_add({"obfs": "bad"})[0], 400)
-        r1 = app.snell_key_add({"obfs": "tls", "ver": "4"}); r2 = app.snell_key_add({"port": "21500"}); self.assertEqual((r1[0], r2[0]), (200, 200))
+        r1 = app.snell_key_add({"obfs": "http", "ver": "4"}); r2 = app.snell_key_add({"port": "21500"}); self.assertEqual((r1[0], r2[0]), (200, 200))
         ks = {k["id"]: k for k in app.snell_keys()}; self.assertEqual(len(ks), 2); self.assertEqual(ks["k2"]["port"], 21500)
         self.assertNotEqual(ks["k1"]["port"], ks["k2"]["port"]); self.assertEqual(app.snell_key_add({"port": "21500"})[0], 400)   # port already a key
         self.assertEqual(app.snell_key_add({"port": "80"})[0], 400)
         self.assertEqual(app.snell_acct_save({"u": "ali", "key": "k9"})[0], 400)                    # unknown key
         self.assertEqual(app.snell_acct_save({"u": "ali", "key": "k1"})[0], 200)
-        a = app.snell_accts()[0]; self.assertEqual((a["port"], a["psk"], a["obfs"], a["ver"], a["key"]), (ks["k1"]["port"], ks["k1"]["psk"], "tls", "4", "k1"))
-        self.assertIn("obfs = tls", open(app.SNELL_DIR + "/ali.conf").read())
+        a = app.snell_accts()[0]; self.assertEqual((a["port"], a["psk"], a["obfs"], a["ver"], a["key"]), (ks["k1"]["port"], ks["k1"]["psk"], "http", "4", "k1"))
+        self.assertIn("obfs = http", open(app.SNELL_DIR + "/ali.conf").read())
         self.assertEqual(app.snell_acct_save({"u": "bob", "key": "k1"})[0], 400)                    # key already used
         self.assertEqual(app.snell_key_del({"id": "k1"})[0], 400)                                   # still assigned
         self.assertEqual(app.snell_acct_del({"u": "ali"})[0], 200); self.assertEqual(len(app.snell_keys()), 2)   # the key goes back to the pool
         self.assertEqual(app.snell_acct_save({"u": "bob", "key": "k1"})[0], 200)
         self.assertEqual(app.snell_key_del({"id": "k2"})[0], 200); self.assertEqual([k["id"] for k in app.snell_keys()], ["k1"])
-        self.assertIn("version=4, obfs=tls", app.snell_acct_row(app.snell_accts()[0], "h")["line"])
+        self.assertIn("version=4, obfs=http", app.snell_acct_row(app.snell_accts()[0], "h")["line"])
 
     def test_edit_moves_to_another_key_and_expiry_options(self):
-        app.snell_key_add({}); app.snell_key_add({"obfs": "tls"})
+        app.snell_key_add({}); app.snell_key_add({"obfs": "http"})
         self.assertEqual(app.snell_acct_save({"u": "ali", "key": "k1", "d": "10"})[0], 200)
         self.assertEqual(app.snell_acct_save({"u": "bob", "key": "k2"})[0], 200)
         self.assertEqual(app.snell_acct_save({"edit": 1, "u": "ali", "key": "k2"})[0], 400)         # taken by bob
@@ -1033,10 +1033,10 @@ class SnellAccounts(unittest.TestCase):
         self.assertEqual(app.snell_acct_save({"edit": 1, "u": "ali", "d": "5"})[0], 200); self.assertGreater([x for x in app.snell_accts() if x["name"] == "ali"][0]["exp"], 0)
 
     def test_clash_file(self):
-        app.snell_key_add({"obfs": "tls", "ver": "4"}); app.snell_acct_save({"u": "ali", "key": "k1"})
+        app.snell_key_add({"obfs": "http", "ver": "4"}); app.snell_acct_save({"u": "ali", "key": "k1"})
         y, fn = app.snell_acct_file("ali", "clash", "203.0.113.5"); a = app.snell_accts()[0]
         self.assertEqual(fn, "ck-ali.yaml")
-        for want in ("type: snell", "server: 203.0.113.5", "port: %d" % a["port"], "psk: " + a["psk"], "mode: tls", "version: 4", "- MATCH,PROXY", "proxy-groups:"):
+        for want in ("type: snell", "server: 203.0.113.5", "port: %d" % a["port"], "psk: " + a["psk"], "mode: http", "version: 4", "- MATCH,PROXY", "proxy-groups:"):
             self.assertIn(want, y)
         app.snell_key_add({}); app.snell_acct_save({"u": "bob", "key": "k2"})
         y2, _ = app.snell_acct_file("bob", "clash", "203.0.113.5"); self.assertNotIn("obfs-opts", y2)
@@ -1044,9 +1044,9 @@ class SnellAccounts(unittest.TestCase):
         self.assertIn("server: SERVER_IP", app.snell_clash_yaml(a, "bad host!"))
 
     def test_every_format_and_version_override(self):
-        app.snell_key_add({"obfs": "tls", "ver": "5"}); app.snell_acct_save({"u": "ali", "key": "k1"}); a = app.snell_accts()[0]
+        app.snell_key_add({"obfs": "http", "ver": "5"}); app.snell_acct_save({"u": "ali", "key": "k1"}); a = app.snell_accts()[0]
         want = {"clash": ("ck-ali.yaml", "version: 4"), "stash": ("ck-ali-stash.yaml", "(Stash)"), "surge": ("ck-ali-surge.conf", "[Proxy Group]"),
-                "loon": ("ck-ali-loon.conf", "= Snell,203.0.113.5,%d,psk=%s,version=5,obfs-name=tls" % (a["port"], a["psk"])),
+                "loon": ("ck-ali-loon.conf", "= Snell,203.0.113.5,%d,psk=%s,version=5,obfs-name=http" % (a["port"], a["psk"])),
                 "line": ("ck-ali.txt", "CK-ali = snell, 203.0.113.5"), "text": ("ck-ali.txt", "PSK    : " + a["psk"]), "json": ("ck-ali.json", '"psk": "%s"' % a["psk"])}
         for fmt, (fn, frag) in want.items():
             t, name = app.snell_acct_file("ali", fmt, "203.0.113.5"); self.assertEqual(name, fn, fmt); self.assertIn(frag, t, fmt); self.assertIn(a["psk"], t, fmt)
@@ -1055,7 +1055,7 @@ class SnellAccounts(unittest.TestCase):
             self.assertIn(frag, app.snell_acct_file("ali", fmt, "h", "3")[0], fmt)
         self.assertIn("version: 4", app.snell_acct_file("ali", "clash", "h", "9")[0])               # an invalid override is ignored (key v5 -> Clash says 4)
         self.assertIsNone(app.snell_acct_file("ali", "xml", "h"))
-        self.assertIn("obfs=tls, obfs-host=", app.snell_acct_file("ali", "surge", "h")[0])
+        self.assertIn("obfs=http, obfs-host=", app.snell_acct_file("ali", "surge", "h")[0])
 
     def test_tcp_capture_frames_and_verdict(self):
         import struct
@@ -1225,6 +1225,12 @@ class SnellAccounts(unittest.TestCase):
         self.assertIn("only v6 clients can connect", app.snell_acct_file("ali", "text", "h")[0])
         self.assertNotIn("mode:", app.snell_acct_file("bob", "clash", "h")[0])
         self.assertTrue(any(k["mode"] == "unshaped" for k in app.snell_state("h")["keys"]))
+
+    def test_obfs_tls_is_refused_for_v4_and_v5(self):
+        # field result with the reference client against Surge's v4.1.1 / v5.0.1: tls failed, http and off worked
+        self.assertEqual(app.snell_key_add({"ver": "4", "obfs": "tls"})[0], 400); self.assertEqual(app.snell_key_add({"ver": "5", "obfs": "tls"})[0], 400)
+        self.assertEqual(app.snell_key_add({"ver": "5", "obfs": "http"})[0], 200); self.assertEqual(app.snell_key_add({"ver": "4", "obfs": "off"})[0], 200)
+        self.assertEqual(app.snell_key_add({"ver": "3", "obfs": "tls"})[0], 200)                    # v3 + tls is the verified combination
 
     def test_over_quota_or_expired(self):
         a = {"name": "x", "port": 21001, "psk": "a" * 32, "q": 1.0, "exp": 0, "lim": 1, "used": 0}

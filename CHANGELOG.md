@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.9.17 — obfs tls is refused for Snell v4/v5
+### Field result (Clash Verge Rev / mihomo, against Surge's official servers)
+- v3 + tls: works. v5 + **http**: works. v4 + **tls** and v5 + **tls**: fail (no connection) even with the reference client; v4/v5 with obfs off work. So tls obfuscation does not work with Surge's v4/v5 servers in practice (empirical; I did not find it documented, and the Surge notes could not be read here).
+### Changed
+- Creating a v4 or v5 key with **obfs tls is refused** (API and form, with the reason); http and off are accepted, v3 keeps tls. The key form shows the warning as soon as v4/v5 + tls is chosen. Keys created earlier (e.g. test2: v5 + tls) are not touched, they keep failing until recreated with http or off.
+
 ## v1.9.16 — field result with the reference client, obfs warning
 ### Field result (Clash Verge Rev / mihomo, the reference client)
 - Accounts test1 (v3 tls), test4 (v5 off), test5 (v4 off) and the others connected through the panel's keys and files; only test2 (**v5 + obfs tls**) did not. So the panel, the keys, the PSKs and Surge's v4.1.1 / v5.0.1 servers work, **CK Client's v4/v5 path is the one that stalls** (it did so with obfs off too, against the same servers), and v4/v5 with obfs tls fails even in mihomo (one data point: cause unknown, server or client).

@@ -594,6 +594,7 @@ def _snell_key_add_impl(d):
   ob=str(d.get("obfs","off")); ver=str(d.get("ver","5"))
   if ob not in SNELL_OBFS or ver not in SNELL_VERS: return 400,{"ok":0,"msg":"Invalid obfs or version"}
   if ver=="6" and ob!="off": return 400,{"ok":0,"msg":"Snell v6 has no obfs layer (it replaces it with traffic shaping): choose obfs off"}
+  if ver in ("4","5") and ob=="tls": return 400,{"ok":0,"msg":"obfs tls does not work with Snell v4/v5 (field test with the reference client against Surge's v4.1.1 and v5.0.1 servers: tls failed, http and off worked). Use obfs off or http, or Snell v3 for tls"}
   mode=str(d.get("mode","default")) if ver=="6" else "default"
   if mode not in SNELL_MODES: return 400,{"ok":0,"msg":"Invalid v6 mode (default or unshaped)"}
   if len(keys)>=200: return 400,{"ok":0,"msg":"Too many keys"}
