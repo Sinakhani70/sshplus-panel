@@ -105,7 +105,9 @@ func ParseLink(s string) (*Link, error) {
 			if m["client-fingerprint"] == nil {
 				m["client-fingerprint"] = "chrome"
 			}
-			m["reality-opts"] = map[string]any{"public-key": pbk, "short-id": get("sid")}
+			// Current Xray servers refuse a ClientHello without the X25519MLKEM768 key share as an
+			// "outdated client" and answer it with the camouflage site: REALITY authentication fails
+			m["reality-opts"] = map[string]any{"public-key": pbk, "short-id": get("sid"), "support-x25519mlkem768": true}
 		}
 	default:
 		return nil, fmt.Errorf("security %q is not supported", sec)

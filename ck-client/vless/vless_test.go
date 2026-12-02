@@ -29,7 +29,7 @@ func TestParseLinkReality(t *testing.T) {
 	m := l.Map
 	ro, _ := m["reality-opts"].(map[string]any)
 	if l.Name != "My Reality" || m["flow"] != "xtls-rprx-vision" || m["servername"] != "www.microsoft.com" || m["client-fingerprint"] != "chrome" ||
-		ro["public-key"] != "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA" || ro["short-id"] != "ab12" || m["network"] != "tcp" || m["tls"] != true {
+		ro["support-x25519mlkem768"] != true || ro["public-key"] != "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA" || ro["short-id"] != "ab12" || m["network"] != "tcp" || m["tls"] != true {
 		t.Fatalf("%+v", m)
 	}
 	if l.Tag() != "VLESS reality vision" {
