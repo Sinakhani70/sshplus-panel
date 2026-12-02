@@ -1,0 +1,63 @@
+name: CK Client release
+
+# Publishes the CK Client downloads as assets of the release "ck-client-latest" (a fixed link that
+# always points at the newest build), so they need not live in the git history.
+#  - With the repository secrets CK_KEYSTORE_B64 (the Android signing key, base64) and CK_KEYPASS the
+#    apps are built here from ck-client/ and published.
+#  - Without them the binaries committed under ck-client/dist/ are published as they are.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'claude/**']
+    paths:
+      - 'ck-client/**'
+      - '.github/workflows/ck-client-release.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ck-client-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      HAS_KEY: ${{ secrets.CK_KEYSTORE_B64 != '' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        if: env.HAS_KEY == 'true'
+        with:
+          go-version-file: ck-client/go.mod
+          cache-dependency-path: ck-client/go.sum
+
+      - name: Build the apps (signing key present)
+        if: env.HAS_KEY == 'true'
+        env:
+          KS_B64: ${{ secrets.CK_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.CK_KEYPASS }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nsis aapt apksigner zipalign dalvik-exchange default-jdk-headless
+          mkdir -p ck-client/android/signing
+          echo "$KS_B64" | base64 -d > ck-client/android/signing/ck.jks
+          printf '%s' "$KS_PASS" > ck-client/android/signing/ck.pass
+          ck-client/build.sh
+          ck-client/android/build.sh
+
+      - name: Publish
+        run: |
+          set -e
+          files="ck-client/dist/CK-Client-Setup.exe ck-client/dist/ck-client.exe ck-client/dist/CK-Client.apk"
+          for f in $files; do test -s "$f" || { echo "missing $f"; exit 1; }; done
+          gh release view ck-client-latest >/dev/null 2>&1 || gh release create ck-client-latest \
+            --title "CK Client - latest build" \
+            --notes "CK Client downloads: Windows installer (CK-Client-Setup.exe), Windows program (ck-client.exe) and Android app (CK-Client.apk). Built from ck-client/; see ck-client/README.md." \
+            --target "${GITHUB_SHA}"
+          gh release upload ck-client-latest $files --clobber
+          gh release view ck-client-latest --json assets --jq '.assets[]|[.name,.size]|@tsv'
