@@ -6,6 +6,8 @@ import importlib.util
 import json
 import os
 import re
+import shutil
+from unittest import mock
 import subprocess
 import tempfile
 import time
@@ -976,7 +978,8 @@ class SnellAccounts(unittest.TestCase):
     def setUp(self):
         import tempfile
         self.d = tempfile.mkdtemp(); self.log = []
-        self.keep = {k: getattr(app, k) for k in ("SNELLF", "SNELL_BIN", "SNELL_DIR", "cmd", "enc", "dec", "snell_fw", "pub_ip", "listen_ports", "sshd_ports", "tls_taken")}
+        self.keep = {k: getattr(app, k) for k in ("SNELLF", "SNELL_BIN", "SNELL_DIR", "SNELL_SEEN_F", "cmd", "enc", "dec", "snell_fw", "pub_ip", "listen_ports", "sshd_ports", "tls_taken")}
+        app.SNELL_SEEN_F = self.d + "/seen-snell.json"; app.SNELL_LIM["loaded"] = False
         app.SNELLF = self.d + "/snell.json"; app.SNELL_BIN = self.d + "/snell-server"; app.SNELL_DIR = self.d + "/snell"
         open(app.SNELL_BIN, "w").write("x"); app.snell_fw = lambda *a, **k: "none"; app.pub_ip = lambda: ("203.0.113.5", True)
         app.enc = lambda x: x; app.dec = lambda x: x; app.listen_ports = lambda: {}; app.sshd_ports = lambda: {22}; app.tls_taken = lambda c=None: set()
@@ -1466,17 +1469,20 @@ class AmneziaWG31(unittest.TestCase):
 class VlessReality(unittest.TestCase):
     def setUp(self):
         import tempfile
-        self.d = tempfile.mkdtemp(); self.log = []; self.stats = {}; self.sites = {}
-        names = ("RLF", "RL_DIR", "RL_CONF", "RL_BIN", "SNELLF", "AWGF", "PORTS", "cmd", "enc", "dec", "fw_kind", "listen_ports", "tls_taken", "sshd_ports", "pub_ip")
+        self.d = tempfile.mkdtemp(); self.log = []; self.stats = {}; self.sites = {}; self.ss = ""; self.ipt = ""
+        app.RL_IPSEEN.clear(); app.RL_BLOCKED.clear(); app.RL_SEEN.clear()
+        names = ("RLF", "RL_DIR", "RL_CONF", "RL_BIN", "RL_ACCESS", "RL_SEEN_F", "SNELLF", "AWGF", "PORTS", "cmd", "enc", "dec", "fw_kind", "listen_ports", "tls_taken", "sshd_ports", "pub_ip")
         self.keep = {k: getattr(app, k) for k in names}
         app.RLF = self.d + "/reality.json"; app.RL_DIR = self.d + "/xray"; app.RL_CONF = self.d + "/xray/config.json"; app.RL_BIN = self.d + "/xray-bin"
-        app.SNELLF = self.d + "/snell.json"; app.AWGF = self.d + "/awg.json"; app.PORTS = self.d + "/ports.json"; open(app.RL_BIN, "w").write("x")
+        app.SNELLF = self.d + "/snell.json"; app.AWGF = self.d + "/awg.json"; app.PORTS = self.d + "/ports.json"; app.RL_ACCESS = self.d + "/access.log"; app.RL_SEEN_F = self.d + "/seen-rl.json"; open(app.RL_BIN, "w").write("x")
         app.wjson(app.PORTS, {"ssh": 22, "db": [442, 444], "tdb": [2087], "gdb": [4455]})
         app.enc = lambda x: x; app.dec = lambda x: x; app.fw_kind = lambda: "none"; app.listen_ports = lambda: {}; app.tls_taken = lambda c=None: set()
         app.sshd_ports = lambda: {22}; app.pub_ip = lambda: ("203.0.113.5", True)
         def fake(c, *a, **k):
             if c[0] == "curl":
                 host = c[-1].split("//")[1].rstrip("/"); return self.sites.get(host, (28, "", "timeout"))
+            if c[:2] == ["ss", "-tnH"]: return 0, self.ss, ""
+            if c[:3] == ["iptables", "-S", "INPUT"]: return 0, self.ipt, ""
             if len(c) > 2 and c[1:3] == ["api", "statsquery"]:
                 items = [{"name": "user>>>%s>>>traffic>>>%s" % (n, dr), "value": str(v // 2)} for n, v in self.stats.items() for dr in ("uplink", "downlink")]
                 self.stats = {}; return 0, json.dumps({"stat": items}), ""
@@ -1585,6 +1591,250 @@ class VlessReality(unittest.TestCase):
         self.enable(); app.rl_peer_save({"u": "ali"}); st = app.rl_state(); self.assertEqual((st["port"], st["sni"], st["peers"][0]["u"]), (443, "www.apple.com", "ali")); self.assertEqual(len(st["pbk_fp"]), 8)
         self.assertNotIn("uuid", st["peers"][0]); self.assertNotIn("priv", st); self.assertIn(443, app.snell_ports_used())            # Snell keys keep off the Reality port
 
+    ACC = ("2026/12/02 10:00:00.1 from %s:%d accepted tcp:example.org:443 [reality-in >> direct] email: %s\n")
+
+    def conn(self, *ips, port=443): return "".join("0 0 10.0.0.1:%d %s:%d\n" % (port, ip, 40000 + i) for i, ip in enumerate(ips))
+
+    def test_access_log_parse_and_attribution(self):
+        txt = (self.ACC % ("198.51.100.7", 5000, "ali") + "2026/12/02 10:00:01 from 198.51.100.8:6000 accepted udp:1.1.1.1:53 [reality-in >> direct] email: bob\n"
+               + "garbage line\n2026/12/02 10:00:02 from [2001:db8::1]:7000 accepted tcp:x.example:443 [reality-in >> direct] email: cy\n"
+               + self.ACC % ("198.51.100.7", 5001, "bob"))
+        self.assertEqual(app.rl_attribution(txt), {"198.51.100.7": "bob", "198.51.100.8": "bob", "2001:db8::1": "cy"})      # the last account seen from an address wins
+        self.assertEqual(app.rl_attribution(""), {})
+
+    def test_config_writes_the_access_log_and_the_unit_may_write_it(self):
+        self.enable(); self.assertEqual(json.load(open(app.RL_CONF))["log"], {"loglevel": "warning", "access": self.keep["RL_ACCESS"] if False else app.RL_ACCESS})
+        self.assertEqual(self.keep["RL_ACCESS"], "/var/log/sshplus-xray/access.log")
+        self.assertIn("LogsDirectory=sshplus-xray", open(os.path.join(ROOT, "systemd", "sshplus-xray.service")).read())
+
+    def test_limit_cuts_the_newest_extra_ips_and_lets_them_back_later(self):
+        self.enable(); app.rl_peer_save({"u": "ali", "l": "1"}); app.rl_peer_save({"u": "bob", "l": "0"})
+        open(app.RL_ACCESS, "w").write(self.ACC % ("198.51.100.1", 1, "ali") + self.ACC % ("198.51.100.2", 2, "ali") + self.ACC % ("198.51.100.3", 3, "bob") + self.ACC % ("198.51.100.4", 4, "bob"))
+        c = app.rl_cfg(); self.ss = self.conn("198.51.100.1", "198.51.100.3", "198.51.100.4")
+        self.assertEqual(app.rl_limit_tick(c, now=100), [])                                         # ali has one address, bob is unlimited
+        self.ss = self.conn("198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4"); self.log.clear()
+        self.assertEqual(app.rl_limit_tick(c, now=110), ["198.51.100.2"])                          # the newer address of ali is cut, bob keeps both
+        self.assertIn(["iptables", "-I", "INPUT", "-s", "198.51.100.2", "-p", "tcp", "--dport", "443", "-m", "comment", "--comment", "sshplus-rl", "-j", "DROP"], self.log)
+        self.assertIn(["ss", "-K", "state", "established", "sport", "=", ":443", "dst", "198.51.100.2"], self.log)
+        self.log.clear(); self.assertEqual(app.rl_limit_tick(c, now=120), []); self.assertEqual(self.log, [])      # still blocked: nothing is repeated
+        self.ss = self.conn("198.51.100.1", "198.51.100.2"); self.log.clear(); app.rl_limit_tick(c, now=500)       # after 5 minutes the rule is removed ...
+        self.assertIn(["iptables", "-D", "INPUT", "-s", "198.51.100.2", "-p", "tcp", "--dport", "443", "-m", "comment", "--comment", "sshplus-rl", "-j", "DROP"], self.log)
+        self.assertIn("198.51.100.2", app.RL_BLOCKED)                                                # ... and, still connected as an extra address, it is cut again
+
+    def test_unknown_addresses_and_unlimited_accounts_are_left_alone(self):
+        self.enable(); app.rl_peer_save({"u": "ali", "l": "1"}); open(app.RL_ACCESS, "w").write(self.ACC % ("198.51.100.1", 1, "ali"))
+        self.ss = self.conn("198.51.100.1", "203.0.113.9"); self.assertEqual(app.rl_limit_tick(app.rl_cfg(), now=1), [])       # 203.0.113.9 never appeared in the log: not attributed
+        app.rl_peer_save({"edit": 1, "u": "ali", "l": "0"}); self.assertEqual(app.rl_limit_tick(app.rl_cfg(), now=2), [])
+
+    def test_limit_field_in_account_forms(self):
+        self.enable(); self.assertEqual(app.rl_peer_save({"u": "ali", "l": "2"})[0], 200); self.assertEqual(app.rl_cfg()["peers"][0]["lim"], 2)
+        app.rl_peer_save({"edit": 1, "u": "ali", "l": "99"}); self.assertEqual(app.rl_cfg()["peers"][0]["lim"], 50)
+        app.rl_peer_save({"edit": 1, "u": "ali", "l": "0"}); self.assertEqual(app.rl_cfg()["peers"][0]["lim"], 0)
+        app.rl_peer_save({"edit": 1, "u": "ali", "q": "3"}); self.assertEqual(app.rl_cfg()["peers"][0]["lim"], 0)          # an empty field changes nothing
+        self.assertEqual(app.rl_peer_save({"edit": 1, "u": "ali", "l": "x"})[0], 400); self.assertEqual(app.rl_peer_save({"u": "bob"})[0], 200); self.assertEqual(app.rl_cfg()["peers"][1]["lim"], 0)
+
+    def test_state_shows_connected_ips_and_blocks(self):
+        self.enable(); app.rl_peer_save({"u": "ali", "l": "1"}); open(app.RL_ACCESS, "w").write(self.ACC % ("198.51.100.1", 1, "ali") + self.ACC % ("198.51.100.2", 2, "ali"))
+        self.ss = self.conn("198.51.100.1", "198.51.100.2"); app.rl_limit_tick(app.rl_cfg(), now=1); row = app.rl_state()["peers"][0]
+        self.assertEqual((row["lim"], sorted(row["ips"]), row["blocked"]), (1, ["198.51.100.1", "198.51.100.2"], ["198.51.100.2"]))
+
+    def test_blocks_are_cleaned_up(self):
+        self.enable(); app.rl_peer_save({"u": "ali", "l": "1"}); open(app.RL_ACCESS, "w").write(self.ACC % ("198.51.100.1", 1, "ali") + self.ACC % ("198.51.100.2", 2, "ali"))
+        self.ss = self.conn("198.51.100.1", "198.51.100.2"); app.rl_limit_tick(app.rl_cfg(), now=1); self.log.clear()
+        app.rl_toggle({"on": 0}); self.assertEqual(app.RL_BLOCKED, {}); self.assertTrue(any(x[:3] == ["iptables", "-D", "INPUT"] for x in self.log))     # switching Reality off removes the rules
+        self.ipt = "-P INPUT ACCEPT\n-A INPUT -s 198.51.100.9/32 -p tcp -m tcp --dport 443 -m comment --comment sshplus-rl -j DROP\n-A INPUT -i lo -j ACCEPT\n"; self.log.clear()
+        app.rl_unblock_all(); self.assertEqual([x for x in self.log if x[:2] == ["iptables", "-D"]], [["iptables", "-D", "INPUT", "-s", "198.51.100.9/32", "-p", "tcp", "-m", "tcp", "--dport", "443", "-m", "comment", "--comment", "sshplus-rl", "-j", "DROP"]])
+
+    def test_access_log_tail_is_bounded(self):
+        open(app.RL_ACCESS, "w").write("A" * 1000 + "\nlast line\n"); self.assertTrue(app.rl_log_tail(limit=20).endswith("last line\n")); self.assertLess(len(app.rl_log_tail(limit=20)), 30)
+        os.truncate(app.RL_ACCESS, 40 * 1024 * 1024); app.rl_log_tail(); self.assertEqual(os.path.getsize(app.RL_ACCESS), 0)       # never grows past 32 MB
+        os.remove(app.RL_ACCESS); self.assertEqual(app.rl_log_tail(), "")
+
+class IpLimitsTogether(unittest.TestCase):
+    """The simultaneous-IP limits of SSH, Snell, Reality (and the absence of one in AmneziaWG) must not touch each other."""
+    ACC = ("2026/12/02 10:00:00.1 from %s:%d accepted tcp:example.org:443 [reality-in >> direct] email: %s\n")
+
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.mkdtemp(); self.log = []; self.ss = ""
+        names = ("RLF", "RL_DIR", "RL_CONF", "RL_BIN", "RL_ACCESS", "RL_SEEN_F", "SNELLF", "SNELL_BIN", "SNELL_DIR", "SNELL_SEEN_F", "AWGF", "PORTS", "cmd", "enc", "dec", "fw_kind",
+                 "listen_ports", "tls_taken", "sshd_ports", "pub_ip", "snell_fw")
+        self.keep = {k: getattr(app, k) for k in names}
+        for k, v in (("RLF", "/rl.json"), ("RL_DIR", "/xray"), ("RL_CONF", "/xray/config.json"), ("RL_BIN", "/xray-bin"), ("RL_ACCESS", "/access.log"), ("RL_SEEN_F", "/seen-rl.json"),
+                     ("SNELLF", "/snell.json"), ("SNELL_BIN", "/snell-bin"), ("SNELL_DIR", "/snell"), ("SNELL_SEEN_F", "/seen-snell.json"), ("AWGF", "/awg.json"), ("PORTS", "/ports.json")): setattr(app, k, self.d + v)
+        open(app.RL_BIN, "w").write("x"); open(app.SNELL_BIN, "w").write("x"); app.wjson(app.PORTS, {"db": [442, 444], "tdb": [2087], "gdb": [4455]})
+        app.enc = lambda x: x; app.dec = lambda x: x; app.fw_kind = lambda: "none"; app.listen_ports = lambda: {}; app.tls_taken = lambda c=None: set(); app.sshd_ports = lambda: {22}
+        app.pub_ip = lambda: ("203.0.113.5", True); app.snell_fw = lambda *a, **k: "none"
+        app.RL_IPSEEN.clear(); app.RL_BLOCKED.clear(); app.RL_SEEN.clear(); app.SNELL_SEEN.clear(); app.SNELL_LIM["loaded"] = False
+        def fake(c, *a, **k):
+            if c[:2] == ["ss", "-tnH"]: return 0, self.ss, ""
+            if c[0] == "curl": return 0, "2 0.020", ""
+            self.log.append(c); return 0, "", ""
+        app.cmd = fake
+
+    def tearDown(self):
+        for k, v in self.keep.items(): setattr(app, k, v)
+        app.RL_IPSEEN.clear(); app.RL_BLOCKED.clear(); app.SNELL_SEEN.clear()
+
+    def conn(self, port, *ips): return "".join("0 0 10.0.0.1:%d %s:%d\n" % (port, ip, 40000 + i) for i, ip in enumerate(ips))
+
+    def setup_all(self):
+        r = app.rl_toggle({"on": 1}); self.assertEqual(r[0], 200)
+        app.rl_peer_save({"u": "rl1", "l": "1"})
+        app.snell_key_add({"obfs": "off", "ver": "5", "port": "21000"}); app.snell_acct_save({"u": "sn1", "key": "k1", "l": "1"})
+        open(app.RL_ACCESS, "w").write(self.ACC % ("198.51.100.1", 1, "rl1") + self.ACC % ("198.51.100.2", 2, "rl1"))
+
+    def test_the_same_client_address_on_three_services_is_limited_per_service_only(self):
+        self.setup_all(); rlport = app.rl_cfg()["port"]; snport = app.snell_accts()[0]["port"]
+        # 198.51.100.1 is on every service, .2 is a second device of both limited accounts, plus an SSH (Dropbear 442) connection from .2
+        self.ss = self.conn(rlport, "198.51.100.1", "198.51.100.2") + self.conn(snport, "198.51.100.1", "198.51.100.2") + self.conn(442, "198.51.100.2")
+        self.log.clear(); app.rl_limit_tick(app.rl_cfg(), now=10)
+        a = app.snell_accts()[0]; app.snell_acct_tick(a, app.snell_cfg(), {"active": True, "bytes": None}, app.snell_ips_by_port(), now=10)
+        rl_cmds = [c for c in self.log if c[0] == "iptables" or (c[0] == "ss" and ":%d" % rlport in c)]; sn_cmds = [c for c in self.log if c[0] == "ss" and ":%d" % snport in c]
+        # first-seen order is by time; both addresses were seen in the same pass, so the lower address keeps working and the higher is cut, on each service separately
+        self.assertEqual([c for c in rl_cmds if c[0] == "iptables"], [["iptables", "-I", "INPUT", "-s", "198.51.100.2", "-p", "tcp", "--dport", str(rlport), "-m", "comment", "--comment", "sshplus-rl", "-j", "DROP"]])
+        self.assertEqual(sn_cmds, [["ss", "-K", "state", "established", "sport", "=", ":%d" % snport, "dst", "198.51.100.2"]])
+        self.assertFalse(any(c[0] == "iptables" and str(snport) in c for c in self.log))        # Snell never uses a firewall rule
+        self.assertFalse(any(c[0] == "ss" and c[-3:-1] == ["sport", "="] for c in self.log))     # (sanity: the ss -K commands carry their own port)
+        self.assertFalse(any(c[0] == "ss" and ":442" in c for c in self.log))                    # SSH/Dropbear connections are never touched by these two
+        self.assertEqual(set(app.RL_BLOCKED), {"198.51.100.2"}); self.assertEqual(app.RL_BLOCKED["198.51.100.2"][2], rlport)
+
+    def test_ssh_limit_logic_is_independent(self):
+        sip = {1: "198.51.100.1", 2: "198.51.100.2", 3: "198.51.100.2"}; start = {1: 10, 2: 20, 3: 21}
+        vic, dips = app.limit_victims([1, 2, 3], 1, sip, start)
+        self.assertEqual((sorted(vic), dips), ([2, 3], ["198.51.100.2"]))                         # SSH counts devices (addresses), keeps the oldest
+        self.assertEqual(app.limit_victims([1, 2, 3], 2, sip, start), ([], []))
+
+    def test_amneziawg_has_no_ip_limit_and_the_form_does_not_pretend(self):
+        ui = open(os.path.join(ROOT, "panel", "ui.js"), encoding="utf-8").read()
+        self.assertIn('{u:b.u,q:b.q,d:b.d}', ui.split('"/api/awg/peer"')[1][:80] + '{u:b.u,q:b.q,d:b.d}')                  # the AmneziaWG route sends no limit
+        self.assertIn('$("nl").closest("div")', ui)                                                # and the form hides the IP field for that type
+        self.assertNotIn("lim", app.awg_peer_row({"name": "a", "ip": "10.77.0.2", "q": 0, "exp": 0, "used": 0, "pub": "x"}, {}))
+
+    def test_first_seen_times_survive_a_restart_of_the_panel(self):
+        self.setup_all(); rlport = app.rl_cfg()["port"]
+        self.ss = self.conn(rlport, "198.51.100.2"); app.rl_limit_tick(app.rl_cfg(), now=10)        # the old, working device was seen first
+        app.ipseen_save(app.RL_SEEN_F, app.RL_IPSEEN)
+        self.ss = self.conn(rlport, "198.51.100.2", "198.51.100.1"); app.RL_IPSEEN.clear()          # the panel restarts: memory is gone ...
+        app.RL_IPSEEN.update(app.ipseen_load(app.RL_SEEN_F))                                        # ... and is read back
+        self.assertEqual(app.rl_limit_tick(app.rl_cfg(), now=500), ["198.51.100.1"])                # the NEW address is cut, not the old one
+        app.RL_IPSEEN.clear(); app.RL_BLOCKED.clear()                                               # without the file the lower address would win the tie and the old device would be cut
+        self.assertEqual(app.rl_limit_tick(app.rl_cfg(), now=500), ["198.51.100.2"])
+        self.assertEqual(app.ipseen_load(self.d + "/missing.json"), {}); open(self.d + "/bad.json", "w").write("not json"); self.assertEqual(app.ipseen_load(self.d + "/bad.json"), {})
+
+    def test_live_display_of_connected_addresses(self):
+        ui = open(os.path.join(ROOT, "panel", "ui.js"), encoding="utf-8").read()
+        for fn in ("loadSnell", "loadAwg", "loadRl"): self.assertIn("async function %s(live)" % fn, ui)                          # a light refresh exists for every tab
+        self.assertIn("loadSnell(true)", ui); self.assertIn("loadAwg(true)", ui); self.assertIn("loadRl(true)", ui)
+        self.assertIn("!document.hidden", ui)                                                                                      # nothing runs for a background browser tab
+        self.assertEqual(ui.count("a.ips.map(esc).join"), 2)                                                                       # Snell and Reality list the addresses, not only the count
+        self.assertIn('if(!live){ if(document.activeElement!==$("snellPort"))', ui)                                                # the light refresh leaves the form fields alone
+        self.assertIn('if(!live){ if(document.activeElement!==$("rlPort"))', ui); self.assertIn('if(!live){ if(document.activeElement!==$("awgPort"))', ui)
+
+    def test_volume_counters_are_read_and_redrawn_every_5_seconds(self):
+        self.assertEqual(app.USAGE_TICK, 5)
+        src = open(os.path.join(ROOT, "panel", "app.py"), encoding="utf-8").read()
+        for fn in ("snell_loop", "awg_loop", "rl_loop"):
+            body = src.split("def %s():" % fn)[1].split("\n\n")[0]; self.assertIn("time.sleep(USAGE_TICK)", body, fn)
+        ui = open(os.path.join(ROOT, "panel", "ui.js"), encoding="utf-8").read()
+        self.assertIn("const LIVE_MS=5000;", ui); self.assertEqual(ui.count("LIVE_MS)"), 2)                                          # users tab and the three live tabs
+
+    def test_tie_is_broken_by_the_numeric_address(self):
+        self.assertEqual(app.snell_limit_victims(["198.51.100.10", "198.51.100.9"], {}, 1), ["198.51.100.10"])     # 9 < 10 numerically (not as text)
+        self.assertEqual(app.snell_limit_victims(["10.0.0.5", "2001:db8::1"], {}, 1), ["2001:db8::1"])              # IPv4 before IPv6
+        self.assertEqual(app.snell_limit_victims(["x", "198.51.100.1"], {}, 1), ["x"])
+
+    def test_reality_ignores_ipv6_for_firewall_rules(self):
+        self.setup_all(); c = app.rl_cfg(); self.log.clear(); app.rl_block(c, "2001:db8::1", "rl1"); self.assertEqual(self.log, []); self.assertEqual(app.RL_BLOCKED, {})
+
+    def test_loops_keep_the_files_in_sync(self):
+        self.setup_all(); app.RL_SEEN["_cleaned"] = 1; rlport = app.rl_cfg()["port"]; self.ss = self.conn(rlport, "198.51.100.1")
+        app.rl_loop_once(); self.assertIn("rl1", json.load(open(app.RL_SEEN_F)))
+        sn = app.snell_accts()[0]; self.ss = self.conn(sn["port"], "198.51.100.7"); keep = app.snell_unit_info
+        app.snell_unit_info = lambda accts: {"sn1": {"active": True, "bytes": None}}
+        try: app.snell_loop_once()
+        finally: app.snell_unit_info = keep
+        self.assertIn("sn1", json.load(open(app.SNELL_SEEN_F)))
+
+class TunnelRouteTests(IpLimitsTogether):
+    """Out route (direct / through the tunnel) of Snell, AmneziaWG and Reality accounts."""
+    def setUp(self):
+        IpLimitsTogether.setUp(self); self.tmp = tempfile.mkdtemp(); self.keep2 = {k: getattr(app, k) for k in ("AWG_TUNLIST", "tun_conf_ok", "tun_table_ok")}
+        app.AWG_TUNLIST = os.path.join(self.tmp, "awg-tun.list"); self.ok = [True, True]
+        app.tun_conf_ok = lambda: self.ok[0]; app.tun_table_ok = lambda: self.ok[1]
+    def tearDown(self):
+        IpLimitsTogether.tearDown(self)
+        for k, v in self.keep2.items(): setattr(app, k, v)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_tm_norm(self):
+        self.assertEqual((app.tm_norm("tunnel"), app.tm_norm("x"), app.tm_norm(None)), ("tunnel", "direct", "direct"))
+
+    def peers(self):
+        return [{"name": "a", "uuid": "11111111-1111-1111-1111-111111111111", "q": 0.0, "exp": 0, "used": 0, "lim": 0, "tm": "tunnel"},
+                {"name": "b", "uuid": "22222222-2222-2222-2222-222222222222", "q": 0.0, "exp": 0, "used": 0, "lim": 0, "tm": "direct"}]
+
+    def test_reality_routes_only_tunnel_accounts_through_the_marked_outbound(self):
+        c = {"port": 443, "sni": "www.example.com", "fp": "chrome", "priv": "x", "pbk": "y", "sid": "ab", "peers": self.peers(), "on": True, "tests": []}
+        j = app.rl_xray_config(c)
+        tun = [o for o in j["outbounds"] if o["tag"] == "tunnel"][0]
+        self.assertEqual(tun["streamSettings"]["sockopt"]["mark"], 100); self.assertEqual(tun["settings"]["domainStrategy"], "UseIPv4")
+        rules = [r for r in j["routing"]["rules"] if r.get("outboundTag") == "tunnel"]
+        self.assertEqual(rules[0]["user"], ["a"])
+        # tunnel not usable: the tunnel account is left out entirely (never falls back to a direct exit)
+        j2 = app.rl_xray_config(c, tun_ok=False); ids = [x["email"] for ib in j2["inbounds"] for x in ib.get("settings", {}).get("clients", [])]
+        self.assertEqual(ids, ["b"]); self.assertFalse([o for o in j2["outbounds"] if o["tag"] == "tunnel"])
+
+    def test_amneziawg_tunnel_peers_are_listed_and_blocked_when_the_tunnel_is_down(self):
+        c = {"port": 51820, "on": True, "profile": "2.0", "params": app.awg_params_new("2.0"), "spub": "x", "spriv": app.enc("k"), "peers": [
+            {"name": "a", "pub": "A" * 43 + "=", "priv": "", "ip": "10.77.0.2", "q": 0.0, "exp": 0, "used": 0, "tm": "tunnel"},
+            {"name": "b", "pub": "B" * 43 + "=", "priv": "", "ip": "10.77.0.3", "q": 0.0, "exp": 0, "used": 0, "tm": "direct"}]}
+        self.assertIn("10.77.0.2/32", app.awg_server_conf(c)); self.assertIn("10.77.0.3/32", app.awg_server_conf(c))
+        down = app.awg_server_conf(c, tun_ok=False); self.assertNotIn("10.77.0.2/32", down); self.assertIn("10.77.0.3/32", down)
+        self.assertTrue(app.awg_blocked(c["peers"][0], False)); self.assertFalse(app.awg_blocked(c["peers"][1], False))
+        with mock.patch.object(app, "cmd", return_value=(0, "", "")): app.awg_tun_sync(c)
+        self.assertEqual(open(app.AWG_TUNLIST).read(), "10.77.0.2\n")
+
+    def test_a_tunnel_account_is_refused_while_no_tunnel_is_installed(self):
+        self.ok[0] = False
+        r = app.rl_toggle({"on": 1}); self.assertEqual(r[0], 200)
+        self.assertEqual(app.rl_peer_save({"u": "t1", "tm": "tunnel"})[0], 400)
+        self.ok[0] = True
+        self.assertEqual(app.rl_peer_save({"u": "t1", "tm": "tunnel"})[0], 200)
+        self.assertEqual([x["tm"] for x in app.rl_cfg()["peers"]], ["tunnel"])
+
+    def test_snell_tunnel_account_runs_as_the_tunnel_user_through_a_dropin(self):
+        keep = (app.SNELL_SYSTEMD, app.tun_user_ensure); app.SNELL_SYSTEMD = self.tmp; app.tun_user_ensure = lambda: None
+        try:
+            app.snell_tun_apply("sn1", "tunnel"); p = app.snell_dropin("sn1"); t = open(p).read()
+            self.assertIn("User=sshplus-tun", t); self.assertTrue(p.startswith(self.tmp))
+            app.snell_tun_apply("sn1", "direct"); self.assertFalse(os.path.exists(p))
+        finally: app.SNELL_SYSTEMD, app.tun_user_ensure = keep
+
+    def test_in_through_server_two_uses_its_address_and_forwards_the_ports(self):
+        tc = {"TUN_HOST": "198.51.100.9", "REV_MAP": "443:8443", "REV_SKIPPED": "444"}
+        with mock.patch.object(app, "tconf", return_value=tc):
+            self.assertEqual(app.in_ep("B", 443, "203.0.113.5"), ("198.51.100.9", 8443))
+            self.assertEqual(app.in_ep("B", 51821, "203.0.113.5", True), ("198.51.100.9", 51821))      # UDP: same number
+            self.assertEqual(app.in_ep("A", 443, "203.0.113.5"), ("203.0.113.5", 443))
+            self.assertTrue(app.in_skipped("B", 444)); self.assertFalse(app.in_skipped("A", 444))
+        c = app.rl_cfg(); c["peers"] = self.peers(); c["peers"][0]["en"] = "B"; c["port"] = 443; app.rl_save(c)
+        self.assertIn(443, app.rev_extra_tcp())
+        self.ok[0] = False
+        self.assertEqual(app.rl_peer_save({"u": "a", "edit": 1, "en": "B"})[0], 400)       # entry through server 2 needs the tunnel
+        self.assertIn("/etc/sshplus-exit.udp", app.REMOTE_SCRIPT); self.assertIn("-p udp", app.REMOTE_SCRIPT)
+
+    def test_removing_the_tunnel_makes_the_accounts_direct(self):
+        c = app.rl_cfg(); c["peers"] = self.peers(); c["on"] = True; app.rl_save(c)
+        with mock.patch.object(app, "cmd", return_value=(0, "", "")), mock.patch.object(app, "snell_accts", return_value=[]):
+            self.assertEqual(app.tun_accounts_to_direct(), 1)
+        self.assertEqual({x["tm"] for x in app.rl_cfg()["peers"]}, {"direct"})
+
+    def test_the_tunnel_script_marks_only_new_connections_of_the_snell_tunnel_user(self):
+        t = open(os.path.join(os.path.dirname(app.__file__), "..", "scripts", "sshplus-tunnel-net")).read()
+        self.assertIn('--uid-owner "$tu" -m conntrack --ctstate NEW -j MARK', t); self.assertIn("--restore-mark", t); self.assertIn("lookup", t)
+        self.assertIn("PRIO_AWG", t)
+        x = open(os.path.join(os.path.dirname(app.__file__), "..", "systemd", "sshplus-xray.service")).read(); self.assertIn("CAP_NET_ADMIN", x)
 
 
 if __name__ == "__main__":

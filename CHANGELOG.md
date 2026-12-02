@@ -1,5 +1,39 @@
 # Changelog
 
+## v1.9.28 — the tunnel (Out through server 2) for Snell, AmneziaWG and Reality
+- **Every account type now has both choices: In and Out** (like SSH). **In = server 2**: the exit server forwards the account's port through the tunnel (Snell: TCP+UDP, Reality: TCP, AmneziaWG: UDP), the client files/links then carry the exit server's address; a ⚠ appears if server 2 could not take the port over (something there already listens). Removing the tunnel puts these accounts back on server 1.
+- **Every account type now has the Out route**: when you create or edit a Snell, AmneziaWG or VLESS Reality account you choose **Out = server 1 (direct)** or **server 2 (through the tunnel)**; the same select as for SSH. The tables show an `Out↪S2` badge on tunnel accounts.
+- How each one leaves: **Reality** — an Xray routing rule by account sends it to a second `freedom` outbound that carries `sockopt.mark=100` (the tunnel's policy-routing table); the unit gets `CAP_NET_ADMIN` for it. **AmneziaWG** — one `ip rule from <peer>/32 lookup 100` per tunnel peer (kept by the tunnel script from `/etc/SSHPlus/awg-tun.list`); traffic leaves through `tun99` with the existing MASQUERADE. **Snell** — the account's unit runs as the system user `sshplus-tun` (systemd drop-in) and the tunnel script marks only the connections *it opens* (conntrack NEW, mark kept on the connection); replies to its clients stay unmarked.
+- **Fail-closed**: while the tunnel is not configured or its routing table is empty, tunnel Reality accounts are left out of the Xray config, tunnel AmneziaWG peers are removed from the interface, and Snell connections hit the table's `unreachable` default — none of them ever falls back to this server's own address. Creating a tunnel account without an installed tunnel is refused.
+- Removing the tunnel converts these accounts to direct (like the SSH ones). Not run against a real tunnel in this build: check each protocol's exit IP once after the first account is created.
+
+## v1.9.27 — volume counters every 5 seconds
+- The volume counters of **Snell, AmneziaWG and Reality** are read every **5 s** (was 10 s; one constant, `USAGE_TICK`), and the Users tab and the three live tabs redraw every **5 s** (was 4 s; one constant, `LIVE_MS`). The SSH accounts' counters were already read every 3 s by the monitor loop and are only redrawn at the new 5 s rhythm.
+- Cost per pass: Snell one `systemctl show` + one `ss`; AmneziaWG one `awg show dump`; Reality one `xray api statsquery` + one `ss` (+ a log read when a limit is set).
+
+## v1.9.26 — live view of the connected addresses
+- **Snell and Reality tables now list the connected client addresses** (not only the `n/limit` count); AmneziaWG already shows each account's endpoint and handshake age.
+- **The Snell, AmneziaWG and Reality tabs refresh themselves every 4 s while they are open** (like the Users tab always did), only when the browser tab is visible. The light refresh updates tables and status and leaves the port / version / obfs / SNI fields alone, so a choice being made is not reset.
+
+## v1.9.25 — review of the simultaneous-IP limits (SSH, Snell, Reality, AmneziaWG)
+Checked together with a test that runs all of them against the same simulated connection table (one client address connected to three services at once).
+### No interference found
+- Every service acts only on its own port: SSH cuts Dropbear/sshd processes, Snell kills sockets of its account's port (`ss -K ... sport = :PORT`), Reality blocks `--dport <its port>` (iptables rule tagged `sshplus-rl`) — a client address that is on all three is limited per service, never across.
+### Problems found and fixed
+- **After a restart of the panel the cut address could be an old, working device** (Snell and Reality remember "first seen" only in memory, so every connected address looked new and the tie went to the text order of the address). The times are now kept in `/run` (`sshplus-ipseen-*.json`, gone at reboot, when every connection is new anyway) and read back at start.
+- **Tie-break by text** (`198.51.100.10` < `198.51.100.9`): now numeric, IPv4 before IPv6.
+- **Reality + IPv6**: an IPv6 address could be recorded as "blocked" although `iptables` (IPv4) cannot block it; Reality listens on IPv4 only, so these are skipped.
+- **AmneziaWG**: the new-user form showed the "simultaneous IP" field for it although AmneziaWG has no IP limit (1 key = 1 device) and ignored the value: the field is now hidden for that type.
+### Known limits (unchanged)
+- Addresses behind one NAT count as one; an address that two Reality accounts used goes to the last one; Snell's `ss -K` and Reality's iptables rules were not run against the real services.
+
+## v1.9.24 — Reality: simultaneous IP limit per account
+### Added
+- **"Simultaneous IPs (0 = unlimited)"** in the Reality account edit dialog (and from the new-user form): the panel reads Xray's access log (which account used which address) and the kernel's connection table (which addresses are connected) every 10 s; an account over its limit loses its **newest** extra addresses: sockets killed with `ss -K` and the address blocked for 5 minutes by an iptables rule tagged `sshplus-rl` (removed after the time, when Reality is turned off, and at panel start). The accounts table shows `connected/limit` and blocked addresses.
+- Xray now writes its access log to `/var/log/sshplus-xray/access.log` (the unit got `LogsDirectory`; the file is cut at 32 MB). The first config rewrite after the update restarts Xray once.
+### Limits
+- Addresses behind one NAT count as one; an address used by two accounts goes to the last one; the log format and `ss -K` / iptables were not run against a real Xray (unit-tested with simulated output).
+
 ## v1.9.23 — Reality: copy the link
 - A **📋 button** on every Reality account copies its `vless://` link; the link is also shown in a selectable box (clicking selects it, and the 📋 next to it copies again) for browsers that refuse clipboard access.
 

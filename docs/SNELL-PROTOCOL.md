@@ -41,3 +41,7 @@ So obfs tls is refused for v4/v5 keys by the panel. Why Surge's server rejects i
 ## Not verified
 - Surge's official server could not be run in the build sandbox, so none of the v4/v5 behaviour was tested against it; v5.0.1 should accept a v4 client if mihomo's "v5 == v4" is right.
 - Whether Surge's official v6 server exists as a download, and its configuration keys (ClientID / per-user mode, `mode`).
+
+## Out route (tunnel)
+
+An account can leave through server 2 instead of this server (create/edit form: **Out**). It needs the Tunnel tab to be set up first; while the tunnel is down these accounts do not connect (they never fall back to a direct exit), and removing the tunnel turns them into direct accounts. See the changelog of v1.9.28 for how Snell does it.

@@ -69,6 +69,8 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
 <div id="awEdit" class="modal hid"><div class="card" style="width:100%;max-width:420px">
   <h3 id="awETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت AmneziaWG</h3>
   <input type="hidden" id="awEu">
+  <label><bdi dir="ltr">In</bdi> — به کدام سرور وصل شود</label><select id="awEen"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
+  <label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="awEex"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
   <label>حجم (GB | 0=نامحدود)</label><input id="awEq" type="number" step="0.5" min="0">
   <label>تمدید: اعتبار از امروز (روز) — خالی/۰ = بدون تغییر</label><input id="awEd" type="number" min="0" placeholder="0">
   <div id="awEexp" style="font-size:.76rem;color:var(--mu);margin:-.2rem 0 .5rem"></div>
@@ -81,7 +83,10 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
 <div id="rlEdit" class="modal hid"><div class="card" style="width:100%;max-width:420px">
   <h3 id="rlETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت Reality</h3>
   <input type="hidden" id="rlEu">
+  <label><bdi dir="ltr">In</bdi> — به کدام سرور وصل شود</label><select id="rlEen"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
+  <label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="rlEex"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
   <label>حجم (GB | 0=نامحدود)</label><input id="rlEq" type="number" step="0.5" min="0">
+  <label>تعداد IP همزمان (۰ = نامحدود)</label><input id="rlEl" type="number" min="0" max="50">
   <label>تمدید: اعتبار از امروز (روز) — خالی/۰ = بدون تغییر</label><input id="rlEd" type="number" min="0" placeholder="0">
   <div id="rlEexp" style="font-size:.76rem;color:var(--mu);margin:-.2rem 0 .5rem"></div>
   <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.4rem"><input type="checkbox" id="rlEnever" style="width:auto;margin:0"> بدون انقضا</label>
@@ -94,6 +99,8 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <h3 id="snETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت Snell</h3>
   <input type="hidden" id="snEu">
   <label>کلید (پورت + PSK)</label><select id="snEkey"></select>
+  <label><bdi dir="ltr">In</bdi> — به کدام سرور وصل شود</label><select id="snEen"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
+  <label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="snEex"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
   <div style="display:flex;gap:.5rem">
     <div style="flex:1"><label>حجم (GB | 0=نامحدود)</label><input id="snEq" type="number" step="0.5" min="0"></div>
     <div style="flex:1"><label>تعداد IP همزمان</label><input id="snEl" type="number" min="1"></div>
@@ -429,7 +436,7 @@ uname -r; modinfo amneziawg | head -3</pre>
 <div id="secR" class="hid">
   <div class="card" id="rlCard">
     <h3 style="margin-bottom:.6rem;color:var(--pr)">🔮 VLESS Reality (Xray)</h3>
-    <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">VLESS با Reality و XTLS-Vision: ترافیک شبیه اتصال TLS واقعی به یک سایت معروف است و روی TCP کار می‌کند. «فعال‌سازی» خودکار بهترین تنظیم را می‌سازد: پورت آزاد (اول ۴۴۳)، سریع‌ترین سایت پوششی که از خود سرور با TLS 1.3 و HTTP/2 جواب می‌دهد، و کلیدهای تازه. هر اکانت یک UUID دارد و حجم و تاریخ انقضایش شمرده می‌شود. محدودیت تعداد دستگاه ندارد (UUID را می‌شود به چند نفر داد؛ برای قطع، اکانت را حذف یا UUID جدید بساز). نصب فقط با فشردن دکمه انجام می‌شود و به SSH، Dropbear، Snell و AmneziaWG دست نمی‌زند.</div>
+    <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">VLESS با Reality و XTLS-Vision: ترافیک شبیه اتصال TLS واقعی به یک سایت معروف است و روی TCP کار می‌کند. «فعال‌سازی» خودکار بهترین تنظیم را می‌سازد: پورت آزاد (اول ۴۴۳)، سریع‌ترین سایت پوششی که از خود سرور با TLS 1.3 و HTTP/2 جواب می‌دهد، و کلیدهای تازه. هر اکانت یک UUID دارد و حجم و تاریخ انقضایش شمرده می‌شود. تعداد IP همزمان هر اکانت قابل تنظیم است (۰ = نامحدود): IPهای اضافهٔ جدیدتر ۵ دقیقه بلاک می‌شوند؛ این از لاگ دسترسی Xray و جدول اتصال سرور خوانده می‌شود. نصب فقط با فشردن دکمه انجام می‌شود و به SSH، Dropbear، Snell و AmneziaWG دست نمی‌زند.</div>
     <div id="rlStatus" style="font-size:.8rem;line-height:1.9;margin-bottom:.5rem"></div>
     <div id="rlJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.5rem">
