@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.9.15 — Snell v6 (official server 6.0.0)
+### Added
+- **Snell v6 is installable**: default release `v6.0.0` (official download `dl.nssurge.com/snell/snell-server-v6.0.0-linux-{amd64,aarch64,i386}`; i386 is not wired in the panel's CPU map), included in "install all versions". A key of version 6 can carry the server `mode`: `default` or `unshaped` (`unsafe-raw`, which sends plaintext, is not offered); it is written to the server config (`mode = ...`, only when not default), to the Clash YAML (`mode:`), JSON and the details file, and shown in the key list. v6 keys stay without obfs; for v6 the old `ipv6 = false` line is left out of the config (not verified whether v6 still reads it).
+- Release facts used (from third-party pages quoting Surge's notes; the Surge page was not reachable here): v6.0.0 accepts **v6 clients only**, QUIC proxy mode is removed, the Surge blog still calls v6 beta. Details and sources in `docs/SNELL-PROTOCOL.md`.
+### How to test v6
+- Make a key `v6`, mode `default`, create an account on it, download the Clash file and open it in a **mihomo-based** client (Clash Verge Rev): mihomo implements v6, CK Client does not (it speaks v1-v5). Surge/Loon lines are not generated with a v6 mode (their syntax for it is unknown to me).
+
+## v1.9.14 — PSK fingerprint (find stale client profiles)
+### Added
+- **`fp xxxxxxxx` next to every Snell account, key and in the 🔍 result**: the first 8 hex digits of sha256(PSK), the same value the CK Client prints in its log (`printf %s "$PSK" | sha256sum | cut -c1-8`). Equal fingerprints mean client and server hold the same PSK; different ones mean the client profile is stale (the key was recreated). Unit-tested against a known value.
+### Field note
+- In the last screenshots the client log for the failing profile showed a PSK fingerprint and a port that differ from the panel's current key (the keys had been recreated since the profile was imported). A stale profile alone explains "Decryption failed" for that profile; the earlier v4 failure on the then-current key is not explained by it. For the obfs-off v5 account the panel saw the client connect and send nothing at all: a client that waits for the server before sending its first bytes would look exactly like that (hypothesis for the client's author: Snell servers never speak first).
+
 ## v1.9.13 — CK Client sources restored, official-server log recognised
 ### Fixed
 - **The `ck-client/` directory (Windows, Android and iOS sources of CK Client, 81 files) and its README / `.gitignore` lines had been deleted from `main` by the v1.8.9 merge (#29).** The cause was my release routine: after each squash merge the working branch was merged into `main`'s history with `-s ours`, which keeps the branch's files and silently drops whatever `main` gained from other work (here the CK Client added by #27). All of it is restored byte for byte from the commit before the deletion. From now on the branch is restarted from `main` after every merge instead. Nothing else was lost (checked: no other file was deleted by any of the merges).

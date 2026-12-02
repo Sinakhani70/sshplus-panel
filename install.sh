@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-#  SSH Plus Panel v1.9.13  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
+#  SSH Plus Panel v1.9.15  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
 #                            + Tunnel (SSH tun to an exit server, one-click)
 #                            + SSH over TLS (stunnel, domain + Let's Encrypt from the panel)
 #  Target: Ubuntu 22.04 / 24.04 (fresh server), run as root.
@@ -15,7 +15,7 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="1.9.13"
+VERSION="1.9.15"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
@@ -1206,7 +1206,7 @@ SNELLF="/etc/SSHPlus/snell.json"; SNELL_CONF="/etc/SSHPlus/snell-server.conf"; S
 SNELL_DEF_PORT=20443; SNELL_VERS=("1","2","3","4","5","6"); SNELL_OBFS=("off","http","tls")
 SNELLS={"run":False,"steps":[],"ok":None}; SNELLL=threading.Lock()
 SNELL_DL="https://dl.nssurge.com/snell/snell-server-%s-linux-%s.zip"          # %s = v5.0.1 style version, %s = amd64 | aarch64 (as used by the common install scripts; not verified against Surge's docs)
-SNELL_REL={"5":"v5.0.1","4":"v4.1.1","3":"v3.0.1","2":"v3.0.1","1":"v3.0.1"}                                       # only these two releases are known to me; any other version needs the exact release typed in (v1-v3: no official notes found, v6: a beta seen in third-party docs)
+SNELL_REL={"6":"v6.0.0","5":"v5.0.1","4":"v4.1.1","3":"v3.0.1","2":"v3.0.1","1":"v3.0.1"}                                       # only these two releases are known to me; any other version needs the exact release typed in (v1-v3: no official notes found, v6: a beta seen in third-party docs)
 SNELL_REL_RE=re.compile(r"^v[0-9]{1,2}(\.[0-9]{1,3}){1,2}[A-Za-z0-9.-]{0,12}\Z")
 def snell_bin_for(ver):
   b="/usr/local/bin/snell-server-v%s"%("3" if ver in SNELL_OSS else ver)
@@ -1226,8 +1226,12 @@ def snell_save(c):
   d=rjson(SNELLF,{})                                  # keep "keys" and "accts": this call only owns the shared-server settings
   d.update({"on":c["on"],"port":c["port"],"psk":enc(c["psk"]),"obfs":c["obfs"],"ver":c["ver"]}); wjson(SNELLF,d)
 
+SNELL_MODES=("default","unshaped")                   # v6 server "mode": default = traffic shaping + AES, unshaped = AES only ("unsafe-raw" sends plaintext: not offered)
 def snell_conf_text(c):
-  t="[snell-server]\nlisten = 0.0.0.0:%d\npsk = %s\nipv6 = false\n"%(c["port"],c["psk"])
+  v6=c.get("ver")=="6"
+  # v6: Surge replaced the IPv6 switch by new network-stack keys (not verified which), so the old `ipv6 = false` line is left out there
+  t="[snell-server]\nlisten = 0.0.0.0:%d\npsk = %s\n"%(c["port"],c["psk"])+("" if v6 else "ipv6 = false\n")
+  if v6 and c.get("mode","default")!="default": t+="mode = %s\n"%c["mode"]
   if c["obfs"]!="off": t+="obfs = %s\n"%c["obfs"]
   return t
 
@@ -1256,12 +1260,12 @@ def snell_state(host=""):
   c=snell_cfg(); h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else ""
   with SNELLL: job=json.loads(json.dumps(SNELLS))
   tbl=snell_ips_by_port(); up=cmd(["systemctl","is-active","sshplus-snell"])[0]==0
-  return {"installed":os.path.exists(SNELL_BIN),"on":c["on"],"up":up,"port":c["port"],"obfs":c["obfs"],"ver":c["ver"],"psk":c["psk"],"fw":fw_kind(),"job":job,"bins":{v:snell_exact_bin(v) for v in SNELL_VERS},
+  return {"fp":snell_psk_fp(c["psk"]),"installed":os.path.exists(SNELL_BIN),"on":c["on"],"up":up,"port":c["port"],"obfs":c["obfs"],"ver":c["ver"],"psk":c["psk"],"fw":fw_kind(),"job":job,"bins":{v:snell_exact_bin(v) for v in SNELL_VERS},
           "line":snell_client_line(c,h or pub_ip()[0] or "SERVER_IP") if c["psk"] else "",
           "accts":[snell_acct_row(a,h or pub_ip()[0] or "SERVER_IP",tbl) for a in snell_accts()],
-          "keys":[{"id":k["id"],"port":k["port"],"obfs":k["obfs"],"ver":k["ver"],"exact":snell_exact_bin(k["ver"]),"acct":next((a["name"] for a in snell_accts() if a["key"]==k["id"]),"")} for k in snell_keys()],"kill_ok":SNELL_LIM["kill_ok"]}
+          "keys":[{"id":k["id"],"port":k["port"],"obfs":k["obfs"],"ver":k["ver"],"mode":k.get("mode","default"),"fp":snell_psk_fp(k["psk"]),"exact":snell_exact_bin(k["ver"]),"acct":next((a["name"] for a in snell_accts() if a["key"]==k["id"]),"")} for k in snell_keys()],"kill_ok":SNELL_LIM["kill_ok"]}
 
-SNELL_ALL=(("5","v5.0.1"),("4","v4.1.1"),("3","v3.0.1"))      # "install all": v5 (default server), v4, and open-snell for v1-v3 side by side (v6 needs a typed release, so it is not in here)
+SNELL_ALL=(("5","v5.0.1"),("4","v4.1.1"),("3","v3.0.1"),("6","v6.0.0"))      # "install all": v5 (default server), v4, and open-snell for v1-v3 side by side (v6 needs a typed release, so it is not in here)
 
 def snell_install_one(ver,rel,step,run):
   # installs ONE server binary: /usr/local/bin/snell-server-v<N> (open-snell serves v1, v2 and v3 as snell-server-v3). Returns True when it is in place
@@ -1382,7 +1386,7 @@ def snell_accts():
     if not SNELL_PSK_RE.match(psk) or not to_port(a.get("port")): continue
     out.append({"name":a["name"],"port":to_port(a["port"]),"psk":psk,"q":max(0.0,float(a.get("q",0) or 0)),"exp":int(a.get("exp",0) or 0),
                 "lim":max(1,int(a.get("lim",1) or 1)),"used":int(a.get("used",0) or 0),"key":str(a.get("key","")),
-                "obfs":a.get("obfs") if a.get("obfs") in SNELL_OBFS else snell_cfg()["obfs"],"ver":a.get("ver") if a.get("ver") in SNELL_VERS else snell_cfg()["ver"]})
+                "obfs":a.get("obfs") if a.get("obfs") in SNELL_OBFS else snell_cfg()["obfs"],"ver":a.get("ver") if a.get("ver") in SNELL_VERS else snell_cfg()["ver"],"mode":a.get("mode") if a.get("mode") in SNELL_MODES else "default"})
   return out
 
 # Keys: ready-made (port, PSK, obfs, version) sets the admin creates first; an account is then made on one free key.
@@ -1394,11 +1398,11 @@ def snell_keys():
     if not isinstance(k,dict) or not SNELL_KEY_RE.match(str(k.get("id",""))): continue
     psk=dec(k.get("psk",""))
     if SNELL_PSK_RE.match(psk) and to_port(k.get("port")):
-      out.append({"id":k["id"],"port":to_port(k["port"]),"psk":psk,"obfs":k.get("obfs") if k.get("obfs") in SNELL_OBFS else "off","ver":k.get("ver") if k.get("ver") in SNELL_VERS else "5"})
+      out.append({"id":k["id"],"port":to_port(k["port"]),"psk":psk,"obfs":k.get("obfs") if k.get("obfs") in SNELL_OBFS else "off","ver":k.get("ver") if k.get("ver") in SNELL_VERS else "5","mode":k.get("mode") if k.get("mode") in SNELL_MODES else "default"})
   return out
 
 def snell_keys_save(keys):
-  d=rjson(SNELLF,{}); d["keys"]=[{"id":k["id"],"port":k["port"],"psk":enc(k["psk"]),"obfs":k["obfs"],"ver":k["ver"]} for k in keys]; wjson(SNELLF,d)
+  d=rjson(SNELLF,{}); d["keys"]=[{"id":k["id"],"port":k["port"],"psk":enc(k["psk"]),"obfs":k["obfs"],"ver":k["ver"],"mode":k.get("mode","default")} for k in keys]; wjson(SNELLF,d)
 
 def snell_key_add(d):
   with SNELL_LOCK: return _snell_key_add_impl(d)
@@ -1409,13 +1413,15 @@ def _snell_key_add_impl(d):
   ob=str(d.get("obfs","off")); ver=str(d.get("ver","5"))
   if ob not in SNELL_OBFS or ver not in SNELL_VERS: return 400,{"ok":0,"msg":"Invalid obfs or version"}
   if ver=="6" and ob!="off": return 400,{"ok":0,"msg":"Snell v6 has no obfs layer (it replaces it with traffic shaping): choose obfs off"}
+  mode=str(d.get("mode","default")) if ver=="6" else "default"
+  if mode not in SNELL_MODES: return 400,{"ok":0,"msg":"Invalid v6 mode (default or unshaped)"}
   if len(keys)>=200: return 400,{"ok":0,"msg":"Too many keys"}
   pt=to_port(d.get("port")) if str(d.get("port","")).strip() else snell_acct_free_port(accts,keys)
   if not pt: return 400,{"ok":0,"msg":"No free port in 21000-21999" if not str(d.get("port","")).strip() else "Invalid port"}
   if pt<1024 or snell_port_taken(pt) or pt==snell_cfg()["port"] or pt in {a["port"] for a in accts}|{k["port"] for k in keys} or pt in listen_ports():
     return 400,{"ok":0,"msg":"Port must be 1024 or higher and not in use"}
   n=1+max([int(k["id"][1:]) for k in keys]+[0])
-  keys.append({"id":"k%d"%n,"port":pt,"psk":secrets.token_hex(16),"obfs":ob,"ver":ver}); snell_keys_save(keys); snell_fw(pt,True)
+  keys.append({"id":"k%d"%n,"port":pt,"psk":secrets.token_hex(16),"obfs":ob,"ver":ver,"mode":mode}); snell_keys_save(keys); snell_fw(pt,True)
   return 200,{"ok":1,"id":"k%d"%n}
 
 def snell_key_del(d):
@@ -1428,7 +1434,7 @@ def _snell_key_del_impl(d):
   keys.remove(k); snell_keys_save(keys); snell_fw(k["port"],False); return 200,{"ok":1}
 
 def snell_accts_save(accts):
-  d=rjson(SNELLF,{}); d["accts"]=[{"name":a["name"],"port":a["port"],"psk":enc(a["psk"]),"q":a["q"],"exp":a["exp"],"lim":a["lim"],"used":a["used"],"key":a.get("key",""),"obfs":a["obfs"],"ver":a["ver"]} for a in accts]
+  d=rjson(SNELLF,{}); d["accts"]=[{"name":a["name"],"port":a["port"],"psk":enc(a["psk"]),"q":a["q"],"exp":a["exp"],"lim":a["lim"],"used":a["used"],"key":a.get("key",""),"obfs":a["obfs"],"ver":a["ver"],"mode":a.get("mode","default")} for a in accts]
   wjson(SNELLF,d)
 
 def snell_acct_over(a,today=None):
@@ -1436,7 +1442,7 @@ def snell_acct_over(a,today=None):
   return (a["q"]>0 and a["used"]>=int(a["q"]*1073741824)) or (a["exp"]>0 and a["exp"]<=today)
 
 def snell_acct_conf(a,c):
-  return snell_conf_text(dict(c,port=a["port"],psk=a["psk"],obfs=snell_obfs_for(a["ver"],a["obfs"]),ver=a["ver"]))
+  return snell_conf_text(dict(c,port=a["port"],psk=a["psk"],obfs=snell_obfs_for(a["ver"],a["obfs"]),ver=a["ver"],mode=a.get("mode","default")))
 
 def snell_acct_write(a,c):
   os.makedirs(SNELL_DIR,exist_ok=True); os.chmod(SNELL_DIR,0o750); cmd(["chgrp","nogroup",SNELL_DIR])
@@ -1534,7 +1540,7 @@ def snell_acct_row(a,host,table=None):
   ips=(snell_ips_by_port() if table is None else table).get(a["port"],[])
   left=max(0,a["exp"]-int(time.time()//86400)) if a["exp"] else 0
   return {"u":a["name"],"port":a["port"],"q":a["q"],"ugb":fmt_traffic(a["used"]),"exp":(datetime(1970,1,1)+timedelta(days=a["exp"])).strftime("%Y-%m-%d") if a["exp"] else "Never",
-          "dl":left,"lim":a["lim"],"ips":ips,"over":snell_acct_over(a),"key":a["key"],"line":snell_client_line(dict(snell_cfg(),port=a["port"],psk=a["psk"],obfs=a["obfs"],ver=a["ver"]),host).replace("CK-Snell","CK-"+a["name"],1)}
+          "dl":left,"lim":a["lim"],"ips":ips,"over":snell_acct_over(a),"key":a["key"],"fp":snell_psk_fp(a["psk"]),"line":snell_client_line(dict(snell_cfg(),port=a["port"],psk=a["psk"],obfs=a["obfs"],ver=a["ver"]),host).replace("CK-Snell","CK-"+a["name"],1)}
 
 SNELL_OBFS_HOST="www.apple.com"
 SNELL_FORMATS={"clash":("yaml","Clash / Mihomo"),"stash":("yaml","Stash"),"surge":("conf","Surge / Shadowrocket"),"loon":("conf","Loon"),"line":("txt","Surge line"),"text":("txt","Plain details"),"json":("json","JSON")}
@@ -1542,7 +1548,12 @@ SNELL_FORMATS={"clash":("yaml","Clash / Mihomo"),"stash":("yaml","Stash"),"surge
 def snell_view(a,host,ver=None):
   # one account as the values every format is built from; ver = protocol version the client file should speak (3, 4 or 5)
   h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else "SERVER_IP"
-  return {"name":a["name"],"label":"CK-"+a["name"],"host":h,"port":a["port"],"psk":a["psk"],"ver":ver if ver in SNELL_VERS else a["ver"],"obfs":a["obfs"]}
+  return {"name":a["name"],"label":"CK-"+a["name"],"host":h,"port":a["port"],"psk":a["psk"],"ver":ver if ver in SNELL_VERS else a["ver"],"obfs":a["obfs"],"mode":a.get("mode","default")}
+
+def snell_psk_fp(psk):
+  # first 8 hex digits of sha256(psk): lets the admin compare a client's PSK with the server's without showing either one
+  # (same formula as the CK Client log line: printf %s "$PSK" | sha256sum | cut -c1-8)
+  return hashlib.sha256(str(psk).encode()).hexdigest()[:8] if psk else ""
 
 SNELL_V6_MIN_PSK=12                                                  # mihomo (snell v6): the PSK must be 12..255 bytes
 
@@ -1560,6 +1571,7 @@ def snell_clash_yaml(a,host,ver=None,stash=False):
   v=snell_view(a,host,ver); v["ver"]=snell_wire_version(v["ver"]); v["obfs"]=snell_obfs_for(v["ver"],v["obfs"])
   t="# CK.VPN Snell profile for %s (%s). Snell v4/v5 support depends on the client core version.\nproxies:\n  - name: \"%s\"\n    type: snell\n    server: %s\n    port: %d\n    psk: %s\n"%(v["name"],"Stash" if stash else "Clash / Mihomo",v["label"],v["host"],v["port"],v["psk"])
   if v["obfs"]!="off": t+="    obfs-opts:\n      mode: %s\n      host: %s\n"%(v["obfs"],SNELL_OBFS_HOST)
+  if v["ver"]=="6" and v.get("mode","default")!="default": t+="    mode: %s\n"%v["mode"]          # mihomo: v6 only, must match the server's mode
   return t+"    version: %s\n\nproxy-groups:\n  - name: \"PROXY\"\n    type: select\n    proxies:\n      - \"%s\"\n\nrules:\n  - MATCH,PROXY\n"%(v["ver"],v["label"])
 
 def snell_surge_conf(a,host,ver=None):
@@ -1574,12 +1586,13 @@ def snell_text(a,host,ver=None):
   v=snell_view(a,host,ver); v["obfs"]=snell_obfs_for(v["ver"],v["obfs"])
   note="UDP: %s"%("not supported by Snell v1/v2" if v["ver"] in ("1","2") else "supported (v3 and later)")
   if v["ver"]=="5": note+="\nClash-style cores: write version 4 (v5 is the same wire protocol)"
-  if v["ver"]=="6": note+="\nv6: no obfs layer; PSK 12-255 bytes"
+  if v["ver"]=="6": note+="\nv6: no obfs layer; PSK 12-255 bytes; mode %s (must match the server); only v6 clients can connect"%v.get("mode","default")
   return "CK.VPN Snell account %s\nServer : %s\nPort   : %d\nPSK    : %s\nVersion: %s\nObfs   : %s%s\n%s\n"%(v["name"],v["host"],v["port"],v["psk"],v["ver"],v["obfs"],(" (host %s)"%SNELL_OBFS_HOST) if v["obfs"]!="off" else "",note)
 
 def snell_json(a,host,ver=None):
   v=snell_view(a,host,ver); v["obfs"]=snell_obfs_for(v["ver"],v["obfs"])
   d={"name":v["label"],"type":"snell","server":v["host"],"port":v["port"],"psk":v["psk"],"version":int(v["ver"]),"obfs":v["obfs"]}
+  if v["ver"]=="6": d["mode"]=v.get("mode","default")
   if v["obfs"]!="off": d["obfs-host"]=SNELL_OBFS_HOST
   return json.dumps(d,indent=2)+"\n"
 
@@ -1670,7 +1683,7 @@ def snell_capture_api(d):
   c,r=snell_capture(port,d.get("secs",10))
   if c==200 and a:
     top=max([x["c2s"] for x in r.get("rows",[])]+[0]); g=snell_client_generation(top,snell_obfs_for(a["ver"],a["obfs"]))
-    r["client_gen"]=g; r["key_gen"]=snell_ver_class(a["ver"]); r["gen_mismatch"]=bool(g and g!=r["key_gen"])
+    r["fp"]=snell_psk_fp(a["psk"]); r["client_gen"]=g; r["key_gen"]=snell_ver_class(a["ver"]); r["gen_mismatch"]=bool(g and g!=r["key_gen"])
     r["log"]=snell_server_log(a["name"])
     if snell_psk_mismatch(r["log"]): r["verdict"]="psk"                                  # open-snell logs "message authentication failed" when the PSK (or the obfs) is wrong
   return c,r
@@ -1694,14 +1707,14 @@ def _snell_acct_save_impl(d):
       rc,r=snell_key_add({"obfs":snell_cfg()["obfs"],"ver":snell_cfg()["ver"]})
       if rc!=200: return rc,r
       k=next(x for x in snell_keys() if x["id"]==r["id"])
-    a={"name":n,"port":k["port"],"psk":k["psk"],"q":0.0,"exp":0,"lim":1,"used":0,"key":k["id"],"obfs":k["obfs"],"ver":k["ver"]}; accts.append(a)
+    a={"name":n,"port":k["port"],"psk":k["psk"],"q":0.0,"exp":0,"lim":1,"used":0,"key":k["id"],"obfs":k["obfs"],"ver":k["ver"],"mode":k.get("mode","default")}; accts.append(a)
   newk=str(d.get("key","")) if edit else ""
   if newk and newk!=a["key"]:                                                # move the account to another free key (new port and PSK)
     k=next((x for x in snell_keys() if x["id"]==newk),None)
     if not k: return 400,{"ok":0,"msg":"Key not found"}
     if any(x["key"]==newk for x in accts): return 400,{"ok":0,"msg":"This key already has an account; choose a free key"}
     if not a["key"]: snell_fw(a["port"],False)                               # an account of v1.9.1 owned its port; a key keeps its (open) port
-    a.update(port=k["port"],psk=k["psk"],obfs=k["obfs"],ver=k["ver"],key=k["id"]); SNELL_SEEN.pop(n,None); SNELL_LASTC.pop(n,None)
+    a.update(port=k["port"],psk=k["psk"],obfs=k["obfs"],ver=k["ver"],key=k["id"],mode=k.get("mode","default")); SNELL_SEEN.pop(n,None); SNELL_LASTC.pop(n,None)
   try:
     if str(d.get("q","")).strip()!="": a["q"]=min(max(float(d["q"]),0.0),100000.0)
     if str(d.get("l","")).strip()!="": a["lim"]=min(max(int(float(d["l"])),1),50)
@@ -4292,7 +4305,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
     <div id="snellBins" style="font-size:.78rem;line-height:1.9;direction:ltr;text-align:left;margin-bottom:.4rem"></div>
     <div id="snellJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.6rem">
-      <select id="snellVer" style="width:6.5rem" onchange="snellRelSw()"><option value="all">همه (v1–v5 کنار هم)</option><option value="1">v1 (open-snell)</option><option value="2">v2 (open-snell)</option><option value="3">v3 (open-snell)</option><option value="4">v4</option><option value="5" selected>v5</option><option value="6">v6 (beta?)</option></select>
+      <select id="snellVer" style="width:6.5rem" onchange="snellRelSw()"><option value="all">همه (v1–v5 کنار هم)</option><option value="1">v1 (open-snell)</option><option value="2">v2 (open-snell)</option><option value="3">v3 (open-snell)</option><option value="4">v4</option><option value="5" selected>v5</option><option value="6">v6 (official 6.0.0)</option></select>
       <input id="snellRel" class="hid" style="width:7rem" placeholder="v3.0.1">
       <button class="btn btn-s" id="snellInst" onclick="snellInstall()">نصب Snell</button>
       <input id="snellPort" type="number" min="1024" max="65535" style="width:6rem" placeholder="TCP port">
@@ -4306,7 +4319,8 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
       <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.4rem">
         <input id="skPort" type="number" min="1024" max="65535" style="width:6.5rem" placeholder="Port (auto)">
         <select id="skObfs" style="width:5.5rem"><option value="off">obfs off</option><option value="http">http</option><option value="tls">tls</option></select>
-        <select id="skVer" style="width:6.5rem" onchange="skVerSw()"><option value="1">v1 (open-snell)</option><option value="2">v2 (open-snell)</option><option value="3">v3 (open-snell)</option><option value="4">v4</option><option value="5" selected>v5</option><option value="6">v6 (beta?)</option></select>
+        <select id="skMode" style="width:6.5rem" class="hid" title="v6 mode"><option value="default">mode default</option><option value="unshaped">mode unshaped</option></select>
+        <select id="skVer" style="width:6.5rem" onchange="skVerSw()"><option value="1">v1 (open-snell)</option><option value="2">v2 (open-snell)</option><option value="3">v3 (open-snell)</option><option value="4">v4</option><option value="5" selected>v5</option><option value="6">v6 (official 6.0.0)</option></select>
         <input id="skCount" type="number" min="1" max="20" value="1" style="width:4rem" title="count">
         <button class="btn btn-s" onclick="snellKeyAdd()">ساخت کلید</button>
       </div>
@@ -4804,15 +4818,15 @@ async function loadSnell(){
   if($("snellVer").value!=="all") $("snellVer").value=d.ver; $("snellObfs").value=d.obfs; snellRelSw();
   $("snellBins").innerHTML=Object.keys(d.bins||{}).map(v=>`<span style="margin-inline-end:.5rem">${d.bins[v]?"✅":"▫️"} v${esc(v)}</span>`).join("")+`<span style="color:var(--mu)">${esc(L("(نسخه‌های ۱ تا ۳ با یک سرور open-snell اجرا می‌شوند)","(versions 1-3 run on one open-snell server)"))}</span>`;
   $("snellAccts").innerHTML=(d.accts||[]).length?`<table style="width:100%;font-size:.76rem;border-collapse:collapse"><tr style="color:var(--mu)"><td>${esc(L("نام","Name"))}</td><td>${esc(L("مصرف","Used"))}</td><td>${esc(L("انقضا","Expiry"))}</td><td>IP</td><td></td></tr>`
-    +d.accts.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}<br><span style="color:var(--mu)">${a.port}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.ips.length}/${a.lim}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellCap(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت Connect بزن","Listens for 10 s; press Connect in the client meanwhile"))}">🔍</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellLine(this.dataset.u)">${esc(L("خط","Line"))}</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellDl(this.dataset.u)" title="${esc(L("دانلود با فرمت و نسخهٔ انتخاب‌شده بالا","Download with the format and version chosen above"))}">⬇</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="snellEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="snellDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>"
+    +d.accts.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}<br><span style="color:var(--mu)">${a.port} · fp ${esc(a.fp)}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.ips.length}/${a.lim}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellCap(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت Connect بزن","Listens for 10 s; press Connect in the client meanwhile"))}">🔍</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellLine(this.dataset.u)">${esc(L("خط","Line"))}</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellDl(this.dataset.u)" title="${esc(L("دانلود با فرمت و نسخهٔ انتخاب‌شده بالا","Download with the format and version chosen above"))}">⬇</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="snellEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="snellDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>"
     +(d.kill_ok===false?`<div style="color:var(--wn);font-size:.74rem;margin-top:.3rem">${esc(L("این کرنل قطع اتصال انتخابی (ss -K) را پشتیبانی نمی‌کند؛ محدودیت IP اعمال نمی‌شود.","This kernel does not support targeted socket kill (ss -K): the IP limit is not enforced."))}</div>`:""):"";
   window._snellAccts=d.accts||[];
-  $("snellKeys").innerHTML=(d.keys||[]).length?`<table style="width:100%;border-collapse:collapse">`+(d.keys).map(k=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(k.id)}</b></td><td>${k.port}</td><td>v${esc(k.ver)}${k.obfs!=="off"?" · "+esc(k.obfs):""}${k.exact?"":` <span title="${esc(L("باینری این نسخه نصب نیست؛ سرور پیش‌فرض (v5) اجرا می‌شود. نسخهٔ همین کلید را از بالا نصب کن.","The binary of this version is not installed; the default server (v5) runs it. Install this version above."))}">⚠️</span>`}</td><td>${k.acct?"👤 "+esc(k.acct):esc(L("آزاد","free"))}</td><td>${k.acct?"":`<button class="btn btn-s btn-d" data-id="${esc(k.id)}" onclick="snellKeyDel(this.dataset.id)">✕</button>`}</td></tr>`).join("")+"</table>":"";
+  $("snellKeys").innerHTML=(d.keys||[]).length?`<table style="width:100%;border-collapse:collapse">`+(d.keys).map(k=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(k.id)}</b></td><td>${k.port} <span style="color:var(--mu)">fp ${esc(k.fp)}</span></td><td>v${esc(k.ver)}${k.obfs!=="off"?" · "+esc(k.obfs):""}${k.mode&&k.mode!=="default"?" · "+esc(k.mode):""}${k.exact?"":` <span title="${esc(L("باینری این نسخه نصب نیست؛ سرور پیش‌فرض (v5) اجرا می‌شود. نسخهٔ همین کلید را از بالا نصب کن.","The binary of this version is not installed; the default server (v5) runs it. Install this version above."))}">⚠️</span>`}</td><td>${k.acct?"👤 "+esc(k.acct):esc(L("آزاد","free"))}</td><td>${k.acct?"":`<button class="btn btn-s btn-d" data-id="${esc(k.id)}" onclick="snellKeyDel(this.dataset.id)">✕</button>`}</td></tr>`).join("")+"</table>":"";
   const e=$("snellLine"); e.style.display=d.on&&d.line?"block":"none"; e.innerText=d.line||""; $("snellRegen").style.display=d.on?"inline":"none";
   if(j.run&&!snellPoll) snellPoll=setInterval(loadSnell,3000);
   if(!j.run&&snellPoll){clearInterval(snellPoll); snellPoll=null}
 }
-function snellRelSw(){const v=$("snellVer").value, known=v==="all"||v==="1"||v==="2"||v==="3"||v==="4"||v==="5"; $("snellRel").classList.toggle("hid",known);
+function snellRelSw(){const v=$("snellVer").value, known=v==="all"||v==="1"||v==="2"||v==="3"||v==="4"||v==="5"||v==="6"; $("snellRel").classList.toggle("hid",known);
   if(known) $("snellRel").value=""}
 async function snellInstall(){
   if(!confirm(L("snell-server از سرور رسمی Surge دانلود می‌شود. SSH و Dropbear تغییری نمی‌کنند. ادامه؟","snell-server will be downloaded from Surge's own server. SSH and Dropbear are not changed. Continue?"))) return;
@@ -4848,7 +4862,7 @@ async function snellCap(u){
     psk:L("سرور لاگ کرد «Decryption failed / message authentication failed»: اتصال رسید و obfs خوانده شد ولی رمزگشایی نشد. یا PSK کلاینت با سرور فرق دارد، یا لایهٔ رمزنگاری کلاینت برای این نسخه با سرور نمی‌خواند (اگر نسخهٔ دیگری از همین پنل با همین کلاینت کار می‌کند، مشکل از پیاده‌سازی کلاینت است).","The server logged “Decryption failed / message authentication failed”: the connection arrived and was read but could not be decrypted. Either the client's PSK differs from the server's, or the client's cipher layer for this version does not match the server (if another version from this panel works with the same client, the client implementation is the suspect)."),
     answered:L("سرور جواب داد: handshake رد نشده؛ مشکل جای دیگری است (مسیر برگشت، کلاینت).","The server answered: the handshake was not rejected; the problem is elsewhere (return path, client).")}[r.verdict];
   const G=r.gen_mismatch?L("⚠️ اندازهٔ بسته‌های کلاینت نشان می‌دهد نسخهٔ "+r.client_gen+" صحبت می‌کند ولی کلید این اکانت "+r.key_gen+" است (نسخهٔ کلاینت و کلید را یکی کن). این حدس از اندازهٔ بسته‌هاست.","⚠️ The client's packet sizes look like "+r.client_gen+" but this account's key is "+r.key_gen+" (make client and key the same version). A guess from packet sizes.")+"\n":"";
-  e.innerText=V+"\n"+G+(r.log&&r.log.length?"server log: "+r.log.join(" | ")+"\n":"")+(r.rows||[]).map(x=>`${x.ip}:${x.port}  → ${x.c2s} B (${x.pk_c2s} pk)  ← ${x.s2c} B (${x.pk_s2c} pk)${x.syn?" SYN":""}${x.fin_srv?" server-FIN":""}${x.rst_srv?" server-RST":""}`).join("\n")
+  e.innerText=V+"\n"+G+(r.fp?"PSK fingerprint (panel): "+r.fp+" — "+L("باید با اثرانگشت PSK در لاگ کلاینت یکی باشد؛ اگر فرق دارد، پروفایل کلاینت کهنه است (کلید عوض شده).","must equal the PSK fingerprint in the client log; if it differs the client profile is stale (the key was changed).")+"\n":"")+(r.log&&r.log.length?"server log: "+r.log.join(" | ")+"\n":"")+(r.rows||[]).map(x=>`${x.ip}:${x.port}  → ${x.c2s} B (${x.pk_c2s} pk)  ← ${x.s2c} B (${x.pk_s2c} pk)${x.syn?" SYN":""}${x.fin_srv?" server-FIN":""}${x.rst_srv?" server-RST":""}`).join("\n")
 }
 async function snellDl(u){
   const fmt=$("snFmt").value, ver=$("snFver").value;
@@ -4872,11 +4886,11 @@ async function loadSnellKeys(){
   $("nkey").innerHTML=free.length?free.map(k=>`<option value="${esc(k.id)}">${esc(k.id)} · ${k.port} · v${esc(k.ver)}${k.obfs!=="off"?" · "+esc(k.obfs):""}</option>`).join(""):`<option value="">${esc(L("کلید آزاد نیست: در تب Snell بساز","no free key: create one in the Snell tab"))}</option>`;
   if(cur&&free.some(k=>k.id===cur)) $("nkey").value=cur
 }
-function skVerSw(){const v6=$("skVer").value==="6"; if(v6) $("skObfs").value="off"; $("skObfs").disabled=v6}
+function skVerSw(){const v6=$("skVer").value==="6"; if(v6) $("skObfs").value="off"; $("skObfs").disabled=v6; $("skMode").classList.toggle("hid",!v6); if(!v6) $("skMode").value="default"}
 async function snellKeyAdd(){
   const n=Math.min(Math.max(parseInt($("skCount").value)||1,1),20); let err="";
   for(let i=0;i<n;i++){
-    const r=await api("/api/snell/key","POST",{port:i===0?$("skPort").value:"",obfs:$("skObfs").value,ver:$("skVer").value});
+    const r=await api("/api/snell/key","POST",{port:i===0?$("skPort").value:"",obfs:$("skObfs").value,ver:$("skVer").value,mode:$("skMode").value});
     if(!r.ok){err=r.msg||"Error";break}
   }
   $("skPort").value=""; if(err) alert(err); loadSnell()
