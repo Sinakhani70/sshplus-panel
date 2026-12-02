@@ -120,10 +120,11 @@ func (c *Client) Start() error {
 		return fmt.Errorf("%s", explain(firstErr))
 	}
 	c.link.Store(true)
-	if c.pingTarget != "" && c.pingTarget != "off" {
-		c.wg.Add(1)
-		go c.pingLoop()
+	if ms, err := c.rtt(5 * time.Second); err == nil {
+		c.ping.Store(ms)
 	}
+	c.wg.Add(1)
+	go c.pingLoop()
 	return nil
 }
 
@@ -150,9 +151,8 @@ func (c *Client) pingLoop() {
 		case <-c.ctx.Done():
 			return
 		case <-t.C:
-			ms, err := c.measure(c.pingTarget, 5*time.Second)
-			var se *ServerError
-			if err == nil || errors.As(err, &se) {
+			ms, err := c.rtt(5 * time.Second)
+			if err == nil {
 				fails = 0
 				c.ping.Store(ms)
 				c.link.Store(true)
@@ -257,4 +257,23 @@ var probeTimeout = 6 * time.Second
 func isTimeout(err error) bool {
 	var ne net.Error
 	return errors.As(err, &ne) && ne.Timeout()
+}
+
+// rtt is the network round trip to the Snell server: the time of a TCP connect to its port. It is
+// what a ping to the server shows. (Timing "connect to a target through the server" instead would
+// include the server's own connect to that target, seconds when the target is slow or blocked.)
+func (c *Client) rtt(timeout time.Duration) (int64, error) {
+	ctx, cancel := context.WithTimeout(c.ctx, timeout)
+	defer cancel()
+	start := time.Now()
+	conn, err := c.cfg.dialRaw(ctx, nil)
+	if err != nil {
+		return -1, err
+	}
+	ms := time.Since(start).Milliseconds()
+	conn.Close()
+	if ms < 1 {
+		ms = 1
+	}
+	return ms, nil
 }
