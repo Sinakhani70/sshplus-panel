@@ -512,7 +512,8 @@ def snell_exact_bin(ver):
 def snell_ports_used():
   # every port Snell owns: the shared server (while enabled), the keys and the accounts (a stopped account keeps its port)
   c=snell_cfg(); d=rjson(SNELLF,{})
-  return ({c["port"]} if c["on"] else set())|{to_port(k.get("port")) for k in d.get("keys",[]) if isinstance(k,dict)}|{to_port(a.get("port")) for a in d.get("accts",[]) if isinstance(a,dict)}
+  rc_=rjson(RLF,{}); rl_p={to_port(rc_.get("port"))} if rc_.get("on") else set()
+  return rl_p|({c["port"]} if c["on"] else set())|{to_port(k.get("port")) for k in d.get("keys",[]) if isinstance(k,dict)}|{to_port(a.get("port")) for a in d.get("accts",[]) if isinstance(a,dict)}
 
 def snell_port_taken(pt):
   pc=rjson(PORTS,{})
@@ -1330,6 +1331,337 @@ def awg_verdict(pk_in,present,ep,hs,over):
   if pk_in==0: return "none"                             # no UDP packet reached the port: address, port or a firewall
   if not ep: return "params"                             # packets arrive but the peer's endpoint never changed: S1-S4 / H1-H4 / HeaderProtectionKey differ
   return "handshake"                                     # endpoint changes but no handshake: I1 / obfuscation does not match, or the key is not this account's
+
+
+# ---------- VLESS + REALITY (Xray-core): own tab. One Xray process, one VLESS client (UUID) per account; volume and expiry from Xray's stats API ----------
+# Opt-in: nothing is installed or opened until the buttons are pressed. Config keys follow the Xray documentation (realitySettings: dest, serverNames, privateKey,
+# shortIds; client flow xtls-rprx-vision); `xray api statsquery -pattern ... -reset` and `xray x25519` were checked in the Xray-core source.
+RLF="/etc/SSHPlus/reality.json"; RL_DIR="/etc/SSHPlus/xray"; RL_CONF=RL_DIR+"/config.json"; RL_BIN="/usr/local/bin/xray"; RL_UNIT="sshplus-xray"
+RL_API_PORT=10085; RL_PORTS=(443,8443,4443,2083,2087,2096,9443,10443)
+RLS={"run":False,"steps":[],"ok":None}; RLL=threading.Lock(); RL_LOCK=threading.RLock()
+RL_NAME_RE=re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,23}\Z"); RL_HOST_RE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,251}\.[A-Za-z]{2,}\Z")
+RL_UUID_RE=re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z"); RL_KEY_RE=re.compile(r"^[A-Za-z0-9_-]{43}\Z"); RL_SID_RE=re.compile(r"^[0-9a-f]{2,16}\Z")
+RL_FP=("chrome","firefox","safari","ios","android","edge","random")
+RL_CANDIDATES=("www.microsoft.com","www.apple.com","www.samsung.com","www.amazon.com","www.nvidia.com","addons.mozilla.org","www.tesla.com","dl.google.com")   # popular TLS 1.3 + HTTP/2 sites; only the server's own test decides
+RL_FORMATS={"link":("txt","vless:// link"),"clash":("yaml","Clash / Mihomo"),"xray":("json","Xray client config"),"text":("txt","Plain details")}
+
+def rl_cfg():
+  d=rjson(RLF,{}); sni=str(d.get("sni","")); 
+  peers=[]
+  for x in d.get("peers",[]):
+    if not isinstance(x,dict) or not RL_NAME_RE.match(str(x.get("name",""))) or not RL_UUID_RE.match(str(x.get("uuid",""))): continue
+    try: peers.append({"name":x["name"],"uuid":x["uuid"],"q":max(0.0,float(x.get("q",0) or 0)),"exp":int(x.get("exp",0) or 0),"used":int(x.get("used",0) or 0)})
+    except (ValueError,TypeError): continue
+  fp=d.get("fp") if d.get("fp") in RL_FP else "chrome"; pub=str(d.get("pbk","")); sid=str(d.get("sid",""))
+  return {"on":bool(d.get("on")),"port":to_port(d.get("port")),"sni":sni if RL_HOST_RE.match(sni) else "","fp":fp,"priv":str(d.get("priv","")),
+          "pbk":pub if RL_KEY_RE.match(pub) else "","sid":sid if RL_SID_RE.match(sid) else "","tests":d.get("tests") if isinstance(d.get("tests"),list) else [],"peers":peers}
+
+def rl_save(c): wjson(RLF,{k:c[k] for k in ("on","port","sni","fp","priv","pbk","sid","tests","peers")})
+
+def rl_b64(b): return base64.urlsafe_b64encode(b).decode().rstrip("=")
+
+def rl_parse_x25519(o):
+  # `xray x25519` printed "Private key: / Public key:" in older versions and "PrivateKey: / Password (PublicKey): / Hash32:" in newer ones
+  a=re.search(r"Private ?key:\s*(\S+)",o,re.I); b=re.search(r"(?:Public ?key|Password \(PublicKey\)|Password):\s*(\S+)",o,re.I)
+  return (a.group(1),b.group(1)) if a and b and RL_KEY_RE.match(a.group(1)) and RL_KEY_RE.match(b.group(1)) else None
+
+def rl_keypair():
+  # X25519 pair in the base64url form Xray uses; python3-cryptography when present, otherwise `xray x25519` (its output text changed between versions)
+  try:
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+    from cryptography.hazmat.primitives import serialization as S
+    k=X25519PrivateKey.generate()
+    return rl_b64(k.private_bytes(S.Encoding.Raw,S.PrivateFormat.Raw,S.NoEncryption())),rl_b64(k.public_key().public_bytes(S.Encoding.Raw,S.PublicFormat.Raw)),""
+  except Exception: pass
+  rc,o,_=cmd([RL_BIN,"x25519"],15); k=rl_parse_x25519(o) if rc==0 else None
+  return (k[0],k[1],"") if k else ("","","could not create an X25519 key (python3-cryptography missing and `xray x25519` unreadable)")
+
+def rl_over(x,today=None):
+  today=int(time.time()//86400) if today is None else today
+  return (x["q"]>0 and x["used"]>=int(x["q"]*1073741824)) or (x["exp"]>0 and x["exp"]<=today)
+
+def rl_xray_config(c,today=None):
+  # clients that are over their volume / date are left out; the file is the whole truth of who may connect
+  cl=[{"id":x["uuid"],"flow":"xtls-rprx-vision","email":x["name"],"level":0} for x in c["peers"] if not rl_over(x,today)]
+  return {"log":{"loglevel":"warning"},"stats":{},"api":{"tag":"api","services":["StatsService"]},
+    "policy":{"levels":{"0":{"statsUserUplink":True,"statsUserDownlink":True}},"system":{"statsInboundUplink":True,"statsInboundDownlink":True}},
+    "inbounds":[{"tag":"api","listen":"127.0.0.1","port":RL_API_PORT,"protocol":"dokodemo-door","settings":{"address":"127.0.0.1"}},
+      {"tag":"reality-in","listen":"0.0.0.0","port":c["port"],"protocol":"vless","settings":{"clients":cl,"decryption":"none"},
+       "streamSettings":{"network":"tcp","security":"reality","realitySettings":{"show":False,"dest":c["sni"]+":443","xver":0,"serverNames":[c["sni"]],"privateKey":dec(c["priv"]),"shortIds":[c["sid"]]}},
+       "sniffing":{"enabled":True,"destOverride":["http","tls","quic"]}}],
+    "outbounds":[{"protocol":"freedom","tag":"direct"},{"protocol":"blackhole","tag":"block"}],
+    "routing":{"rules":[{"type":"field","inboundTag":["api"],"outboundTag":"api"}]}}
+
+def rl_write(c):
+  os.makedirs(RL_DIR,exist_ok=True); os.chmod(RL_DIR,0o750); cmd(["chgrp","nogroup",RL_DIR]); old=os.umask(0o027)
+  try: open(RL_CONF,"w").write(json.dumps(rl_xray_config(c),indent=2)+"\n")
+  finally: os.umask(old)
+  cmd(["chgrp","nogroup",RL_CONF]); os.chmod(RL_CONF,0o640)
+
+def rl_link(c,x,host):
+  from urllib.parse import quote
+  q="encryption=none&flow=xtls-rprx-vision&security=reality&sni=%s&fp=%s&pbk=%s&sid=%s&type=tcp&headerType=none"%(c["sni"],c["fp"],c["pbk"],c["sid"])
+  return "vless://%s@%s:%d?%s#%s"%(x["uuid"],host,c["port"],q,quote("CK-"+x["name"]))
+
+def rl_clash(c,x,host):
+  return ('# CK.VPN VLESS Reality profile for %s (Clash / Mihomo)\nproxies:\n  - name: "CK-%s"\n    type: vless\n    server: %s\n    port: %d\n    uuid: %s\n    network: tcp\n    tls: true\n    udp: true\n'
+          '    flow: xtls-rprx-vision\n    servername: %s\n    client-fingerprint: %s\n    reality-opts:\n      public-key: %s\n      short-id: %s\n\nproxy-groups:\n  - name: "PROXY"\n    type: select\n    proxies:\n      - "CK-%s"\n\nrules:\n  - MATCH,PROXY\n'
+          %(x["name"],x["name"],host,c["port"],x["uuid"],c["sni"],c["fp"],c["pbk"],c["sid"],x["name"]))
+
+def rl_xray_client(c,x,host):
+  return json.dumps({"log":{"loglevel":"warning"},"inbounds":[{"listen":"127.0.0.1","port":10808,"protocol":"socks","settings":{"udp":True}}],
+    "outbounds":[{"protocol":"vless","tag":"proxy","settings":{"vnext":[{"address":host,"port":c["port"],"users":[{"id":x["uuid"],"encryption":"none","flow":"xtls-rprx-vision"}]}]},
+      "streamSettings":{"network":"tcp","security":"reality","realitySettings":{"serverName":c["sni"],"fingerprint":c["fp"],"publicKey":c["pbk"],"shortId":c["sid"],"spiderX":"/"}}}]},indent=2)+"\n"
+
+def rl_peer_file(name,fmt,host):
+  c=rl_cfg(); x=next((y for y in c["peers"] if y["name"]==name),None)
+  if not x or not c["pbk"] or fmt not in RL_FORMATS: return None
+  h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else (pub_ip()[0] or "SERVER_IP")
+  if fmt=="link": t=rl_link(c,x,h)+"\n"
+  elif fmt=="clash": t=rl_clash(c,x,h)
+  elif fmt=="xray": t=rl_xray_client(c,x,h)
+  else: t="CK.VPN VLESS Reality account %s\nServer : %s\nPort   : %d\nUUID   : %s\nFlow   : xtls-rprx-vision\nSecurity: reality\nSNI    : %s\nFingerprint: %s\nPublic key: %s\nShort ID: %s\nNetwork: tcp\n"%(name,h,c["port"],x["uuid"],c["sni"],c["fp"],c["pbk"],c["sid"])
+  return t,"ck-%s%s.%s"%(name,"" if fmt=="link" else "-"+fmt,RL_FORMATS[fmt][0])
+
+def rl_test_site(host):
+  # one site: TLS 1.3 forced, HTTP/2 wanted; returns {"host","ok","ms","h2"}
+  rc,o,_=cmd(["curl","-sS","-o","/dev/null","--tlsv1.3","--http2","--max-time","6","-w","%{http_version} %{time_appconnect}","https://"+host+"/"],10)
+  m=re.match(r"^(\S+) ([0-9.]+)$",o.strip())
+  if rc not in (0,22) or not m: return {"host":host,"ok":False,"ms":0,"h2":False}
+  ms=int(float(m.group(2))*1000); return {"host":host,"ok":ms>0,"ms":ms,"h2":m.group(1)=="2"}
+
+def rl_pick_site(results):
+  # best = TLS 1.3 and HTTP/2 both working, then the lowest handshake time; None when nothing qualifies
+  good=[r for r in results if r["ok"] and r["h2"]]
+  return min(good,key=lambda r:r["ms"])["host"] if good else ""
+
+def rl_scan(hosts=None):
+  from concurrent.futures import ThreadPoolExecutor
+  hs=list(hosts or RL_CANDIDATES)
+  with ThreadPoolExecutor(max_workers=len(hs)) as ex: res=list(ex.map(rl_test_site,hs))
+  return res,rl_pick_site(res)
+
+def rl_pick_port(want=0):
+  tcp=set(listen_ports())|snell_ports_used()|tls_taken()|{22,2053}|set(sshd_ports())|{to_port(x) for k in ("db","tdb","gdb") for x in rjson(PORTS,{}).get(k,[])}
+  if want: return want if want not in tcp or want==rl_cfg()["port"] else 0
+  return next((p for p in RL_PORTS if p not in tcp),0)
+
+def rl_fw(port,add=True):
+  k=fw_kind()
+  if k=="ufw": cmd(["ufw"]+([] if add else ["delete"])+["allow",f"{port}/tcp"])
+  elif k=="firewalld":
+    o="--add-port=%d/tcp"%port if add else "--remove-port=%d/tcp"%port
+    cmd(["firewall-cmd","--permanent",o]); cmd(["firewall-cmd",o])
+  return k
+
+def rl_stats(reset=True):
+  # {"email": bytes up+down} from the Xray stats API (with -reset the values are the bytes since the last query)
+  if not os.path.exists(RL_BIN): return None
+  rc,o,_=cmd([RL_BIN,"api","statsquery","--server=127.0.0.1:%d"%RL_API_PORT,"-pattern","user>>>"]+(["-reset"] if reset else []),10)
+  if rc!=0: return None
+  try: st=json.loads(o).get("stat") or []
+  except ValueError: return None
+  out={}
+  for e in st:
+    m=re.match(r"^user>>>(.+)>>>traffic>>>(uplink|downlink)\Z",str(e.get("name","")))
+    try: v=int(e.get("value",0) or 0)
+    except (ValueError,TypeError): continue
+    if m: out[m.group(1)]=out.get(m.group(1),0)+v
+  return out
+
+RL_SEEN={}
+def rl_collect():
+  # one stats query with reset: the bytes are added to every account's `used`, and to a running total the connection test compares
+  st=rl_stats(True)
+  if st is None: return None
+  with RL_LOCK:
+    c=rl_cfg()
+    for x in c["peers"]:
+      d=st.get(x["name"],0); x["used"]+=d; RL_SEEN[x["name"]]=RL_SEEN.get(x["name"],0)+d
+    if st: rl_save(c)
+  return st
+
+def rl_restart_if_changed(c):
+  # rewrite the config when the set of allowed clients changed and restart (connections of all users reconnect within a second)
+  try: cur=open(RL_CONF).read()
+  except OSError: cur=""
+  new=json.dumps(rl_xray_config(c),indent=2)+"\n"
+  if cur!=new:
+    rl_write(c)
+    if c["on"]: cmd(["systemctl","restart",RL_UNIT],60)
+    return True
+  return False
+
+def rl_loop_once():
+  c=rl_cfg()
+  if not c["on"] or not os.path.exists(RL_BIN) or not c["pbk"]: return
+  rl_collect()
+  with RL_LOCK: rl_restart_if_changed(rl_cfg())
+
+def rl_loop():
+  while True:
+    try: rl_loop_once()
+    except Exception: pass
+    time.sleep(10)
+
+def rl_state():
+  c=rl_cfg(); now=int(time.time())
+  with RLL: job=json.loads(json.dumps(RLS))
+  ver=((cmd([RL_BIN,"version"])[1].splitlines() or [""])[0][:60]) if os.path.exists(RL_BIN) else ""
+  rows=[{"u":x["name"],"ugb":fmt_traffic(x["used"]),"q":x["q"],"over":rl_over(x),"exp":(datetime(1970,1,1)+timedelta(days=x["exp"])).strftime("%Y-%m-%d") if x["exp"] else "Never",
+         "dl":max(0,x["exp"]-int(now//86400)) if x["exp"] else 0,"fp":hashlib.sha256(x["uuid"].encode()).hexdigest()[:8]} for x in c["peers"]]
+  return {"installed":os.path.exists(RL_BIN),"ver":ver,"on":c["on"],"up":cmd(["systemctl","is-active",RL_UNIT])[0]==0,"port":c["port"],"sni":c["sni"],"fp":c["fp"],
+          "pbk_fp":hashlib.sha256(c["pbk"].encode()).hexdigest()[:8] if c["pbk"] else "","sid":c["sid"],"tests":c["tests"],"job":job,"fw":fw_kind(),"peers":rows,"candidates":list(RL_CANDIDATES)}
+
+def rl_install_job():
+  env=dict(ENV,DEBIAN_FRONTEND="noninteractive")
+  def step(label,ok,txt=""):
+    with RLL: RLS["steps"].append({"t":label,"ok":ok,"x":txt[-300:]})
+  def run(label,c,t=300):
+    try: r=subprocess.run(c,capture_output=True,text=True,timeout=t,env=env); ok=r.returncode==0; out=r.stdout+r.stderr
+    except Exception as e: ok=False; out=str(e)
+    step(label,ok,out); return ok
+  import tempfile
+  try:
+    asset={"x86_64":"Xray-linux-64.zip","amd64":"Xray-linux-64.zip","aarch64":"Xray-linux-arm64-v8a.zip","arm64":"Xray-linux-arm64-v8a.zip"}.get(cmd(["uname","-m"])[1])
+    if not asset: step("unsupported CPU: "+cmd(["uname","-m"])[1],False); return
+    if not shutil.which("unzip",path=ENV["PATH"]) and not run("install unzip",["apt-get","install","-y","-qq","unzip"]): return
+    tmp=tempfile.mkdtemp(prefix="xray")
+    try:
+      base="https://github.com/XTLS/Xray-core/releases/latest/download/"
+      z=tmp+"/x.zip"
+      if not run("download "+asset+" (latest Xray-core release)",["curl","-fsSL","--max-time","180","-o",z,base+asset],200): return
+      rc,dg,_=cmd(["curl","-fsSL","--max-time","30",base+asset+".dgst"],40)
+      m=re.search(r"SHA2-256=\s*([0-9a-fA-F]{64})",dg) if rc==0 else None
+      real=hashlib.sha256(open(z,"rb").read()).hexdigest()
+      if m and m.group(1).lower()!=real: step("checksum MISMATCH: the download is not the published file",False,"expected %s got %s"%(m.group(1),real)); return
+      step("checksum "+("verified (SHA-256 matches the published .dgst)" if m else "NOT verified: the .dgst file could not be read"),True)
+      if not run("unpack",["unzip","-o","-q",z,"xray","-d",tmp]): return
+      if not os.path.exists(tmp+"/xray"): step("xray is not inside the archive",False); return
+      os.chmod(tmp+"/xray",0o755); shutil.copy(tmp+"/xray",RL_BIN+".new"); os.replace(RL_BIN+".new",RL_BIN)
+    finally: shutil.rmtree(tmp,ignore_errors=True)
+    v=cmd([RL_BIN,"version"])[1].splitlines()[:1]
+    step("Xray installed: "+(v[0][:60] if v else "?"),True)
+  finally:
+    with RLL: RLS["run"]=False; RLS["ok"]=bool(RLS["steps"]) and all(s["ok"] for s in RLS["steps"])
+
+def rl_install():
+  with RLL:
+    if RLS["run"]: return 200,{"ok":1,"running":True}
+    RLS.update(run=True,steps=[],ok=None)
+  threading.Thread(target=rl_install_job,daemon=True).start()
+  return 200,{"ok":1}
+
+def rl_toggle(d):
+  with RL_LOCK: return _rl_toggle_impl(d)
+
+def _rl_toggle_impl(d):
+  c=rl_cfg()
+  if not d.get("on"):
+    cmd(["systemctl","disable","--now",RL_UNIT],60)
+    if c["on"] and c["port"]: rl_fw(c["port"],False)
+    c["on"]=False; rl_save(c); return 200,dict(rl_state(),ok=1)
+  if not os.path.exists(RL_BIN): return 400,{"ok":0,"msg":"Xray is not installed (press Install first)"}
+  # automatic best config: free port (443 first), the fastest TLS 1.3 + HTTP/2 site as camouflage, fresh keys
+  pt=rl_pick_port(to_port(d.get("port"))) if to_port(d.get("port")) else (c["port"] if (c["on"] and c["port"]) else rl_pick_port())
+  if not pt: return 400,{"ok":0,"msg":"No free TCP port (443 / 8443 / ...), or the chosen port is in use"}
+  sni=str(d.get("sni","")).strip().lower()
+  if sni and not RL_HOST_RE.match(sni): return 400,{"ok":0,"msg":"Invalid SNI host name"}
+  fp=str(d.get("fp") or c["fp"])
+  if fp not in RL_FP: return 400,{"ok":0,"msg":"Invalid fingerprint"}
+  if not sni:
+    if c["sni"] and not d.get("rescan"): sni=c["sni"]
+    else:
+      res,sni=rl_scan(); c["tests"]=res
+      if not sni: return 400,dict(rl_state(),ok=0,msg="None of the candidate sites answered with TLS 1.3 + HTTP/2 from this server; type an SNI host that does (a site you control or a big site that works here)")
+  if not c["priv"] or not c["pbk"]:
+    pr,pb,er=rl_keypair()
+    if er: return 500,{"ok":0,"msg":er}
+    c["priv"]=enc(pr); c["pbk"]=pb
+  if not c["sid"]: c["sid"]=secrets.token_hex(4)
+  if c["on"] and pt!=c["port"]: rl_fw(c["port"],False)
+  c.update(port=pt,sni=sni,fp=fp,on=True); rl_save(c); rl_write(c); rl_fw(pt,True)
+  cmd(["systemctl","enable",RL_UNIT]); cmd(["systemctl","restart",RL_UNIT],60); time.sleep(2)
+  if cmd(["systemctl","is-active",RL_UNIT])[0]!=0:
+    _,j,_=cmd(["journalctl","-u",RL_UNIT,"-n","6","--no-pager","-o","cat"])
+    return 500,dict(rl_state(),ok=0,msg="Xray did not start: "+j[-250:])
+  return 200,dict(rl_state(),ok=1)
+
+def rl_rescan():
+  # re-test the candidate sites (and keep the current choice unless asked)
+  res,best=rl_scan()
+  with RL_LOCK:
+    c=rl_cfg(); c["tests"]=res; rl_save(c)
+  return 200,dict(rl_state(),ok=1,best=best)
+
+def rl_regen():
+  with RL_LOCK:
+    c=rl_cfg()
+    pr,pb,er=rl_keypair()
+    if er: return 500,{"ok":0,"msg":er}
+    c["priv"]=enc(pr); c["pbk"]=pb; c["sid"]=secrets.token_hex(4); rl_save(c); rl_write(c)
+    if c["on"]: cmd(["systemctl","restart",RL_UNIT],60)
+    return 200,dict(rl_state(),ok=1)
+
+def rl_peer_save(d):
+  with RL_LOCK: return _rl_peer_save_impl(d)
+
+def _rl_peer_save_impl(d):
+  c=rl_cfg(); n=str(d.get("u","")).strip(); edit=bool(d.get("edit")); x=next((y for y in c["peers"] if y["name"]==n),None)
+  if not c["pbk"] or not c["sni"] or not c["port"]: return 400,{"ok":0,"msg":"Enable Reality once first (Reality tab)"}
+  if edit and not x: return 404,{"ok":0,"msg":"Not found"}
+  if not edit:
+    if not RL_NAME_RE.match(n): return 400,{"ok":0,"msg":"Name: letters, digits, _ and - (starts with a letter, max 24)"}
+    if x: return 400,{"ok":0,"msg":"An account with this name exists"}
+    import uuid
+    x={"name":n,"uuid":str(uuid.uuid4()),"q":0.0,"exp":0,"used":0}; c["peers"].append(x)
+  elif d.get("newid"):
+    import uuid
+    x["uuid"]=str(uuid.uuid4())
+  try:
+    if str(d.get("q","")).strip()!="": x["q"]=min(max(float(d["q"]),0.0),100000.0)
+    days=int(float(d.get("d") or 0))
+  except (ValueError,TypeError): return 400,{"ok":0,"msg":"Invalid number"}
+  if not edit and days<=0: days=30
+  if days>0: x["exp"]=int(time.time()//86400)+min(days,36500)
+  if edit and d.get("never"): x["exp"]=0
+  if d.get("rst"): x["used"]=0
+  rl_save(c); rl_restart_if_changed(c)
+  return 200,{"ok":1,"u":n}
+
+def rl_peer_del(d):
+  with RL_LOCK:
+    c=rl_cfg(); x=next((y for y in c["peers"] if y["name"]==str(d.get("u",""))),None)
+    if not x: return 404,{"ok":0,"msg":"Not found"}
+    c["peers"].remove(x); rl_save(c); rl_restart_if_changed(c); return 200,{"ok":1}
+
+def rl_capture(name,secs=10):
+  # listens on the Reality port while the client connects; Reality hides failures from the network, so the verdict comes from the account's traffic counter
+  c=rl_cfg(); x=next((y for y in c["peers"] if y["name"]==name),None)
+  if not x or not c["port"]: return 404,{"ok":0,"msg":"Not found"}
+  secs=min(max(int(secs),3),20)
+  try: sk=socket.socket(socket.AF_PACKET,socket.SOCK_RAW,socket.htons(3)); sk.settimeout(0.4)
+  except Exception as e: return 500,{"ok":0,"msg":"Packet capture is not available: "+str(e)[:80]}
+  rl_collect(); before=RL_SEEN.get(name,0); agg={}; end=time.time()+secs
+  try:
+    while time.time()<end:
+      try: buf,a=sk.recvfrom(65535)
+      except socket.timeout: continue
+      if a[0]=="lo": continue
+      r=parse_tcp_frame(buf,a[3],a[1],a[2],c["port"])
+      if not r: continue
+      ip,cp,dr,ln,fl=r; e=agg.setdefault((ip,cp),{"c2s":0,"s2c":0}); e[dr]+=ln
+  finally: sk.close()
+  rl_collect(); after=RL_SEEN.get(name,0)
+  rows=[dict(ip=k[0],port=k[1],**v) for k,v in agg.items()]; rows.sort(key=lambda r:-(r["c2s"]+r["s2c"]))
+  return 200,{"ok":1,"secs":secs,"rows":rows[:20],"counted":max(0,after-before),"verdict":rl_verdict(len(rows),after-before,rl_over(x))}
+
+def rl_verdict(conns,counted,over):
+  # interpretation: Reality answers every connection with the camouflage site's TLS, so only the account's own counter proves that the client authenticated
+  if over: return "over"
+  if counted>0: return "ok"                # this account's traffic was counted: keys, SNI, short id and UUID are right
+  if conns==0: return "none"               # nothing reached the port: address, port or a firewall
+  return "auth"                            # connections arrived but nothing was counted: UUID, public key, short id or SNI differ (the server then acts as the camouflage site)
 
 
 # ---------- Network monitor: ping / jitter / loss from this server to chosen targets, plus per-session TCP stats ----------
@@ -2851,7 +3183,7 @@ def cert_reload_check():
 
 # ---- 2) encrypted backup / restore
 BK_MAGIC=b"CKBK1"
-BK_FILES=[CFG,PORTS,BV,META,TCONF,TKEY,TKEY+".pub",TKH,SECRETK,DB,TGC,TPL,HIST,CERT,CKEY,TLSC,WGPRIV,WGPUB,SNELLF,AWGF]
+BK_FILES=[CFG,PORTS,BV,META,TCONF,TKEY,TKEY+".pub",TKH,SECRETK,DB,TGC,TPL,HIST,CERT,CKEY,TLSC,WGPRIV,WGPUB,SNELLF,AWGF,RLF]
 
 def bk_key(pw,salt): return base64.urlsafe_b64encode(hashlib.pbkdf2_hmac("sha256",pw.encode(),salt,200000,32))
 
@@ -3408,6 +3740,17 @@ class H(BaseHTTPRequestHandler):
         if r is None: s.js({"err":404},404)
         else: s.raw(r[0].encode(),"text/plain; charset=utf-8",200,{"Content-Disposition":'attachment; filename="%s"'%r[1],"Cache-Control":"no-store"})
         return
+      if p=="/api/reality": s.js(rl_state()); return
+      if p=="/api/reality/file":
+        q=parse_qs(urlparse(s.path).query); r=rl_peer_file(q.get("u",[""])[0],q.get("fmt",["link"])[0],s.headers.get("Host","").split(":")[0])
+        if r is None: s.js({"err":404},404)
+        else: s.raw(r[0].encode(),"text/plain; charset=utf-8",200,{"Content-Disposition":'attachment; filename="%s"'%r[1],"Cache-Control":"no-store"})
+        return
+      if p=="/api/reality/qr":
+        r=rl_peer_file(parse_qs(urlparse(s.path).query).get("u",[""])[0],"link",s.headers.get("Host","").split(":")[0])
+        if r is None or not HAVE_QR: s.js({"err":404},404)
+        else: s.raw(qr_svg(r[0].strip()).encode(),"image/svg+xml")
+        return
       if p=="/api/snell": s.js(snell_state(s.headers.get("Host","").split(":")[0])); return
       if p=="/api/snell/acct/file":
         q=parse_qs(urlparse(s.path).query); r=snell_acct_file(q.get("u",[""])[0],q.get("fmt",["clash"])[0],s.headers.get("Host","").split(":")[0],q.get("ver",[""])[0])
@@ -3491,6 +3834,13 @@ class H(BaseHTTPRequestHandler):
       elif p=="/api/awg/peer/del": c,r=awg_peer_del(d); s.js(r,c)
       elif p=="/api/awg/regen": c,r=awg_params_regen(); s.js(r,c)
       elif p=="/api/awg/capture": c,r=awg_capture(str(d.get("u","")),d.get("secs",10)); s.js(r,c)
+      elif p=="/api/reality/install": c,r=rl_install(); s.js(r,c)
+      elif p=="/api/reality": c,r=rl_toggle(d); s.js(r,c)
+      elif p=="/api/reality/scan": c,r=rl_rescan(); s.js(r,c)
+      elif p=="/api/reality/regen": c,r=rl_regen(); s.js(r,c)
+      elif p=="/api/reality/peer": c,r=rl_peer_save(d); s.js(r,c)
+      elif p=="/api/reality/peer/del": c,r=rl_peer_del(d); s.js(r,c)
+      elif p=="/api/reality/capture": c,r=rl_capture(str(d.get("u","")),d.get("secs",10)); s.js(r,c)
       elif p=="/api/snell/install": c,r=snell_install(d); s.js(r,c)
       elif p=="/api/snell": c,r=snell_toggle(d); s.js(r,c)
       elif p=="/api/snell/regen": c,r=snell_regen(); s.js(r,c)
@@ -3549,6 +3899,7 @@ if __name__=="__main__":
   threading.Thread(target=netmon_loop,daemon=True).start()
   threading.Thread(target=snell_loop,daemon=True).start()
   threading.Thread(target=awg_loop,daemon=True).start()
+  threading.Thread(target=rl_loop,daemon=True).start()
   threading.Thread(target=tg_poll,daemon=True).start()
   c=rjson(CFG,{})
   srv=Srv((str(c.get("bind","0.0.0.0")),int(c.get("port",2053))),H); SRV[0]=srv  # nosec B104 - the panel is meant to be reachable

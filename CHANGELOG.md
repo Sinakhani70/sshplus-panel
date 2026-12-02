@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.9.22 — VLESS Reality tab (Xray), automatic best config
+### Added
+- **Reality tab** (details in `docs/REALITY.md`): one-click install of the latest Xray-core from XTLS's GitHub with the SHA-256 compared against the published `.dgst`; **automatic best configuration** on enable: the first free TCP port of 443 / 8443 / 4443 / ..., the fastest camouflage site that answers **from the server itself** with TLS 1.3 + HTTP/2 (eight candidates tested in parallel, results shown, or type your own SNI), fresh X25519 keys, random short id, `xtls-rprx-vision`, fingerprint chrome.
+- **Accounts** (new-user form type *VLESS Reality*): UUID each; volume, days, "no expiry", reset, new UUID; bytes from Xray's stats API every 10 s; over-limit accounts are left out of the config (Xray restarted). Downloads: `vless://` link (copied) + **QR**, Clash/Mihomo YAML, Xray client config, details. **🔍 test** that reads the account's own counter (Reality hides failures from the network).
+- Backup includes the Reality state; Snell/AmneziaWG keep off the Reality port, and Reality keeps off Dropbear/TLS/Snell ports.
+### Limits
+- No device limit (a UUID can be shared); a change of the allowed accounts restarts Xray.
+### Not verified
+- Xray was not run here; the install, a real start and a real client connection are untested. Key names/formats of the checked parts come from the Xray-core source (`x25519`, `statsquery`, `rmu`); the rest of the config schema and the link/YAML formats are from memory of the stable, widely used forms.
+
 ## v1.9.21 — AmneziaWG prerequisite: kernel version and install commands in full
 - The prerequisite box in the AmneziaWG tab (and `docs/AMNEZIAWG.md`) now gives the **kernel version needed (6.7+)**, how to read the current one (`uname -r`, with an example), which kernel each Ubuntu release usually offers (22.04 HWE: 6.8, 24.04: 6.8, 20.04: stays at 5.15; from memory, with the `apt-cache policy` check before installing), the ordered **install commands** (check, install kernel + headers, DKMS check that must show the module for the new kernel, reboot, post-boot check), and the warning that the panel never restarts the server.
 
