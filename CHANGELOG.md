@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.9.20 — AmneziaWG: kernel prerequisite stated up front
+- The AmneziaWG tab now opens with a highlighted **prerequisite box**: the 3.1 profile needs kernel 6.7 or newer, how to check it, the manual upgrade commands for Ubuntu 22.04 (kernel + headers, DKMS check, reboot), the warning that the restart cuts every service for 1-3 minutes and needs host-console access, and that the panel never restarts the server itself. Same text at the top of `docs/AMNEZIAWG.md`.
+
 ## v1.9.19 — AmneziaWG 3.1 tab (accounts with volume and expiry)
 ### Added
 - **AmneziaWG tab** next to Snell (details in `docs/AMNEZIAWG.md`): one-click install from `ppa:amnezia/ppa`, enable on a random UDP port, **profile 3.1** (header protection key, `H1`-`H4` = 1-4, `S3`/`S4` from 12, `ContentPaddingAddition 32-128`) or **2.0** (random non-overlapping `H` ranges) for older clients; the 3.1 profile is refused on kernels older than 6.7.

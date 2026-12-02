@@ -2,6 +2,15 @@
 
 Obfuscated WireGuard over UDP, own interface `awg0`, subnet `10.77.0.0/24`. Opt-in: nothing is installed or opened until the buttons in the **AmneziaWG** tab are pressed.
 
+## ⚠️ Prerequisite (important): kernel 6.7 or newer for the 3.1 profile
+The 3.1 profile needs Linux **6.7+** (check with `uname -r`); the panel refuses it on an older kernel. Either upgrade the kernel **by hand and restart the server yourself, knowingly** (the panel never restarts the server) or use the 2.0 profile, which runs on the module that is already installed. A restart cuts SSH, Dropbear, Snell and the panel for 1-3 minutes: have your host's console at hand first (the old kernel stays in GRUB as a way back). Ubuntu 22.04:
+```bash
+apt-get update && apt-get install -y linux-generic-hwe-22.04 linux-headers-generic-hwe-22.04
+NEW=$(ls /boot/vmlinuz-* | sed 's#/boot/vmlinuz-##' | sort -V | tail -1); dkms autoinstall -k "$NEW"; dkms status | grep -i amnezia   # must show the module for $NEW
+reboot
+```
+Ubuntu 20.04 has no kernel above 5.15 to offer (use 2.0); 24.04 already ships a newer one. These commands were not run by me.
+
 ## What the panel does
 - **Install**: `ppa:amnezia/ppa`, packages `amneziawg-dkms` + `amneziawg-tools` (`amneziawg` + tools if the first name does not exist), kernel headers for DKMS; every step is listed.
 - **Enable**: picks a free random UDP port (10000-59999, never 51820/51821), writes `/etc/SSHPlus/awg0.conf`, starts `sshplus-awg` (a small script: `ip link add awg0 type amneziawg`, `awg setconf`, NAT, MTU 1280). Clients cannot reach each other or open new connections to the server itself.

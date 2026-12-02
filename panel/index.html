@@ -384,6 +384,13 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <div class="card" id="awgCard">
     <h3 style="margin-bottom:.6rem;color:var(--pr)">🛡️ AmneziaWG 3.1 (VPN کامل روی UDP)</h3>
     <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">WireGuard با ترافیک مبهم‌شده. همهٔ ترافیک گوشی (UDP، پینگ بازی و ICMP) را می‌برد. هر اکانت یک کلید و یک آدرس خودش را دارد و حجم و تاریخ انقضایش شمرده می‌شود؛ هر کلید فقط برای یک دستگاه است (برای دستگاه دوم یک اکانت دیگر بساز). کلاینت باید AmneziaWG با پشتیبانی همین نسخه باشد (۳.۱ یا ۲.۰). نصب فقط با فشردن دکمه انجام می‌شود و به SSH، Dropbear و Snell دست نمی‌زند.</div>
+    <div id="awgPre" style="border:1px solid var(--wn);border-radius:10px;padding:.7rem;margin-bottom:.7rem;font-size:.78rem;line-height:1.9">
+      <b style="color:var(--wn);display:block">⚠️ پیش‌نیاز مهم: کرنل ۶.۷ یا بالاتر (برای پروفایل ۳.۱)</b>
+      <div>پروفایل ۳.۱ به کرنل لینوکس ۶.۷ یا بالاتر نیاز دارد. کرنل سرور را با دستور uname -r ببین. اگر کمتر است، یا کرنل را دستی ارتقا بده و سرور را خودت و آگاهانه ری‌استارت کن (پنل هرگز ری‌استارت نمی‌کند)، یا پروفایل ۲.۰ را انتخاب کن. ری‌استارت، SSH و Dropbear و Snell و پنل را ۱ تا ۳ دقیقه قطع می‌کند؛ قبلش به کنسول پنل هاست دسترسی داشته باش. دستورها برای اوبونتو ۲۲.۰۴:</div>
+      <pre style="direction:ltr;text-align:left;user-select:all;white-space:pre-wrap;margin:.4rem 0;font-size:.72rem">apt-get update &amp;&amp; apt-get install -y linux-generic-hwe-22.04 linux-headers-generic-hwe-22.04
+NEW=$(ls /boot/vmlinuz-* | sed 's#/boot/vmlinuz-##' | sort -V | tail -1); dkms autoinstall -k "$NEW"; dkms status | grep -i amnezia
+reboot</pre>
+    </div>
     <div id="awgStatus" style="font-size:.8rem;line-height:1.9;margin-bottom:.5rem"></div>
     <div id="awgJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.5rem">
