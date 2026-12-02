@@ -1,5 +1,5 @@
 diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
-index 6807524..104d139 100755
+index 6807524..c6bf6f9 100755
 --- a/src-tauri/tauri.conf.json
 +++ b/src-tauri/tauri.conf.json
 @@ -3,7 +3,7 @@
@@ -11,7 +11,7 @@ index 6807524..104d139 100755
      "icon": [
        "icons/32x32.png",
        "icons/128x128.png",
-@@ -13,11 +13,11 @@
+@@ -13,12 +13,12 @@
        "icons/Assets.car"
      ],
      "resources": ["resources"],
@@ -21,10 +21,12 @@ index 6807524..104d139 100755
      "copyright": "GNU General Public License v3.0",
      "category": "DeveloperTool",
 -    "shortDescription": "Clash Verge Rev",
+-    "createUpdaterArtifacts": true
 +    "shortDescription": "CK Client",
-     "createUpdaterArtifacts": true
++    "createUpdaterArtifacts": false
    },
    "build": {
+     "beforeBuildCommand": "pnpm run web:build",
 @@ -33,9 +33,7 @@
      "updater": {
        "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQyOEMyRjBCQkVGOUJEREYKUldUZnZmbStDeStNMHU5Mmo1N24xQXZwSVRYbXA2NUpzZE5oVzlqeS9Bc0t6RVV4MmtwVjBZaHgK",

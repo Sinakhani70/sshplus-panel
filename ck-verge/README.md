@@ -5,7 +5,7 @@ Clash Verge Rev (Tauri + mihomo, GPL-3.0) with CK.VPN's SSH accounts added. The 
 | Patch | What |
 |---|---|
 | `0001-ck-panel-links-via-ckssh` | pasting a panel subscription link (`https://HOST:PORT/s/<token>`) or `ssh://` links into *Profiles → Import* goes through the local `ckssh` sidecar |
-| `0002-ck-branding-updater` | CK colours, texts, and the updater no longer points at stock Clash Verge releases |
+| `0002-ck-branding-updater` | CK colours, texts; the updater no longer points at stock Clash Verge releases and update artifacts (need a signing key) are off |
 | `0003-ck-ssh-sidecar-installer` | the NSIS installer registers `ckssh.exe` to start with Windows (and removes it on uninstall) |
 
 ## How SSH works without touching mihomo
