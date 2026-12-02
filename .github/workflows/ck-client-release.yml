@@ -49,6 +49,8 @@ jobs:
           printf '%s' "$KS_PASS" > ck-client/android/signing/ck.pass
           ck-client/build.sh
           ck-client/android/build.sh
+          echo "== signing certificate of the APK built here"
+          apksigner verify --print-certs ck-client/dist/CK-Client.apk | grep -i "SHA-256"
 
       - name: Publish
         run: |
