@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-#  SSH Plus Panel v1.9.15  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
+#  SSH Plus Panel v1.9.16  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
 #                            + Tunnel (SSH tun to an exit server, one-click)
 #                            + SSH over TLS (stunnel, domain + Let's Encrypt from the panel)
 #  Target: Ubuntu 22.04 / 24.04 (fresh server), run as root.
@@ -15,7 +15,7 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="1.9.15"
+VERSION="1.9.16"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
@@ -4318,12 +4318,13 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
       <div style="font-size:.74rem;color:var(--mu);line-height:1.8;margin:.3rem 0">هر کلید یک پورت و یک PSK جدا دارد و فقط به یک اکانت داده می‌شود (Snell کاربر ندارد؛ حجم و زمان هر اکانت از همین کلید شمرده می‌شود). اول کلید بساز، بعد هنگام ساخت کاربر یکی از کلیدهای آزاد را انتخاب کن.</div>
       <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.4rem">
         <input id="skPort" type="number" min="1024" max="65535" style="width:6.5rem" placeholder="Port (auto)">
-        <select id="skObfs" style="width:5.5rem"><option value="off">obfs off</option><option value="http">http</option><option value="tls">tls</option></select>
+        <select id="skObfs" style="width:5.5rem" onchange="skVerSw()"><option value="off">obfs off</option><option value="http">http</option><option value="tls">tls</option></select>
         <select id="skMode" style="width:6.5rem" class="hid" title="v6 mode"><option value="default">mode default</option><option value="unshaped">mode unshaped</option></select>
         <select id="skVer" style="width:6.5rem" onchange="skVerSw()"><option value="1">v1 (open-snell)</option><option value="2">v2 (open-snell)</option><option value="3">v3 (open-snell)</option><option value="4">v4</option><option value="5" selected>v5</option><option value="6">v6 (official 6.0.0)</option></select>
         <input id="skCount" type="number" min="1" max="20" value="1" style="width:4rem" title="count">
         <button class="btn btn-s" onclick="snellKeyAdd()">ساخت کلید</button>
       </div>
+      <div id="skWarn" style="font-size:.74rem;color:var(--wn);line-height:1.8;margin-bottom:.4rem"></div>
       <div id="snellKeys" style="font-size:.78rem"></div>
     </div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
@@ -4886,7 +4887,8 @@ async function loadSnellKeys(){
   $("nkey").innerHTML=free.length?free.map(k=>`<option value="${esc(k.id)}">${esc(k.id)} · ${k.port} · v${esc(k.ver)}${k.obfs!=="off"?" · "+esc(k.obfs):""}</option>`).join(""):`<option value="">${esc(L("کلید آزاد نیست: در تب Snell بساز","no free key: create one in the Snell tab"))}</option>`;
   if(cur&&free.some(k=>k.id===cur)) $("nkey").value=cur
 }
-function skVerSw(){const v6=$("skVer").value==="6"; if(v6) $("skObfs").value="off"; $("skObfs").disabled=v6; $("skMode").classList.toggle("hid",!v6); if(!v6) $("skMode").value="default"}
+function skVerSw(){const v=$("skVer").value, v6=v==="6"; if(v6) $("skObfs").value="off"; $("skObfs").disabled=v6; $("skMode").classList.toggle("hid",!v6); if(!v6) $("skMode").value="default";
+  $("skWarn").innerText=(+v>=4&&!v6&&$("skObfs").value!=="off")?L("⚠️ در آزمون واقعی، v5 با obfs tls حتی روی کلاینت مرجع (mihomo) وصل نشد، در حالی‌که v4/v5 بدون obfs و v3 با obfs کار کردند. برای v4/v5 فعلاً obfs را خاموش بگذار.","⚠️ In a field test v5 with obfs tls did not connect even with the reference client (mihomo), while v4/v5 without obfs and v3 with obfs worked. Keep obfs off for v4/v5 for now."):""}
 async function snellKeyAdd(){
   const n=Math.min(Math.max(parseInt($("skCount").value)||1,1),20); let err="";
   for(let i=0;i<n;i++){

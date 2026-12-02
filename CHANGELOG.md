@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.9.16 — field result with the reference client, obfs warning
+### Field result (Clash Verge Rev / mihomo, the reference client)
+- Accounts test1 (v3 tls), test4 (v5 off), test5 (v4 off) and the others connected through the panel's keys and files; only test2 (**v5 + obfs tls**) did not. So the panel, the keys, the PSKs and Surge's v4.1.1 / v5.0.1 servers work, **CK Client's v4/v5 path is the one that stalls** (it did so with obfs off too, against the same servers), and v4/v5 with obfs tls fails even in mihomo (one data point: cause unknown, server or client).
+### Added
+- Key form: a warning when a v4/v5 key is created with obfs on (see above). v3 with obfs is the verified combination; v4/v5 should use obfs off for now.
+
 ## v1.9.15 — Snell v6 (official server 6.0.0)
 ### Added
 - **Snell v6 is installable**: default release `v6.0.0` (official download `dl.nssurge.com/snell/snell-server-v6.0.0-linux-{amd64,aarch64,i386}`; i386 is not wired in the panel's CPU map), included in "install all versions". A key of version 6 can carry the server `mode`: `default` or `unshaped` (`unsafe-raw`, which sends plaintext, is not offered); it is written to the server config (`mode = ...`, only when not default), to the Clash YAML (`mode:`), JSON and the details file, and shown in the key list. v6 keys stay without obfs; for v6 the old `ipv6 = false` line is left out of the config (not verified whether v6 still reads it).

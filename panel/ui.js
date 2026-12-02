@@ -419,7 +419,8 @@ async function loadSnellKeys(){
   $("nkey").innerHTML=free.length?free.map(k=>`<option value="${esc(k.id)}">${esc(k.id)} · ${k.port} · v${esc(k.ver)}${k.obfs!=="off"?" · "+esc(k.obfs):""}</option>`).join(""):`<option value="">${esc(L("کلید آزاد نیست: در تب Snell بساز","no free key: create one in the Snell tab"))}</option>`;
   if(cur&&free.some(k=>k.id===cur)) $("nkey").value=cur
 }
-function skVerSw(){const v6=$("skVer").value==="6"; if(v6) $("skObfs").value="off"; $("skObfs").disabled=v6; $("skMode").classList.toggle("hid",!v6); if(!v6) $("skMode").value="default"}
+function skVerSw(){const v=$("skVer").value, v6=v==="6"; if(v6) $("skObfs").value="off"; $("skObfs").disabled=v6; $("skMode").classList.toggle("hid",!v6); if(!v6) $("skMode").value="default";
+  $("skWarn").innerText=(+v>=4&&!v6&&$("skObfs").value!=="off")?L("⚠️ در آزمون واقعی، v5 با obfs tls حتی روی کلاینت مرجع (mihomo) وصل نشد، در حالی‌که v4/v5 بدون obfs و v3 با obfs کار کردند. برای v4/v5 فعلاً obfs را خاموش بگذار.","⚠️ In a field test v5 with obfs tls did not connect even with the reference client (mihomo), while v4/v5 without obfs and v3 with obfs worked. Keep obfs off for v4/v5 for now."):""}
 async function snellKeyAdd(){
   const n=Math.min(Math.max(parseInt($("skCount").value)||1,1),20); let err="";
   for(let i=0;i<n;i++){
