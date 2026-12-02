@@ -9,6 +9,9 @@ on:
       - 'ck-client/ckcore/**'
       - '.github/workflows/ck-verge.yml'
 
+permissions:
+  contents: write
+
 env:
   CARGO_INCREMENTAL: 0
   HUSKY: 0
@@ -78,3 +81,13 @@ jobs:
           name: CK-Client-Verge-Windows
           path: up/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
           if-no-files-found: error
+
+      - name: Publish the installer as a release asset (stable download link)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          f="$(ls up/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe | head -1)"
+          cp "$f" CK-Client-Verge-Setup.exe
+          gh release view ck-verge-latest >/dev/null 2>&1 || gh release create ck-verge-latest --title "CK Client (Clash Verge based) - latest build" --notes "Windows installer built by .github/workflows/ck-verge.yml from ck-verge/. SSH + Snell + Clash rules; see ck-verge/README.md." --prerelease
+          gh release upload ck-verge-latest CK-Client-Verge-Setup.exe --clobber
