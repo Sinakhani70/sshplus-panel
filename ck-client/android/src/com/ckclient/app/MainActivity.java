@@ -44,6 +44,7 @@ public class MainActivity extends Activity {
     private Spinner spinner;
     private String pendingStart;
     private Dashboard dashboard;
+    private ProfilesPage profilesPage;
     private View[] pages;
     private TextView[] tabs;
     private View tabIndicator;
@@ -223,16 +224,27 @@ public class MainActivity extends Activity {
 
         // ---- tabs: Home (this page), Dashboard, Unlock - the same pages as the Windows app
         dashboard = new Dashboard(this);
-        pages = new View[]{sv, dashboard.dashView(), dashboard.unlockView()};
+        profilesPage = new ProfilesPage(this, new ProfilesPage.Host() {
+            public List<Profile> profiles() { return profiles; }
+            public int selectedIndex() { return spinner == null ? -1 : spinner.getSelectedItemPosition(); }
+            public void select(int i) { if (spinner != null && i >= 0 && i < profiles.size()) spinner.setSelection(i); }
+            public void connectOrDisconnect() { toggle(); }
+            public void edit(Profile p) { editProfile(p); }
+            public void deleteSelected() { MainActivity.this.deleteSelected(); }
+            public void importClipboard() { importFromClipboard(); }
+            public void importFile() { pickFile(); }
+            public void newProfile() { editProfile(null); }
+        });
+        pages = new View[]{sv, dashboard.dashView(), profilesPage.view(), dashboard.unlockView()};
         android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
         for (int i = 0; i < pages.length; i++) frame.addView(pages[i], new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout bar = new LinearLayout(this);
         bar.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 6));
         tabIndicator = new View(this);
         tabIndicator.setBackground(Ui.rounded(this, Ui.PRIMARY, 0, 2));
-        int[] names = {R.string.tab_home, R.string.tab_dash, R.string.tab_unlock};
-        tabs = new TextView[3];
-        for (int i = 0; i < 3; i++) {
+        int[] names = {R.string.tab_home, R.string.tab_dash, R.string.tab_profiles, R.string.tab_unlock};
+        tabs = new TextView[4];
+        for (int i = 0; i < 4; i++) {
             final int idx = i;
             tabs[i] = Ui.text(this, getString(names[i]), 13, Ui.MUTED, true);
             tabs[i].setGravity(Gravity.CENTER);
@@ -390,6 +402,7 @@ public class MainActivity extends Activity {
         String log = CkVpnService.logText();
         if (!log.equals(logView.getText().toString())) logView.setText(log);
         dashboard.tick();
+        profilesPage.refresh();
     }
 
     private static final int Color_WHITE = 0xFFFFFFFF;

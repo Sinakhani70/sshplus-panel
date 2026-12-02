@@ -193,19 +193,20 @@ func (b *flatButton) paint(c *walk.Canvas, _ walk.Rectangle) error {
 // ---------------------------------------------------------------- main window
 
 type gui struct {
-	app   *App
-	mw    *walk.MainWindow
-	hero  *walk.CustomWidget
-	conn  *flatButton
-	cmb   *walk.ComboBox
-	cover *cover
-	bd    backdropState
-	pages []*walk.Composite
-	navw  *navBar
-	cur   int
-	dash  *dashboard
-	logs  *walk.TextEdit
-	ni    *walk.NotifyIcon
+	app    *App
+	mw     *walk.MainWindow
+	hero   *walk.CustomWidget
+	conn   *flatButton
+	cmb    *walk.ComboBox
+	pv     *profilesView
+	pvConn *flatButton
+	bd     backdropState
+	pages  []*walk.Composite
+	navw   *navBar
+	cur    int
+	dash   *dashboard
+	logs   *walk.TextEdit
+	ni     *walk.NotifyIcon
 
 	logo     *walk.Bitmap
 	snap     Snapshot
@@ -340,8 +341,8 @@ func (g *gui) build() error {
 	g.cmb.SetFont(font(10, 0))
 	darkControl(g.cmb, "DarkMode_CFD")
 	g.cmb.CurrentIndexChanged().Attach(func() {
-		if i := g.cmb.CurrentIndex(); i >= 0 && g.cover != nil {
-			g.cover.setSel(i, true)
+		if g.pv != nil {
+			g.pv.sync()
 		}
 	})
 	walk.NewVSpacer(pageHome)
@@ -379,7 +380,7 @@ func (g *gui) build() error {
 		fg walk.Color
 		w  int
 		fn func()
-	}) {
+	}) (bs []*flatButton) {
 		row, _ := walk.NewComposite(parent)
 		row.SetBackground(brush(cBG))
 		g.bdReg(row)
@@ -394,8 +395,10 @@ func (g *gui) build() error {
 		for _, b := range items {
 			fb := newFlatButton(row, b.t, b.bg, b.fg, small, b.fn)
 			fb.SetMinMaxSize(walk.Size{Width: b.w, Height: 32}, walk.Size{Width: b.w, Height: 32})
+			bs = append(bs, fb)
 		}
 		walk.NewHSpacer(row)
+		return bs
 	}
 	type btn = struct {
 		t  string
@@ -404,25 +407,18 @@ func (g *gui) build() error {
 		w  int
 		fn func()
 	}
-	step := func(d int) func() {
-		return func() {
-			if i := g.cmb.CurrentIndex() + d; i >= 0 && i < len(g.profiles) {
-				g.cmb.SetCurrentIndex(i)
-			}
-		}
-	}
 	toolbar(pageProfiles, false, []btn{
 		{"Import", cPrim, cPrimDk, 84, g.importClipboard},
 		{"File...", cCard, cPrim, 76, g.importFile},
 		{"New", cCard, cText, 64, func() { g.edit(nil) }},
 	})
-	g.cover = newCover(pageProfiles, g)
-	toolbar(pageProfiles, true, []btn{
-		{"\u25c0", cCard, cText, 48, step(-1)},
+	g.pv = newProfilesView(pageProfiles, g)
+	pvBtns := toolbar(g.pv.right, true, []btn{
+		{"Connect", cPrim, cPrimDk, 96, g.toggle},
 		{"Edit", cCard, cText, 72, func() { g.edit(g.selected()) }},
 		{"Delete", cCard, cErr, 72, g.deleteSelected},
-		{"\u25b6", cCard, cText, 48, step(1)},
 	})
+	g.pvConn = pvBtns[0]
 	g.reloadProfiles("")
 
 	// ---- Logs
@@ -521,8 +517,8 @@ func (g *gui) selected() *Profile {
 }
 
 func (g *gui) reloadProfiles(sel string) {
-	if g.cover != nil {
-		defer g.cover.Invalidate()
+	if g.pv != nil {
+		defer g.pv.invalidate()
 	}
 	g.profiles = g.app.store.List()
 	names := make([]string, len(g.profiles))
@@ -536,8 +532,8 @@ func (g *gui) reloadProfiles(sel string) {
 	g.cmb.SetModel(names)
 	if len(names) > 0 {
 		g.cmb.SetCurrentIndex(idx)
-		if g.cover != nil {
-			g.cover.setSel(idx, false)
+		if g.pv != nil {
+			g.pv.sync()
 		}
 	}
 }
@@ -679,9 +675,17 @@ func (g *gui) refresh() {
 		g.conn.set("Connect", cPrim, cPrimDk)
 	}
 	g.conn.enabled = s.State != "connecting"
+	if g.pvConn != nil {
+		if s.State == "connected" || s.State == "connecting" {
+			g.pvConn.set("Disconnect", cErr, walk.RGB(255, 255, 255))
+		} else {
+			g.pvConn.set("Connect", cPrim, cPrimDk)
+		}
+		g.pvConn.enabled = s.State != "connecting"
+	}
 	g.hero.Invalidate()
-	if g.cur == 2 && g.cover != nil {
-		g.cover.Invalidate()
+	if g.cur == 2 && g.pv != nil {
+		g.pv.invalidate()
 	}
 	g.dash.tick(s)
 	if len(s.Logs) != g.logCount {
