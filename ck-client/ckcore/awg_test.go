@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"strings"
@@ -70,7 +71,7 @@ func TestEngineAWGHandshake(t *testing.T) {
 	port := udp.LocalAddr().(*net.UDPAddr).Port
 	udp.Close()
 
-	stun, _, err := netstack.CreateNetTUN([]netip.Addr{netip.MustParseAddr("10.77.0.1")}, nil, 1280)
+	stun, snet, err := netstack.CreateNetTUN([]netip.Addr{netip.MustParseAddr("10.77.0.1")}, nil, 1280)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,8 +85,23 @@ func TestEngineAWGHandshake(t *testing.T) {
 	}
 	dev.Up()
 	defer dev.Close()
+	for _, p := range []int{8080, 53} { // an echo server and a "DNS" server inside the far end
+		ln, err := snet.ListenTCP(&net.TCPAddr{Port: p})
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go func() { io.Copy(c, c); c.Close() }()
+			}
+		}()
+	}
 
-	conf := "[Interface]\nPrivateKey = " + ck + "\nAddress = 10.77.0.2/32\nMTU = 1280\n" + awgObf31 +
+	conf := "[Interface]\nPrivateKey = " + ck + "\nAddress = 10.77.0.2/32\nDNS = 10.77.0.1\nMTU = 1280\n" + awgObf31 +
 		"[Peer]\nPublicKey = " + awgPub(sk) + "\nAllowedIPs = 0.0.0.0/0\nEndpoint = 127.0.0.1:" + fmt.Sprint(port) + "\nPersistentKeepalive = 5\n"
 	pj, _ := json.Marshal(profile{Name: "t", Type: "awg", Host: "127.0.0.1", Port: port, Conf: conf})
 	sink := &packetCount{}
@@ -116,6 +132,30 @@ func TestEngineAWGHandshake(t *testing.T) {
 	copy(pkt[16:20], []byte{10, 77, 0, 1})
 	pkt[2], pkt[3] = 0, 28
 	eng.InputPacket(pkt)
+
+	// the engine's own stack reaches the far end through the tunnel (dashboard tests, Android)
+	c, err := eng.Dial("10.77.0.1:8080")
+	if err != nil {
+		t.Fatalf("dial through the tunnel: %v\n%s", err, eng.Logs())
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	c.Write([]byte("through the engine's own stack"))
+	got := make([]byte, 30)
+	if _, err := io.ReadFull(c, got); err != nil || string(got) != "through the engine's own stack" {
+		t.Fatalf("echo: %q %v", got, err)
+	}
+	// and the ping is measured the same way
+	deadline = time.Now().Add(8 * time.Second)
+	var ping float64 = -1
+	for time.Now().Before(deadline) && ping < 0 {
+		json.Unmarshal([]byte(eng.StatusJSON()), &st)
+		ping, _ = st["pingMs"].(float64)
+		time.Sleep(200 * time.Millisecond)
+	}
+	if ping < 0 {
+		t.Fatalf("no ping measured: %v", st)
+	}
 }
 
 func mustB64(s string) []byte { b, _ := base64.StdEncoding.DecodeString(s); return b }
