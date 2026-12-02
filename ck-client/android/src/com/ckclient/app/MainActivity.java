@@ -283,7 +283,6 @@ public class MainActivity extends Activity {
             v.animate().alpha(1f).translationY(0f).setStartDelay(k * 55L).setDuration(260).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
         }
     }
-    }
 
     private LinearLayout card() {
         LinearLayout c = new LinearLayout(this);
