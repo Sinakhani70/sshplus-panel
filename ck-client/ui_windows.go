@@ -187,6 +187,8 @@ type gui struct {
 	pages            []*walk.Composite
 	nav              []*flatButton
 	speed            *walk.Label
+	cur              int
+	dash             *dashboard
 	lastUp, lastDown int64
 	lastAt           time.Time
 	logs             *walk.TextEdit
@@ -290,7 +292,7 @@ func (g *gui) build() error {
 		g.pages = append(g.pages, p)
 		return p
 	}
-	pageHome, pageProfiles, pageLogs, pageSettings := newPage(), newPage(), newPage(), newPage()
+	pageHome, pageDash, pageProfiles, pageUnlock, pageLogs, pageSettings := newPage(), newPage(), newPage(), newPage(), newPage(), newPage()
 	brand, _ := walk.NewCustomWidgetPixels(side, 0, func(c *walk.Canvas, _ walk.Rectangle) error {
 		dpi := g.mw.DPI()
 		px := func(v int) int { return v * dpi / 96 }
@@ -304,7 +306,7 @@ func (g *gui) build() error {
 	})
 	brand.SetMinMaxSize(walk.Size{Height: 44}, walk.Size{Height: 44})
 	navFont := font(10, walk.FontBold)
-	for i, t := range []string{"\u2302   Home", "\u21c4   Profiles", "\u2630   Logs", "\u2699   Settings"} {
+	for i, t := range []string{"\u2302   Home", "\u25a6   Dashboard", "\u21c4   Profiles", "\u2605   Unlock", "\u2630   Logs", "\u2699   Settings"} {
 		i := i
 		fb := newFlatButton(side, t, cBG, cMuted, navFont, func() { g.showPage(i) })
 		fb.left = true
@@ -335,6 +337,31 @@ func (g *gui) build() error {
 		}
 	})
 	walk.NewVSpacer(pageHome)
+
+	// ---- Dashboard: traffic, IP information, website tests
+	g.dash = newDashboard(g)
+	dsh := g.dash
+	dsh.trafficW, _ = walk.NewCustomWidgetPixels(pageDash, 0, dsh.paintTraffic)
+	dsh.trafficW.SetMinMaxSize(walk.Size{Width: 440, Height: 212}, walk.Size{Width: 440, Height: 212})
+	dsh.ipW, _ = walk.NewCustomWidgetPixels(pageDash, 0, dsh.paintIP)
+	dsh.ipW.SetMinMaxSize(walk.Size{Width: 440, Height: 124}, walk.Size{Width: 440, Height: 124})
+	dsh.ipW.MouseDown().Attach(dsh.ipMouse)
+	dsh.siteW, _ = walk.NewCustomWidgetPixels(pageDash, 0, dsh.paintSites)
+	dsh.siteW.SetMinMaxSize(walk.Size{Width: 440, Height: 118}, walk.Size{Width: 440, Height: 118})
+	dsh.siteW.MouseDown().Attach(dsh.siteMouse)
+	walk.NewVSpacer(pageDash)
+
+	// ---- Unlock: reachability of streaming / AI services through the tunnel
+	ut, _ := walk.NewLabel(pageUnlock)
+	ut.SetText("Unlock Test - can the service be reached through the tunnel? (tap a card to test one)")
+	ut.SetTextColor(cMuted)
+	ut.SetFont(font(8, 0))
+	ua := newFlatButton(pageUnlock, "Test all", cPrim, cPrimDk, font(9, walk.FontBold), dsh.testAllUnlock)
+	ua.SetMinMaxSize(walk.Size{Height: 32}, walk.Size{Height: 32})
+	dsh.unlockW, _ = walk.NewCustomWidgetPixels(pageUnlock, 0, dsh.paintUnlock)
+	dsh.unlockW.SetMinMaxSize(walk.Size{Width: 440, Height: 300}, walk.Size{Width: 440, Height: 300})
+	dsh.unlockW.MouseDown().Attach(dsh.unlockMouse)
+	walk.NewVSpacer(pageUnlock)
 
 	// ---- Profiles: list (SSH / Snell tags) + actions
 	g.lb, _ = walk.NewListBox(pageProfiles)
@@ -487,6 +514,7 @@ func (g *gui) reloadProfiles(sel string) {
 
 // showPage switches the visible page and highlights its navigation entry.
 func (g *gui) showPage(i int) {
+	g.cur = i
 	for k, p := range g.pages {
 		p.SetVisible(k == i)
 	}
@@ -616,6 +644,7 @@ func (g *gui) refresh() {
 	}
 	g.conn.enabled = s.State != "connecting"
 	g.hero.Invalidate()
+	g.dash.tick(s)
 	now := time.Now()
 	if s.State == "connected" && !g.lastAt.IsZero() && g.lastUp <= s.Up && g.lastDown <= s.Down {
 		if dt := now.Sub(g.lastAt).Seconds(); dt > 0.2 {

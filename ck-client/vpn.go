@@ -52,6 +52,8 @@ func (h *vpnHandler) handleTCP(c adapter.TCPConn) {
 	if n := h.okTCP.Add(1); n <= 3 {
 		h.logf("TCP flow #%d from the system -> %s forwarded OK", n, dst)
 	}
+	activeTCP.Add(1)
+	defer activeTCP.Add(-1)
 	pipe(c, up)
 }
 

@@ -72,6 +72,8 @@ func (s *Socks) handle(c net.Conn) {
 		}
 		reply(c, 0, &net.UDPAddr{IP: net.IPv4zero})
 		c.SetDeadline(time.Time{})
+		activeTCP.Add(1)
+		defer activeTCP.Add(-1)
 		pipe(c, up)
 	case 3: // UDP ASSOCIATE
 		s.udpAssociate(c)
