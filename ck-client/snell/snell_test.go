@@ -362,3 +362,42 @@ func TestShapedPaddingIsNotUniform(t *testing.T) {
 		}
 	}
 }
+
+func TestStartFallsBackWhenServerCannotReachProbeTarget(t *testing.T) {
+	// The server answers a request only after connecting to its destination; a destination it cannot
+	// reach looks like a dead server. Start must then probe the server's own address.
+	old := probeTimeout
+	probeTimeout = 400 * time.Millisecond
+	defer func() { probeTimeout = old }()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go ServeVersion(c, "0123456789abcdef", 5, func(hp string) string {
+				if hp == "1.1.1.1:443" {
+					time.Sleep(3 * time.Second) // "unreachable": no answer
+				}
+				return ln.Addr().String()
+			})
+		}
+	}()
+	c := NewClient(Config{Host: "127.0.0.1", Port: port, PSK: "0123456789abcdef", Version: 5}, "off", t.Logf)
+	if err := c.Start(); err != nil {
+		t.Fatalf("a server that cannot reach the probe target must still count as working: %v", err)
+	}
+	c.Stop()
+
+	// a wrong PSK must still fail
+	bad := NewClient(Config{Host: "127.0.0.1", Port: port, PSK: "wrongwrongwrong1", Version: 5}, "off", t.Logf)
+	if err := bad.Start(); err == nil {
+		t.Fatal("wrong PSK must fail")
+	}
+}
