@@ -335,12 +335,13 @@ func (g *gui) build() error {
 	g.dash = newDashboard(g)
 	dsh := g.dash
 	dsh.trafficW, _ = walk.NewCustomWidgetPixels(pageDash, 0, dsh.paintTraffic)
-	dsh.trafficW.SetMinMaxSize(walk.Size{Width: 440, Height: 200}, walk.Size{Width: 440})
+	dsh.trafficW.SetMinMaxSize(walk.Size{Width: 440, Height: 212}, walk.Size{Width: 440, Height: 212})
 	dsh.ipW, _ = walk.NewCustomWidgetPixels(pageDash, 0, dsh.paintIP)
 	dsh.ipW.SetMinMaxSize(walk.Size{Width: 440, Height: 156}, walk.Size{Width: 440, Height: 156})
 	dsh.ipW.MouseDown().Attach(dsh.ipMouse)
 	dsh.siteW, _ = walk.NewCustomWidgetPixels(pageDash, 0, dsh.paintSites)
-	dsh.siteW.SetMinMaxSize(walk.Size{Width: 440, Height: 118}, walk.Size{Width: 440})
+	dsh.siteW.SetMinMaxSize(walk.Size{Width: 440, Height: 118}, walk.Size{Width: 440, Height: 118})
+	walk.NewVSpacer(pageDash) // content stays compact at the top
 	dsh.siteW.MouseDown().Attach(dsh.siteMouse)
 
 	// ---- Unlock: reachability of streaming / AI services through the tunnel
@@ -351,7 +352,8 @@ func (g *gui) build() error {
 	ua := newFlatButton(pageUnlock, "Test all", cPrim, cPrimDk, font(9, walk.FontBold), dsh.testAllUnlock)
 	ua.SetMinMaxSize(walk.Size{Height: 32}, walk.Size{Height: 32})
 	dsh.unlockW, _ = walk.NewCustomWidgetPixels(pageUnlock, 0, dsh.paintUnlock)
-	dsh.unlockW.SetMinMaxSize(walk.Size{Width: 440, Height: 300}, walk.Size{Width: 440})
+	dsh.unlockW.SetMinMaxSize(walk.Size{Width: 440, Height: 300}, walk.Size{Width: 440, Height: 300})
+	walk.NewVSpacer(pageUnlock)
 	dsh.unlockW.MouseDown().Attach(dsh.unlockMouse)
 
 	// ---- Profiles: list (SSH / Snell tags) + actions
@@ -433,8 +435,8 @@ func (g *gui) build() error {
 	walk.NewVSpacer(pageSettings)
 	g.showPage(0)
 
-	mw.SetMinMaxSize(walk.Size{Width: 646, Height: 640}, walk.Size{Width: 646, Height: 640})
-	mw.SetSize(walk.Size{Width: 646, Height: 640})
+	mw.SetMinMaxSize(walk.Size{Width: 646, Height: 580}, walk.Size{Width: 646, Height: 580})
+	mw.SetSize(walk.Size{Width: 646, Height: 580})
 	hw := mw.Handle()
 	st := win.GetWindowLong(hw, win.GWL_STYLE)
 	win.SetWindowLong(hw, win.GWL_STYLE, st&^win.WS_MAXIMIZEBOX&^win.WS_THICKFRAME)
