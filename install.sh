@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-#  SSH Plus Panel v1.9.22  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
+#  SSH Plus Panel v1.9.23  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
 #                            + Tunnel (SSH tun to an exit server, one-click)
 #                            + SSH over TLS (stunnel, domain + Let's Encrypt from the panel)
 #  Target: Ubuntu 22.04 / 24.04 (fresh server), run as root.
@@ -15,7 +15,7 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="1.9.22"
+VERSION="1.9.23"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
@@ -5260,6 +5260,7 @@ uname -r; modinfo amneziawg | head -3</pre>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
       <select id="rlFmt" style="width:auto"><option value="link">vless:// link (.txt)</option><option value="clash">Clash / Mihomo (.yaml)</option><option value="xray">Xray client config (.json)</option><option value="text">Plain details (.txt)</option></select></div>
     <pre id="rlCapOut" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;margin:.4rem 0"></pre>
+    <div id="rlLinkBox" style="display:none;margin:.5rem 0"><div style="display:flex;gap:.4rem"><input id="rlLink" readonly style="flex:1;direction:ltr;text-align:left;font-size:.72rem" onclick="this.select()"><button class="btn btn-s" onclick="rlCopyAgain()">📋</button></div><div id="rlCopied" style="font-size:.74rem;color:var(--mu);margin-top:.2rem"></div></div>
     <div id="rlQrBox" style="display:none;margin:.5rem 0;text-align:center"><img id="rlQr" alt="QR" style="width:220px;max-width:100%;background:#fff;padding:6px;border-radius:8px"></div>
     <div id="rlPeers" style="margin:.6rem 0;overflow-x:auto"></div>
   </div>
@@ -5918,7 +5919,7 @@ async function loadRl(){
   $("rlTests").innerHTML=(d.tests||[]).length?(d.tests).map(t=>`${t.ok&&t.h2?"✅":"❌"} ${esc(t.host)} ${t.ok?t.ms+" ms":"—"}${t.ok&&!t.h2?" (no h2)":""}${t.host===d.sni?" ← "+esc(L("انتخاب‌شده","chosen")):""}`).join(" · "):"";
   window._rlPeers=d.peers||[];
   $("rlPeers").innerHTML=(d.peers||[]).length?`<table style="width:100%;font-size:.76rem;border-collapse:collapse"><tr style="color:var(--mu)"><td>${esc(L("نام","Name"))}</td><td>${esc(L("مصرف","Used"))}</td><td>${esc(L("انقضا","Expiry"))}</td><td></td></tr>`
-    +d.peers.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}<br><span style="color:var(--mu)">id ${esc(a.fp)}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlCap(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت وصل شو","Listens for 10 s; connect in the client meanwhile"))}">🔍</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlQrShow(this.dataset.u)">QR</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlDl(this.dataset.u)">⬇</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="rlEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="rlDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>":"";
+    +d.peers.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}<br><span style="color:var(--mu)">id ${esc(a.fp)}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlCap(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت وصل شو","Listens for 10 s; connect in the client meanwhile"))}">🔍</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlCopy(this.dataset.u)" title="${esc(L("کپی لینک vless://","Copy the vless:// link"))}">📋</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlQrShow(this.dataset.u)">QR</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlDl(this.dataset.u)">⬇</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="rlEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="rlDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>":"";
   if(j.run&&!rlPoll) rlPoll=setInterval(loadRl,3000);
   if(!j.run&&rlPoll){clearInterval(rlPoll); rlPoll=null}
 }
@@ -5943,6 +5944,14 @@ async function rlDl(u){
   const bl=await r.blob(), a=document.createElement("a"); a.href=URL.createObjectURL(bl); a.download=nm; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000);
   if(fmt==="link"){try{await navigator.clipboard.writeText(await (await fetch(URL.createObjectURL(bl))).text())}catch(x){}}
 }
+async function rlCopy(u){
+  const r=await fetch("/api/reality/file?u="+encodeURIComponent(u)+"&fmt=link",{headers:{"Authorization":"Bearer "+tok}});
+  if(!r.ok){alert("Error");return}
+  const link=(await r.text()).trim(), box=$("rlLinkBox"), inp=$("rlLink"); inp.value=link; box.style.display="block"; inp.focus(); inp.select();
+  let ok=false; try{await navigator.clipboard.writeText(link); ok=true}catch(x){ try{ok=document.execCommand("copy")}catch(y){} }
+  $("rlCopied").innerText=ok?L("لینک کپی شد.","Link copied."):L("کپی خودکار ممکن نشد؛ لینک انتخاب شده است، Ctrl+C بزن.","Automatic copy was not possible; the link is selected, press Ctrl+C.")
+}
+function rlCopyAgain(){const inp=$("rlLink"); inp.select(); let ok=false; try{ok=document.execCommand("copy")}catch(x){} $("rlCopied").innerText=ok?L("لینک کپی شد.","Link copied."):L("Ctrl+C بزن.","Press Ctrl+C.")}
 async function rlQrShow(u){
   const r=await fetch("/api/reality/qr?u="+encodeURIComponent(u),{headers:{"Authorization":"Bearer "+tok}});
   if(!r.ok){alert(L("QR ساخته نشد (python3-qrcode نصب نیست؟).","QR unavailable (python3-qrcode missing?)."));return}

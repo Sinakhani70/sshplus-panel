@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.9.23 — Reality: copy the link
+- A **📋 button** on every Reality account copies its `vless://` link; the link is also shown in a selectable box (clicking selects it, and the 📋 next to it copies again) for browsers that refuse clipboard access.
+
 ## v1.9.22 — VLESS Reality tab (Xray), automatic best config
 ### Added
 - **Reality tab** (details in `docs/REALITY.md`): one-click install of the latest Xray-core from XTLS's GitHub with the SHA-256 compared against the published `.dgst`; **automatic best configuration** on enable: the first free TCP port of 443 / 8443 / 4443 / ..., the fastest camouflage site that answers **from the server itself** with TLS 1.3 + HTTP/2 (eight candidates tested in parallel, results shown, or type your own SNI), fresh X25519 keys, random short id, `xtls-rprx-vision`, fingerprint chrome.
