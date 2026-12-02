@@ -80,6 +80,7 @@ func (c *Client) Start() error {
 		}(t)
 	}
 	var winner string
+	winnerIsErr := false
 	timeouts := 0
 	var firstErr error
 	for range targets {
@@ -87,13 +88,13 @@ func (c *Client) Start() error {
 		var se *ServerError
 		switch {
 		case r.err == nil:
-			if winner == "" {
-				winner = r.target
+			if winner == "" || winnerIsErr {
+				winner, winnerIsErr = r.target, false
 			}
 		case errors.As(r.err, &se):
 			c.log("Snell server reachable (it refused %s: %s)", r.target, se.Msg)
 			if winner == "" {
-				winner = r.target
+				winner, winnerIsErr = r.target, true
 			}
 		case errors.Is(r.err, context.DeadlineExceeded) || isTimeout(r.err):
 			timeouts++
@@ -143,15 +144,19 @@ func (c *Client) pingLoop() {
 	defer c.wg.Done()
 	t := time.NewTicker(3 * time.Second)
 	defer t.Stop()
+	fails := 0
 	for {
 		select {
 		case <-c.ctx.Done():
 			return
 		case <-t.C:
-			if ms, err := c.measure(c.pingTarget, 5*time.Second); err == nil {
+			ms, err := c.measure(c.pingTarget, 5*time.Second)
+			var se *ServerError
+			if err == nil || errors.As(err, &se) {
+				fails = 0
 				c.ping.Store(ms)
 				c.link.Store(true)
-			} else {
+			} else if fails++; fails >= 3 { // one lost probe is not a lost link
 				c.ping.Store(-1)
 				c.link.Store(false)
 			}
@@ -170,14 +175,16 @@ func (c *Client) measure(target string, timeout time.Duration) (int64, error) {
 	}
 	defer conn.Close()
 	conn.SetReadDeadline(time.Now().Add(timeout))
-	if err := conn.WaitReady(); err != nil {
-		return -1, err
-	}
+	err = conn.WaitReady()
 	ms := time.Since(start).Milliseconds()
 	if ms < 1 {
 		ms = 1
 	}
-	return ms, nil
+	var se *ServerError
+	if err != nil && !errors.As(err, &se) {
+		return -1, err
+	}
+	return ms, err // an error reply from the server still is a valid round trip
 }
 
 // DialTCP opens a stream to host:port through the server.
