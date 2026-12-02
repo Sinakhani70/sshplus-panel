@@ -12,6 +12,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ck-verge
+  cancel-in-progress: true
+
 env:
   CARGO_INCREMENTAL: 0
   HUSKY: 0
@@ -33,6 +37,7 @@ jobs:
           git clone https://github.com/clash-verge-rev/clash-verge-rev up
           git -C up checkout -q "$(cat ck-verge/UPSTREAM_COMMIT)"
           for p in ck-verge/patches/*.patch; do git -C up apply "$GITHUB_WORKSPACE/$p"; done
+          cp ck-verge/assets/icons/* up/src-tauri/icons/   # CK logo
 
       - name: Build the SSH sidecar
         shell: bash
@@ -88,6 +93,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           f="$(ls up/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe | head -1)"
-          cp "$f" CK-Client-Verge-Setup.exe
+          cp "$f" CK-Client-Setup.exe
           gh release view ck-verge-latest >/dev/null 2>&1 || gh release create ck-verge-latest --title "CK Client (Clash Verge based) - latest build" --notes "Windows installer built by .github/workflows/ck-verge.yml from ck-verge/. SSH + Snell + Clash rules; see ck-verge/README.md." --prerelease
-          gh release upload ck-verge-latest CK-Client-Verge-Setup.exe --clobber
+          gh release upload ck-verge-latest CK-Client-Setup.exe --clobber

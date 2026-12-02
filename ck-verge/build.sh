@@ -15,6 +15,7 @@ git -C "$UP" fetch origin "$(cat "$HERE/UPSTREAM_COMMIT")" 2>/dev/null || true
 git -C "$UP" checkout -q -f "$(cat "$HERE/UPSTREAM_COMMIT")"
 git -C "$UP" clean -fdq -e node_modules
 for p in "$HERE"/patches/*.patch; do git -C "$UP" apply "$p"; done
+cp "$HERE"/assets/icons/* "$UP/src-tauri/icons/"   # CK logo
 
 # SSH sidecar, shipped next to the app (the installer registers it to start with Windows)
 mkdir -p "$UP/src-tauri/resources"
