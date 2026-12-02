@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -117,6 +119,16 @@ func (o *vlessOutbound) Start() error {
 	ms, err := o.rtt(8 * time.Second)
 	if err != nil {
 		return fmt.Errorf("cannot reach the VLESS server %s: %v", o.addr, err)
+	}
+	// a real handshake (REALITY / TLS / the VLESS header) so a wrong key shows up now, not on the first page
+	hctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	hc, herr := o.c.DialTCP(hctx, "1.1.1.1:80")
+	cancel()
+	if herr != nil && (strings.Contains(herr.Error(), "REALITY") || strings.Contains(herr.Error(), "certificate") || strings.Contains(herr.Error(), "x509")) {
+		return errors.New(vless.Explain(herr))
+	}
+	if hc != nil {
+		hc.Close()
 	}
 	o.ping.Store(ms)
 	o.link.Store(true)

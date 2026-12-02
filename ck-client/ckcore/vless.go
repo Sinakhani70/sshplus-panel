@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -58,6 +59,16 @@ func (o *vlessOut) start() error {
 	ms, err := o.rtt(8 * time.Second)
 	if err != nil {
 		return fmt.Errorf("cannot reach the VLESS server %s: %v", o.addr, err)
+	}
+	// a real handshake (REALITY / TLS / the VLESS header) so a wrong key shows up now, not on the first page
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	c, err := o.c.DialTCP(ctx, "1.1.1.1:80")
+	cancel()
+	if err != nil && (strings.Contains(err.Error(), "REALITY") || strings.Contains(err.Error(), "certificate") || strings.Contains(err.Error(), "x509")) {
+		return errors.New(vless.Explain(err))
+	}
+	if c != nil {
+		c.Close()
 	}
 	o.ping.Store(ms)
 	o.link.Store(true)
@@ -147,5 +158,3 @@ func (o *vlessOut) stop() {
 func (o *vlessOut) counters() (int64, int64, int64, bool) {
 	return o.up.Load(), o.down.Load(), o.ping.Load(), o.link.Load()
 }
-
-var _ = errors.New

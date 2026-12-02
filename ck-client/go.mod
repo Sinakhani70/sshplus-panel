@@ -8,6 +8,7 @@ require (
 	github.com/lxn/walk v0.0.0-20210112085537-c389da54e794
 	github.com/lxn/win v0.0.0-20210218163916-a377121e959e
 	github.com/metacubex/mihomo v1.19.35-0.20261130104208-faf5a5e0a2d7
+	github.com/metacubex/utls v1.9.0-alpha.1
 	github.com/xjasonlyu/tun2socks/v2 v2.7.0
 	golang.org/x/crypto v0.59.0
 	golang.org/x/mobile v0.0.0-20261117202452-47699113848a
@@ -80,7 +81,6 @@ require (
 	github.com/metacubex/ssh v0.1.0 // indirect
 	github.com/metacubex/tfo-go v0.0.0-20261026151606-08d83ec08c84 // indirect
 	github.com/metacubex/tls v0.1.9 // indirect
-	github.com/metacubex/utls v1.9.0-alpha.1 // indirect
 	github.com/metacubex/wazero v0.0.0-20260628025728-9ae6bdcf2a7d // indirect
 	github.com/metacubex/wireguard-go v0.0.0-20250820062549-a6cecdd7f57f // indirect
 	github.com/metacubex/yamux v0.0.0-20250918083631-dd5f17c0be49 // indirect

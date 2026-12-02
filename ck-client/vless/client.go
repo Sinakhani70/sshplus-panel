@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/metacubex/mihomo/adapter/outbound"
@@ -106,3 +107,17 @@ func (c *Client) UDPSupported() bool { return c.a.SupportUDP() }
 
 // Close releases the connection pool of the transport (gRPC, HTTP/2, XHTTP).
 func (c *Client) Close() { c.a.Close() }
+
+// Explain turns the usual failures into advice.
+func Explain(err error) string {
+	s := err.Error()
+	switch {
+	case strings.Contains(s, "REALITY authentication failed"):
+		return s + " - the server did not accept the REALITY settings: the public key (pbk), the short id (sid) or the SNI differ from the server's, or the server cannot reach its camouflage site. Copy the link again from the panel and check the key pair on the server."
+	case strings.Contains(s, "x509") || strings.Contains(s, "certificate"):
+		return s + " - the server answered with an ordinary certificate. With REALITY that means the server did not recognise the client: the public key (pbk), short id (sid) or SNI differ from the server's. With plain TLS: wrong SNI, or a self-signed certificate (allowInsecure=1 in the link accepts it)."
+	case strings.Contains(s, "connection refused"):
+		return s + " - nothing listens on that port: is the VLESS service running and the port open in the firewall?"
+	}
+	return s
+}

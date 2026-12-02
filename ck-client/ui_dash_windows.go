@@ -70,10 +70,7 @@ func (d *dashboard) px(v int) int { return v * d.g.mw.DPI() / 96 }
 func (d *dashboard) card(c *walk.Canvas, w *walk.CustomWidget, title string) walk.Rectangle {
 	r := w.ClientBoundsPixels()
 	c.FillRectanglePixels(brush(cBG), r)
-	rad := walk.Size{Width: d.px(14), Height: d.px(14)}
-	c.FillRoundedRectanglePixels(brush(cBorder), r, rad)
-	in := walk.Rectangle{X: r.X + 1, Y: r.Y + 1, Width: r.Width - 2, Height: r.Height - 2}
-	c.FillRoundedRectanglePixels(brush(cCard), in, rad)
+	drawGlass(c, r, d.px(14))
 	c.DrawTextPixels(title, font(11, walk.FontBold), cText,
 		walk.Rectangle{X: d.px(14), Y: d.px(8), Width: r.Width - d.px(28), Height: d.px(24)}, walk.TextLeft|walk.TextVCenter|walk.TextSingleLine)
 	return r
@@ -440,8 +437,7 @@ func (d *dashboard) paintUnlock(c *walk.Canvas, _ walk.Rectangle) error {
 		rh := d.unlockRow(r.Height)
 		y := (i / 2) * (rh + d.px(8))
 		box := walk.Rectangle{X: x, Y: y, Width: tw, Height: rh}
-		c.FillRoundedRectanglePixels(brush(cBorder), box, walk.Size{Width: d.px(12), Height: d.px(12)})
-		c.FillRoundedRectanglePixels(brush(cCard), walk.Rectangle{X: x + 1, Y: y + 1, Width: tw - 2, Height: rh - 2}, walk.Size{Width: d.px(12), Height: d.px(12)})
+		drawGlass(c, box, d.px(12))
 		c.DrawTextPixels(s.Name, font(10, walk.FontBold), cText, walk.Rectangle{X: x + d.px(12), Y: y + rh/2 - d.px(22), Width: tw - d.px(24), Height: d.px(20)}, walk.TextLeft|walk.TextVCenter|walk.TextSingleLine)
 		label, col, note := "Tap to test", cMuted, ""
 		if d.ubusy[s.Name] {

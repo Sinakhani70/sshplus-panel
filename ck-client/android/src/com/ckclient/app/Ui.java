@@ -35,6 +35,19 @@ final class Ui {
         return g;
     }
 
+    /** Glass card: a soft vertical gradient (slate blue to deep navy) with a faint light edge. */
+    static GradientDrawable glass(Context c, float radiusDp) {
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{Color.parseColor("#212D44"), Color.parseColor("#0F1626")});
+        g.setCornerRadius(dp(c, radiusDp));
+        g.setStroke(dp(c, 1), Color.parseColor("#2AFFFFFF"));
+        return g;
+    }
+
+    /** Page background: navy with a slight cyan-violet lift towards the top. */
+    static GradientDrawable pageBackground() {
+        return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{Color.parseColor("#10203A"), BG, Color.parseColor("#080D19")});
+    }
+
     static GradientDrawable oval(int fill) {
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);

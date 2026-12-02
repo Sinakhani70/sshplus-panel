@@ -3,16 +3,20 @@ package vless
 import (
 	"bytes"
 	"context"
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/binary"
+	utls "github.com/metacubex/utls"
 	"io"
 	"math/big"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -209,5 +213,109 @@ func TestClientAgainstAVlessServer(t *testing.T) {
 				t.Fatalf("server saw %s %s", gotNet, gotAddr)
 			}
 		})
+	}
+}
+
+// REALITY: the client built from a share link authenticates against a REALITY server (the library
+// Xray's REALITY port is made of) with a camouflage site of our own. Plain VLESS inside; the
+// Vision flow is not covered here.
+func TestRealityHandshake(t *testing.T) {
+	// the camouflage site: a TLS 1.3 server that knows "www.example.com"
+	dest, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{selfSigned(t, "www.example.com")}, MinVersion: tls.VersionTLS13, NextProtos: []string{"h2", "http/1.1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dest.Close()
+	go func() {
+		for {
+			c, err := dest.Accept()
+			if err != nil {
+				return
+			}
+			go func() { io.Copy(io.Discard, c); c.Close() }()
+		}
+	}()
+
+	priv, _ := ecdh.X25519().GenerateKey(rand.Reader)
+	pub := base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes())
+	rc := &utls.RealityConfig{Type: "tcp", Dest: dest.Addr().String(), PrivateKey: priv.Bytes(), ServerNames: map[string]bool{"www.example.com": true},
+		ShortIds: map[[8]byte]bool{{0xab, 0x12, 0xcd, 0x34}: true},
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			return net.Dial(network, address)
+		}}
+	rc.SessionTicketsDisabled = true
+	rc.Time = time.Now
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	uuid := [16]byte{0x6f, 0xd1, 0xa2, 0xb3, 0x11, 0x11, 0x22, 0x22, 0x33, 0x33, 0x44, 0x44, 0x55, 0x55, 0x66, 0x66}
+	authed := make(chan struct{}, 4)
+	vlessServer(t, realityListener{ln, rc, authed}, uuid, func(c net.Conn, network, addr string) { io.Copy(c, c) })
+
+	port := ln.Addr().(*net.TCPAddr).Port
+	mk := func(sid, sni string) *Client {
+		l, err := ParseLink("vless://6fd1a2b3-1111-2222-3333-444455556666@127.0.0.1:" + fmtInt(port) + "?encryption=none&security=reality&sni=" + sni + "&fp=chrome&pbk=" + pub + "&sid=" + sid + "&type=tcp#r")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := New(l.Map, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	good := mk("ab12cd34", "www.example.com")
+	defer good.Close()
+	conn, err := good.DialTCP(ctx, "example.com:80")
+	if err != nil {
+		t.Fatalf("REALITY with the right settings: %v", err)
+	}
+	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	conn.Write([]byte("hello reality"))
+	buf := make([]byte, 13)
+	if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "hello reality" {
+		t.Fatalf("echo %q %v", buf, err)
+	}
+	conn.Close()
+
+	// a wrong short id must fail with the REALITY message that Explain turns into advice
+	bad := mk("ffff0000", "www.example.com")
+	defer bad.Close()
+	if c, err := bad.DialTCP(ctx, "example.com:80"); err == nil {
+		c.Write([]byte("x"))
+		c.SetReadDeadline(time.Now().Add(3 * time.Second))
+		_, rerr := c.Read(make([]byte, 1))
+		c.Close()
+		if rerr == nil {
+			t.Fatal("a wrong short id must not work")
+		}
+	} else if e := Explain(err); !strings.Contains(e, "REALITY") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+type realityListener struct {
+	net.Listener
+	rc     *utls.RealityConfig
+	authed chan struct{}
+}
+
+func (l realityListener) Accept() (net.Conn, error) {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		rc, err := utls.RealityServer(context.Background(), c, l.rc)
+		if err != nil { // not a REALITY client: the camouflage site answered it, nothing for us
+			c.Close()
+			continue
+		}
+		l.authed <- struct{}{}
+		return rc, nil
 	}
 }
