@@ -1,0 +1,41 @@
+<!doctype html><meta charset=utf-8><style>
+body{margin:0;background:#05080f;color:#e5e7eb;font:14px "Segoe UI",Inter,Arial;padding:28px;width:1280px}
+h1{font-size:15px;color:#94a3b8;font-weight:600;margin:0 0 18px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:26px}
+.opt{background:#0b1120;border:1px solid #1f2937;border-radius:16px;padding:18px}
+.opt h2{margin:0 0 4px;font-size:16px;color:#fff}.opt p{margin:0 0 12px;color:#94a3b8;font-size:12px;min-height:34px}
+.row{display:flex;align-items:flex-end;gap:16px}.row svg{display:block}
+.lbl{color:#64748b;font-size:10px;text-align:center;margin-top:4px}
+.light{background:#e8edf5;border-radius:14px;padding:10px}
+</style>
+<h1>CK Client - Android icon options (shown large, at launcher size and on a light wallpaper)</h1>
+<div class=grid id=g></div>
+<script>
+const defs=`<defs>
+<linearGradient id="gA" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset=".55" stop-color="#6366f1"/><stop offset="1" stop-color="#a855f7"/></linearGradient>
+<linearGradient id="gB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f1b33"/><stop offset="1" stop-color="#070b16"/></linearGradient>
+<linearGradient id="gC" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#a855f7"/></linearGradient>
+<radialGradient id="rA" cx=".25" cy=".15" r=".9"><stop offset="0" stop-color="#67e8f9"/><stop offset=".5" stop-color="#0891b2"/><stop offset="1" stop-color="#1e1b4b"/></radialGradient>
+<radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#22d3ee" stop-opacity=".55"/><stop offset="1" stop-color="#22d3ee" stop-opacity="0"/></radialGradient>
+<linearGradient id="hi" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".45"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+</defs>`;
+const O=[
+['1 · Glass monogram','Cyan-violet gradient squircle, glossy highlight, bold CK. The same colours as the new aurora UI.',
+`<rect width=512 height=512 rx=116 fill="url(#gA)"/><rect x=10 y=10 width=492 height=250 rx=106 fill="url(#hi)"/><text x=256 y=330 font-family="Segoe UI,Arial" font-weight=800 font-size=230 text-anchor=middle fill="#fff">CK</text><rect x=118 y=372 width=276 height=14 rx=7 fill="#fff" fill-opacity=".55"/>`],
+['2 · Tunnel arch','Dark squircle with a glowing tunnel arch around CK: the connection going through.',
+`<rect width=512 height=512 rx=116 fill="url(#gB)"/><circle cx=256 cy=300 r=230 fill="url(#glow)"/><path d="M110 400 V270 a146 146 0 0 1 292 0 V400" fill=none stroke="url(#gC)" stroke-width=26 stroke-linecap=round /><text x=256 y=330 font-family="Segoe UI,Arial" font-weight=800 font-size=150 text-anchor=middle fill="#fff">CK</text>`],
+['3 · Shield','A shield with a keyhole made from the C: privacy and security.',
+`<rect width=512 height=512 rx=116 fill="url(#gB)"/><path d="M256 70 L420 128 V270 C420 360 350 422 256 452 C162 422 92 360 92 270 V128 Z" fill="url(#gA)"/><path d="M256 70 L420 128 V270 C420 360 350 422 256 452 Z" fill="#000" fill-opacity=".14"/><text x=256 y=290 font-family="Segoe UI,Arial" font-weight=800 font-size=150 text-anchor=middle fill="#fff">CK</text>`],
+['4 · Signal rings','CK in the middle of three signal arcs and a dot: a node that reaches out.',
+`<rect width=512 height=512 rx=116 fill="url(#gB)"/><g fill=none stroke="url(#gC)" stroke-linecap=round><path d="M96 256 a160 160 0 0 1 320 0" stroke-width=22 opacity=.35 transform="translate(0,-26)"/><path d="M136 256 a120 120 0 0 1 240 0" stroke-width=22 opacity=.6 transform="translate(0,-26)"/><path d="M176 256 a80 80 0 0 1 160 0" stroke-width=22 transform="translate(0,-26)"/></g><text x=256 y=388 font-family="Segoe UI,Arial" font-weight=800 font-size=150 text-anchor=middle fill="#fff">CK</text><circle cx=256 cy=244 r=16 fill="#22d3ee"/>`],
+['5 · Neon hexagon','A neon hexagon badge with a soft glow, CK in outline style.',
+`<rect width=512 height=512 rx=116 fill="url(#gB)"/><circle cx=256 cy=256 r=250 fill="url(#glow)"/><path d="M256 62 L424 159 V353 L256 450 L88 353 V159 Z" fill="#0b1426" stroke="url(#gC)" stroke-width=18 stroke-linejoin=round /><text x=256 y=312 font-family="Segoe UI,Arial" font-weight=800 font-size=168 text-anchor=middle fill="none" stroke="#e0f7ff" stroke-width=8>CK</text>`],
+['6 · Orb','A glowing planet with CK: matches the Orbit idea, very distinctive on a home screen.',
+`<rect width=512 height=512 rx=116 fill="#070b16"/><circle cx=256 cy=256 r=190 fill="url(#rA)"/><ellipse cx=256 cy=256 rx=236 ry=64 fill=none stroke="#a855f7" stroke-width=14 transform="rotate(-22 256 256)" opacity=.9 /><path d="M120 190 a190 190 0 0 1 150 -112" fill=none stroke="#fff" stroke-opacity=".5" stroke-width=14 stroke-linecap=round /><text x=256 y=300 font-family="Segoe UI,Arial" font-weight=800 font-size=150 text-anchor=middle fill="#fff">CK</text>`]
+];
+document.getElementById('g').innerHTML=O.map(([t,d,s])=>`<div class=opt><h2>${t}</h2><p>${d}</p><div class=row>
+<svg width=180 height=180 viewBox="0 0 512 512">${defs}${s}</svg>
+<div><svg width=64 height=64 viewBox="0 0 512 512">${defs}${s}</svg><div class=lbl>launcher</div></div>
+<div><svg width=40 height=40 viewBox="0 0 512 512">${defs}${s}</svg><div class=lbl>notif.</div></div>
+<div class=light><svg width=64 height=64 viewBox="0 0 512 512">${defs}${s}</svg></div></div></div>`).join('');
+</script>
