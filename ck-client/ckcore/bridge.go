@@ -81,6 +81,10 @@ func RunBridge(profileJSON, hostport string, out io.Writer) error {
 		return err
 	}
 	defer eng.Stop()
+	if port, token, stop, err := eng.serveAPI(); err == nil {
+		defer stop()
+		lw.send(map[string]any{"type": "api", "port": port, "token": token})
+	}
 	lw.send(map[string]any{"type": "ready"})
 
 	var conn net.Conn

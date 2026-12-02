@@ -44,6 +44,8 @@ public class CkVpnService extends VpnService {
     static volatile long up, down, since;
     static volatile int pingMs = -1;
     static volatile boolean link;
+    static volatile int apiPort;       // the engine's loopback API for the dashboard tests (0 = none)
+    static volatile String apiToken = "";
     private static final StringBuilder LOG = new StringBuilder();
 
     static void log(String line) {
@@ -150,6 +152,9 @@ public class CkVpnService extends VpnService {
                         ready.countDown();
                     } else if ("log".equals(type)) {
                         log(e.optString("line"));
+                    } else if ("api".equals(type)) {
+                        apiToken = e.optString("token");
+                        apiPort = e.optInt("port");
                     } else if ("hostkey".equals(type)) {
                         store.setHostKey(name, e.optString("fp"));
                     } else if ("link".equals(type)) {
@@ -275,6 +280,7 @@ public class CkVpnService extends VpnService {
         synchronized (lock) {
             if (!running && newState == ST_IDLE && tun == null) { state = newState; return; }
             running = false;
+            apiPort = 0;
         }
         try { if (engine != null) engine.stop(); } catch (Exception ignored) { }
         try { if (sock != null) sock.close(); } catch (Exception ignored) { }

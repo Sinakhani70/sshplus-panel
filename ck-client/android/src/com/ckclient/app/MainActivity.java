@@ -41,6 +41,9 @@ public class MainActivity extends Activity {
     private TextView stText, stSub, stErr, statUp, statDown, statPing, connectBtn, udpgwInfo, logView, noProfile;
     private Spinner spinner;
     private String pendingStart;
+    private Dashboard dashboard;
+    private View[] pages;
+    private TextView[] tabs;
 
     private final Runnable tick = new Runnable() {
         public void run() {
@@ -214,7 +217,43 @@ public class MainActivity extends Activity {
 
         root.addView(Ui.text(this, getString(R.string.about_note), 11, Ui.MUTED, false), matchWrap(0, 0, 0, 0));
 
-        setContentView(sv);
+        // ---- tabs: Home (this page), Dashboard, Unlock - the same pages as the Windows app
+        dashboard = new Dashboard(this);
+        pages = new View[]{sv, dashboard.dashView(), dashboard.unlockView()};
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        for (int i = 0; i < pages.length; i++) frame.addView(pages[i], new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout bar = new LinearLayout(this);
+        bar.setBackgroundColor(Ui.CARD);
+        bar.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+        int[] names = {R.string.tab_home, R.string.tab_dash, R.string.tab_unlock};
+        tabs = new TextView[3];
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            tabs[i] = Ui.text(this, getString(names[i]), 13, Ui.MUTED, true);
+            tabs[i].setGravity(Gravity.CENTER);
+            tabs[i].setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 12));
+            tabs[i].setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { showTab(idx); }
+            });
+            bar.addView(tabs[i], new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setBackgroundColor(Ui.BG);
+        outer.addView(frame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        View line = new View(this);
+        line.setBackgroundColor(Ui.BORDER);
+        outer.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 1)));
+        outer.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setContentView(outer);
+        showTab(0);
+    }
+
+    private void showTab(int i) {
+        for (int k = 0; k < pages.length; k++) {
+            pages[k].setVisibility(k == i ? View.VISIBLE : View.GONE);
+            tabs[k].setTextColor(k == i ? Ui.PRIMARY : Ui.MUTED);
+        }
     }
 
     private LinearLayout card() {
@@ -315,6 +354,7 @@ public class MainActivity extends Activity {
         }
         String log = CkVpnService.logText();
         if (!log.equals(logView.getText().toString())) logView.setText(log);
+        dashboard.tick();
     }
 
     private static final int Color_WHITE = 0xFFFFFFFF;
