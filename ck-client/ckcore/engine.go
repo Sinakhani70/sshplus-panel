@@ -1,6 +1,7 @@
 package ckcore
 
 import (
+	"ckclient/vless"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -120,6 +121,9 @@ func (e *Engine) Start() error {
 			return err
 		}
 		e.logf("connecting to the VLESS server %s", vo.addr)
+		if l, err := vless.ParseLink(e.p.Link); err == nil {
+			e.logf("%s", l.Describe())
+		}
 		if err := vo.start(); err != nil {
 			return err
 		}

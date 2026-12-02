@@ -222,3 +222,27 @@ func copyMap(m map[string]any) map[string]any {
 	}
 	return c
 }
+
+// Describe lists the settings the client will use, for the log. The public key is shortened and the
+// account id is left out, so the line can be compared with the server's settings and pasted safely.
+func (l *Link) Describe() string {
+	m := l.Map
+	s := fmt.Sprintf("VLESS %s:%d network=%v", l.Server, l.Port, m["network"])
+	if f, _ := m["flow"].(string); f != "" {
+		s += " flow=" + f
+	}
+	if sn, _ := m["servername"].(string); sn != "" {
+		s += " sni=" + sn
+	}
+	if fp, _ := m["client-fingerprint"].(string); fp != "" {
+		s += " fp=" + fp
+	}
+	if ro, ok := m["reality-opts"].(map[string]any); ok {
+		pbk, _ := ro["public-key"].(string)
+		if len(pbk) > 8 {
+			pbk = pbk[:4] + "..." + pbk[len(pbk)-4:]
+		}
+		s += fmt.Sprintf(" reality pbk=%s sid=%v", pbk, ro["short-id"])
+	}
+	return s
+}
