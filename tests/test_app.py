@@ -1720,6 +1720,15 @@ class IpLimitsTogether(unittest.TestCase):
         self.assertEqual(app.rl_limit_tick(app.rl_cfg(), now=500), ["198.51.100.2"])
         self.assertEqual(app.ipseen_load(self.d + "/missing.json"), {}); open(self.d + "/bad.json", "w").write("not json"); self.assertEqual(app.ipseen_load(self.d + "/bad.json"), {})
 
+    def test_live_display_of_connected_addresses(self):
+        ui = open(os.path.join(ROOT, "panel", "ui.js"), encoding="utf-8").read()
+        for fn in ("loadSnell", "loadAwg", "loadRl"): self.assertIn("async function %s(live)" % fn, ui)                          # a light refresh exists for every tab
+        self.assertIn("loadSnell(true)", ui); self.assertIn("loadAwg(true)", ui); self.assertIn("loadRl(true)", ui)
+        self.assertIn("!document.hidden", ui)                                                                                      # nothing runs for a background browser tab
+        self.assertEqual(ui.count("a.ips.map(esc).join"), 2)                                                                       # Snell and Reality list the addresses, not only the count
+        self.assertIn('if(!live){ if(document.activeElement!==$("snellPort"))', ui)                                                # the light refresh leaves the form fields alone
+        self.assertIn('if(!live){ if(document.activeElement!==$("rlPort"))', ui); self.assertIn('if(!live){ if(document.activeElement!==$("awgPort"))', ui)
+
     def test_tie_is_broken_by_the_numeric_address(self):
         self.assertEqual(app.snell_limit_victims(["198.51.100.10", "198.51.100.9"], {}, 1), ["198.51.100.10"])     # 9 < 10 numerically (not as text)
         self.assertEqual(app.snell_limit_victims(["10.0.0.5", "2001:db8::1"], {}, 1), ["2001:db8::1"])              # IPv4 before IPv6

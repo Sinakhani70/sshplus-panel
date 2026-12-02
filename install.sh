@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-#  SSH Plus Panel v1.9.25  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
+#  SSH Plus Panel v1.9.26  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
 #                            + Tunnel (SSH tun to an exit server, one-click)
 #                            + SSH over TLS (stunnel, domain + Let's Encrypt from the panel)
 #  Target: Ubuntu 22.04 / 24.04 (fresh server), run as root.
@@ -15,7 +15,7 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="1.9.25"
+VERSION="1.9.26"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
@@ -5833,7 +5833,7 @@ async function gameSshdApply(){
 }
 // ---- Snell
 let snellPoll=null;
-async function loadSnell(){
+async function loadSnell(live){
   const d=await api("/api/snell"); if(!d||d.err) return; const j=d.job||{};
   $("snellStatus").innerHTML=[(d.installed?"✅ ":"▫️ ")+L("نصب: ","Installed: ")+(d.installed?"snell-server":L("نشده","no")),
     (d.up?"✅ ":"▫️ ")+L("سرویس: ","Service: ")+(d.up?L("روشن (TCP ","running (TCP ")+d.port+")":L("خاموش","off"))]
@@ -5841,11 +5841,11 @@ async function loadSnell(){
   $("snellJob").innerHTML=(j.steps||[]).map(x=>`<div>${x.ok?"✅":"❌"} ${esc(x.t)}${x.ok?"":"<br><span style='color:var(--wn)'>"+esc(x.x||"")+"</span>"}</div>`).join("");
   $("snellInst").disabled=!!j.run; $("snellInst").innerText=j.run?L("در حال نصب…","Installing…"):(d.installed?L("نصب دوباره","Reinstall"):L("نصب Snell","Install Snell"));
   $("snellTog").innerText=d.on?L("خاموش کردن","Turn off"):L("فعال‌سازی","Enable");
-  if(document.activeElement!==$("snellPort")) $("snellPort").value=d.port;
-  if($("snellVer").value!=="all") $("snellVer").value=d.ver; $("snellObfs").value=d.obfs; snellRelSw();
+  if(!live){ if(document.activeElement!==$("snellPort")) $("snellPort").value=d.port;
+  if($("snellVer").value!=="all") $("snellVer").value=d.ver; $("snellObfs").value=d.obfs; snellRelSw(); }
   $("snellBins").innerHTML=Object.keys(d.bins||{}).map(v=>`<span style="margin-inline-end:.5rem">${d.bins[v]?"✅":"▫️"} v${esc(v)}</span>`).join("")+`<span style="color:var(--mu)">${esc(L("(نسخه‌های ۱ تا ۳ با یک سرور open-snell اجرا می‌شوند)","(versions 1-3 run on one open-snell server)"))}</span>`;
   $("snellAccts").innerHTML=(d.accts||[]).length?`<table style="width:100%;font-size:.76rem;border-collapse:collapse"><tr style="color:var(--mu)"><td>${esc(L("نام","Name"))}</td><td>${esc(L("مصرف","Used"))}</td><td>${esc(L("انقضا","Expiry"))}</td><td>IP</td><td></td></tr>`
-    +d.accts.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}<br><span style="color:var(--mu)">${a.port} · fp ${esc(a.fp)}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.ips.length}/${a.lim}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellCap(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت Connect بزن","Listens for 10 s; press Connect in the client meanwhile"))}">🔍</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellLine(this.dataset.u)">${esc(L("خط","Line"))}</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellDl(this.dataset.u)" title="${esc(L("دانلود با فرمت و نسخهٔ انتخاب‌شده بالا","Download with the format and version chosen above"))}">⬇</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="snellEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="snellDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>"
+    +d.accts.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}<br><span style="color:var(--mu)">${a.port} · fp ${esc(a.fp)}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.ips.length}/${a.lim}${a.ips.length?"<br><span style='color:var(--mu);font-size:.7rem'>"+a.ips.map(esc).join(", ")+"</span>":""}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellCap(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت Connect بزن","Listens for 10 s; press Connect in the client meanwhile"))}">🔍</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellLine(this.dataset.u)">${esc(L("خط","Line"))}</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellDl(this.dataset.u)" title="${esc(L("دانلود با فرمت و نسخهٔ انتخاب‌شده بالا","Download with the format and version chosen above"))}">⬇</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="snellEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="snellDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>"
     +(d.kill_ok===false?`<div style="color:var(--wn);font-size:.74rem;margin-top:.3rem">${esc(L("این کرنل قطع اتصال انتخابی (ss -K) را پشتیبانی نمی‌کند؛ محدودیت IP اعمال نمی‌شود.","This kernel does not support targeted socket kill (ss -K): the IP limit is not enforced."))}</div>`:""):"";
   window._snellAccts=d.accts||[];
   $("snellKeys").innerHTML=(d.keys||[]).length?`<table style="width:100%;border-collapse:collapse">`+(d.keys).map(k=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(k.id)}</b></td><td>${k.port} <span style="color:var(--mu)">fp ${esc(k.fp)}</span></td><td>v${esc(k.ver)}${k.obfs!=="off"?" · "+esc(k.obfs):""}${k.mode&&k.mode!=="default"?" · "+esc(k.mode):""}${k.exact?"":` <span title="${esc(L("باینری این نسخه نصب نیست؛ سرور پیش‌فرض (v5) اجرا می‌شود. نسخهٔ همین کلید را از بالا نصب کن.","The binary of this version is not installed; the default server (v5) runs it. Install this version above."))}">⚠️</span>`}</td><td>${k.acct?"👤 "+esc(k.acct):esc(L("آزاد","free"))}</td><td>${k.acct?"":`<button class="btn btn-s btn-d" data-id="${esc(k.id)}" onclick="snellKeyDel(this.dataset.id)">✕</button>`}</td></tr>`).join("")+"</table>":"";
@@ -5931,7 +5931,7 @@ async function snellRegen(){
 }
 // ---- AmneziaWG
 let awgPoll=null;
-async function loadAwg(){
+async function loadAwg(live){
   const d=await api("/api/awg"); if(!d||d.err) return; const j=d.job||{};
   const st=[(d.installed?"✅ ":"▫️ ")+L("نصب: ","Installed: ")+(d.installed?(d.module?"kernel module":(d.userspace?"amneziawg-go":L("بدون ماژول","no module")))+(d.ver?" · "+d.ver:""):L("نشده","no")),
     (d.up?"✅ ":"▫️ ")+L("سرویس: ","Service: ")+(d.up?L("روشن (UDP ","running (UDP ")+d.port+")":L("خاموش","off")),
@@ -5941,8 +5941,8 @@ async function loadAwg(){
   $("awgJob").innerHTML=(j.steps||[]).map(x=>`<div>${x.ok?"✅":"❌"} ${esc(x.t)}${x.ok?"":"<br><span style='color:var(--wn)'>"+esc(x.x||"")+"</span>"}</div>`).join("");
   $("awgInst").disabled=!!j.run; $("awgInst").innerText=j.run?L("در حال نصب…","Installing…"):(d.installed?L("نصب دوباره","Reinstall"):L("نصب AmneziaWG","Install AmneziaWG"));
   $("awgTog").innerText=d.on?L("خاموش کردن","Turn off"):L("فعال‌سازی","Enable");
-  if(document.activeElement!==$("awgPort")) $("awgPort").value=d.port||"";
-  if(!d.on) $("awgProf").value=d.profile; $("awgProf").disabled=!!d.on;
+  if(!live){ if(document.activeElement!==$("awgPort")) $("awgPort").value=d.port||"";
+  if(!d.on) $("awgProf").value=d.profile; $("awgProf").disabled=!!d.on; }
   const p=d.params; $("awgParams").innerHTML=p?"Profile "+esc(d.profile)+" · Jc="+p.jc+" Jmin="+p.jmin+" Jmax="+p.jmax+" S1-4="+[p.s1,p.s2,p.s3,p.s4].join("/")+" H1-4="+[p.h1,p.h2,p.h3,p.h4].map(esc).join("/")+(p.hpk_fp?" · key fp "+esc(p.hpk_fp):"")+(p.cpa?" · pad "+esc(p.cpa):"")+` · MTU ${d.mtu} <a href="#" onclick="awgRegen();return false">${esc(L("پارامترهای جدید","new parameters"))}</a>`:"";
   window._awgPeers=d.peers||[];
   $("awgPeers").innerHTML=(d.peers||[]).length?`<table style="width:100%;font-size:.76rem;border-collapse:collapse"><tr style="color:var(--mu)"><td>${esc(L("نام","Name"))}</td><td>${esc(L("مصرف","Used"))}</td><td>${esc(L("انقضا","Expiry"))}</td><td>${esc(L("اتصال","Link"))}</td><td></td></tr>`
@@ -5994,7 +5994,7 @@ async function awgSave(){
 async function awgDel(u){ if(!confirm(L("حذف اکانت AmneziaWG ","Delete AmneziaWG account ")+u+"؟")) return; await api("/api/awg/peer/del","POST",{u}); $("awgCapOut").style.display="none"; loadAwg() }
 // ---- VLESS Reality
 let rlPoll=null;
-async function loadRl(){
+async function loadRl(live){
   const d=await api("/api/reality"); if(!d||d.err) return; const j=d.job||{};
   const st=[(d.installed?"✅ ":"▫️ ")+L("نصب: ","Installed: ")+(d.installed?(d.ver||"xray"):L("نشده","no")),(d.up?"✅ ":"▫️ ")+L("سرویس: ","Service: ")+(d.up?L("روشن (TCP ","running (TCP ")+d.port+")":L("خاموش","off"))];
   if(d.on&&d.fw==="ufw") st.push(L("ufw: پورت TCP باز شد. فایروال هاست را هم باید خودت باز کنی.","ufw: the TCP port was opened. Open it in your provider's firewall too."));
@@ -6002,13 +6002,13 @@ async function loadRl(){
   $("rlJob").innerHTML=(j.steps||[]).map(x=>`<div>${x.ok?"✅":"❌"} ${esc(x.t)}${x.ok?"":"<br><span style='color:var(--wn)'>"+esc(x.x||"")+"</span>"}</div>`).join("");
   $("rlInst").disabled=!!j.run; $("rlInst").innerText=j.run?L("در حال نصب…","Installing…"):(d.installed?L("نصب دوباره (آخرین نسخه)","Reinstall (latest)"):L("نصب Xray","Install Xray"));
   $("rlTog").innerText=d.on?L("خاموش کردن","Turn off"):L("فعال‌سازی خودکار","Enable (automatic)");
-  if(document.activeElement!==$("rlPort")) $("rlPort").value=d.on?d.port:""; if(document.activeElement!==$("rlSni")) $("rlSni").value=d.on?d.sni:"";
-  $("rlFp").value=d.fp||"chrome";
+  if(!live){ if(document.activeElement!==$("rlPort")) $("rlPort").value=d.on?d.port:""; if(document.activeElement!==$("rlSni")) $("rlSni").value=d.on?d.sni:"";
+  $("rlFp").value=d.fp||"chrome"; }
   $("rlParams").innerHTML=d.sni?`SNI ${esc(d.sni)} · fp ${esc(d.fp)} · flow xtls-rprx-vision · key fp ${esc(d.pbk_fp)} · shortId ${esc(d.sid)} <a href="#" onclick="rlScan();return false">${esc(L("تست دوبارهٔ سایت‌ها","re-test sites"))}</a> · <a href="#" onclick="rlRegen();return false">${esc(L("کلید جدید","new keys"))}</a>`:"";
   $("rlTests").innerHTML=(d.tests||[]).length?(d.tests).map(t=>`${t.ok&&t.h2?"✅":"❌"} ${esc(t.host)} ${t.ok?t.ms+" ms":"—"}${t.ok&&!t.h2?" (no h2)":""}${t.host===d.sni?" ← "+esc(L("انتخاب‌شده","chosen")):""}`).join(" · "):"";
   window._rlPeers=d.peers||[];
   $("rlPeers").innerHTML=(d.peers||[]).length?`<table style="width:100%;font-size:.76rem;border-collapse:collapse"><tr style="color:var(--mu)"><td>${esc(L("نام","Name"))}</td><td>${esc(L("مصرف","Used"))}</td><td>${esc(L("انقضا","Expiry"))}</td><td>IP</td><td></td></tr>`
-    +d.peers.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}<br><span style="color:var(--mu)">id ${esc(a.fp)}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.ips.length}/${a.lim>0?a.lim:"∞"}${a.blocked.length?"<br><span style='color:var(--wn)'>⛔ "+a.blocked.map(esc).join(", ")+"</span>":""}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlCap(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت وصل شو","Listens for 10 s; connect in the client meanwhile"))}">🔍</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlCopy(this.dataset.u)" title="${esc(L("کپی لینک vless://","Copy the vless:// link"))}">📋</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlQrShow(this.dataset.u)">QR</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlDl(this.dataset.u)">⬇</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="rlEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="rlDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>":"";
+    +d.peers.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}<br><span style="color:var(--mu)">id ${esc(a.fp)}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.ips.length}/${a.lim>0?a.lim:"∞"}${a.ips.length?"<br><span style='color:var(--mu);font-size:.7rem'>"+a.ips.map(esc).join(", ")+"</span>":""}${a.blocked.length?"<br><span style='color:var(--wn)'>⛔ "+a.blocked.map(esc).join(", ")+"</span>":""}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlCap(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت وصل شو","Listens for 10 s; connect in the client meanwhile"))}">🔍</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlCopy(this.dataset.u)" title="${esc(L("کپی لینک vless://","Copy the vless:// link"))}">📋</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlQrShow(this.dataset.u)">QR</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlDl(this.dataset.u)">⬇</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="rlEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="rlDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>":"";
   if(j.run&&!rlPoll) rlPoll=setInterval(loadRl,3000);
   if(!j.run&&rlPoll){clearInterval(rlPoll); rlPoll=null}
 }
@@ -6326,6 +6326,8 @@ async function tunRemove(){
 if(LANG==="en") setLang("en",true); else{document.documentElement.lang="fa";document.documentElement.dir="rtl";document.querySelectorAll(".langBtn").forEach(b=>b.textContent="EN")}
 if(tok){$("lBox").classList.add("hid");load(1);loadTpl().catch(()=>{})}
 setInterval(()=>{if(tok&&$("lBox").classList.contains("hid"))load(0)},4000);
+// the Snell / AmneziaWG / Reality tabs refresh themselves while they are open (tables and status only: the form fields are left alone)
+setInterval(()=>{if(tok&&$("lBox").classList.contains("hid")&&!document.hidden){ if(!$("secN").classList.contains("hid")) loadSnell(true); else if(!$("secW").classList.contains("hid")) loadAwg(true); else if(!$("secR").classList.contains("hid")) loadRl(true) }},4000);
 setInterval(()=>{if(tok&&$("lBox").classList.contains("hid")&&!$("secT").classList.contains("hid"))loadTun()},2000);
 setInterval(()=>{if(tok&&$("lBox").classList.contains("hid")&&!$("secH").classList.contains("hid"))loadHist()},60000);
 setInterval(()=>{if(tok&&$("lBox").classList.contains("hid")&&!$("secH").classList.contains("hid"))loadUdp()},3000);

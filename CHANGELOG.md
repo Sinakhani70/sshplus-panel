@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.9.26 — live view of the connected addresses
+- **Snell and Reality tables now list the connected client addresses** (not only the `n/limit` count); AmneziaWG already shows each account's endpoint and handshake age.
+- **The Snell, AmneziaWG and Reality tabs refresh themselves every 4 s while they are open** (like the Users tab always did), only when the browser tab is visible. The light refresh updates tables and status and leaves the port / version / obfs / SNI fields alone, so a choice being made is not reset.
+
 ## v1.9.25 — review of the simultaneous-IP limits (SSH, Snell, Reality, AmneziaWG)
 Checked together with a test that runs all of them against the same simulated connection table (one client address connected to three services at once).
 ### No interference found
