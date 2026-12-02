@@ -1,0 +1,65 @@
+diff --git a/src-tauri/src/core/tray/mod.rs b/src-tauri/src/core/tray/mod.rs
+index 35a1223..2b848c2 100644
+--- a/src-tauri/src/core/tray/mod.rs
++++ b/src-tauri/src/core/tray/mod.rs
+@@ -350,7 +350,7 @@ impl Tray {
+         let reassembled_version = *TOOLTIP_VERSION;
+ 
+         let tooltip = format!(
+-            "Clash Verge {}\n{}: {}\n{}: {}\n{}: {}",
++            "CK Client {}\n{}: {}\n{}: {}\n{}: {}",
+             reassembled_version,
+             sys_proxy_text,
+             switch_str(system_proxy),
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+index 6138245..9999701 100644
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -270,7 +270,7 @@ pub fn run() -> std::process::ExitCode {
+ 
+             #[cfg(target_os = "macos")]
+             if let Some(window) = _app_handle.get_webview_window("main") {
+-                let _ = window.set_title("Clash Verge");
++                let _ = window.set_title("CK Client");
+             }
+         }
+ 
+diff --git a/src-tauri/src/utils/resolve/window.rs b/src-tauri/src/utils/resolve/window.rs
+index b8a548a..d82f832 100644
+--- a/src-tauri/src/utils/resolve/window.rs
++++ b/src-tauri/src/utils/resolve/window.rs
+@@ -81,7 +81,7 @@ pub async fn build_new_window() -> Result<WebviewWindow, String> {
+         "main", /* the unique window label */
+         tauri::WebviewUrl::App(start_page.into()),
+     )
+-    .title("Clash Verge")
++    .title("CK Client")
+     .center()
+     .decorations(DEFAULT_DECORATIONS)
+     .fullscreen(false)
+diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
+index 6807524..28fcdf6 100755
+--- a/src-tauri/tauri.conf.json
++++ b/src-tauri/tauri.conf.json
+@@ -27,7 +27,7 @@
+     "devUrl": "http://localhost:3000/",
+     "removeUnusedCommands": true
+   },
+-  "productName": "Clash Verge",
++  "productName": "CK Client",
+   "identifier": "io.github.clash-verge-rev.clash-verge-rev",
+   "plugins": {
+     "updater": {
+diff --git a/src/index.html b/src/index.html
+index 4bf22a5..cfbb15f 100644
+--- a/src/index.html
++++ b/src/index.html
+@@ -8,7 +8,7 @@
+       type="image/x-icon"
+     />
+     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+-    <title>Clash Verge</title>
++    <title>CK Client</title>
+     <style>
+       :root {
+         --bg-color: #f5f5f5;
