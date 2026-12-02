@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-#  SSH Plus Panel v1.9.15  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
+#  SSH Plus Panel v1.9.19  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
 #                            + Tunnel (SSH tun to an exit server, one-click)
 #                            + SSH over TLS (stunnel, domain + Let's Encrypt from the panel)
 #  Target: Ubuntu 22.04 / 24.04 (fresh server), run as root.
@@ -15,7 +15,7 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="1.9.15"
+VERSION="1.9.19"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
@@ -501,6 +501,60 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > /usr/local/bin/start-awg.sh <<'EOF'
+#!/bin/bash
+# AmneziaWG server for end users (panel tab "AmneziaWG"): interface awg0, own subnet, NAT out of the main interface.
+# Does not touch SSH, Dropbear, UDPGW or the tunnel routing.
+. /etc/SSHPlus/awg.env
+: "${AWG_PORT:=51821}" "${AWG_MTU:=1280}" "${AWG_NET:=10.77.0.0/24}"
+DEV=awg0; ADDR="${AWG_NET%.0/24}.1/24"
+command -v awg >/dev/null 2>&1 || { echo "SSHPLUS-AWG: the awg command is missing (panel: AmneziaWG > Install)"; exit 1; }
+[ -s /etc/SSHPlus/awg0.conf ] || { echo "SSHPLUS-AWG: /etc/SSHPlus/awg0.conf is missing"; exit 1; }
+rules() {   # $1 = -A / -D ; the same rules are removed again on stop
+  iptables -t nat "$1" POSTROUTING -s "$AWG_NET" ! -o "$DEV" -j MASQUERADE
+  # clients cannot reach each other, and cannot open new connections to this server itself (panel, SSH): only the internet through it
+  if [ "$1" = "-A" ]; then
+    iptables -I FORWARD -i "$DEV" -o "$DEV" -j DROP
+    iptables -I INPUT -i "$DEV" -m conntrack --ctstate NEW -j DROP
+  else
+    iptables -D FORWARD -i "$DEV" -o "$DEV" -j DROP
+    iptables -D INPUT -i "$DEV" -m conntrack --ctstate NEW -j DROP
+  fi
+  iptables "$1" FORWARD -i "$DEV" -j ACCEPT
+  iptables "$1" FORWARD -o "$DEV" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+  iptables -t mangle "$1" FORWARD -i "$DEV" -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+}
+cleanup() { rules -D 2>/dev/null; rules -D 2>/dev/null; ip link del "$DEV" 2>/dev/null; }
+trap 'cleanup; exit 0' TERM INT
+cleanup
+if ip link add "$DEV" type amneziawg 2>/dev/null; then :
+elif command -v amneziawg-go >/dev/null 2>&1; then amneziawg-go "$DEV" >/dev/null 2>&1; sleep 1
+else echo "SSHPLUS-AWG: no AmneziaWG support here (kernel module or amneziawg-go)"; exit 1; fi
+ip link show "$DEV" >/dev/null 2>&1 || { echo "SSHPLUS-AWG: could not create the interface $DEV"; exit 1; }
+awg setconf "$DEV" /etc/SSHPlus/awg0.conf || { echo "SSHPLUS-AWG: awg setconf failed (bad parameters?)"; cleanup; exit 1; }
+ip addr add "$ADDR" dev "$DEV" && ip link set "$DEV" mtu "$AWG_MTU" up || { echo "SSHPLUS-AWG: could not bring $DEV up"; cleanup; exit 1; }
+sysctl -qw net.ipv4.ip_forward=1
+rules -A
+echo "SSHPLUS-AWG: up on UDP $AWG_PORT, subnet $AWG_NET"
+while ip link show "$DEV" >/dev/null 2>&1; do sleep 10 & wait $!; done
+echo "SSHPLUS-AWG: the interface vanished"; cleanup; exit 1
+EOF
+chmod 755 /usr/local/bin/start-awg.sh
+
+cat > /etc/systemd/system/sshplus-awg.service <<'EOF'
+[Unit]
+Description=SSH Plus AmneziaWG server (obfuscated WireGuard for end users)
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/start-awg.sh
+Restart=on-failure
+RestartSec=5
 [Install]
 WantedBy=multi-user.target
 EOF
@@ -1335,6 +1389,7 @@ def snell_ports_used():
 
 def snell_port_taken(pt):
   pc=rjson(PORTS,{})
+  if pt==awg_cfg()["port"] and awg_cfg()["on"]: return True                    # the AmneziaWG UDP port (Snell v5 also listens on UDP)
   return pt in {22,2053}|set(sshd_ports())|{to_port(x) for k in ("db","tdb","gdb") for x in pc.get(k,[])}|set(tls_taken())|snell_ports_used()
 
 def snell_toggle(d):
@@ -1413,6 +1468,7 @@ def _snell_key_add_impl(d):
   ob=str(d.get("obfs","off")); ver=str(d.get("ver","5"))
   if ob not in SNELL_OBFS or ver not in SNELL_VERS: return 400,{"ok":0,"msg":"Invalid obfs or version"}
   if ver=="6" and ob!="off": return 400,{"ok":0,"msg":"Snell v6 has no obfs layer (it replaces it with traffic shaping): choose obfs off"}
+  if ver in ("4","5") and ob=="tls": return 400,{"ok":0,"msg":"obfs tls does not work with Snell v4/v5 (field test with the reference client against Surge's v4.1.1 and v5.0.1 servers: tls failed, http and off worked). Use obfs off or http, or Snell v3 for tls"}
   mode=str(d.get("mode","default")) if ver=="6" else "default"
   if mode not in SNELL_MODES: return 400,{"ok":0,"msg":"Invalid v6 mode (default or unshaped)"}
   if len(keys)>=200: return 400,{"ok":0,"msg":"Too many keys"}
@@ -1743,6 +1799,410 @@ def _snell_acct_del_impl(d):
     except OSError: pass
   accts.remove(a); snell_accts_save(accts); SNELL_LASTC.pop(n,None); SNELL_SEEN.pop(n,None)
   return 200,{"ok":1}
+
+
+# ---------- AmneziaWG 3.1: obfuscated WireGuard (UDP), own interface awg0; one WireGuard peer per account (volume, expiry, 1 key = 1 device) ----------
+# Opt-in: nothing is installed or opened until the admin presses "Install" / "Enable". SSH, Dropbear, UDPGW and Snell are not touched.
+# Key names and formats checked in the source of amnezia-vpn/amneziawg-tools (config.c): Jc Jmin Jmax S1-S4 H1-H4 (u32 ranges) I1-I5 HeaderProtectionKey
+# ContentPaddingAddition (u16 range); the 3.1 profile values follow the (third-party) bivlked/amneziawg-installer documentation.
+AWGF="/etc/SSHPlus/awg.json"; AWG_CONF="/etc/SSHPlus/awg0.conf"; AWG_ENV="/etc/SSHPlus/awg.env"; AWG_DEV="awg0"; AWG_NET="10.77.0."
+AWG_MTU=1280
+AWGS={"run":False,"steps":[],"ok":None}; AWGL=threading.Lock(); AWG_LOCK=threading.RLock(); AWG_LASTC={}
+AWG_PROFILES=("3.1","2.0")
+AWG_NAME_RE=re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,23}\Z"); AWG_B64_RE=re.compile(r"^[A-Za-z0-9+/]{43}=\Z")
+AWG_RNG_RE=re.compile(r"^(\d{1,10})(?:-(\d{1,10}))?\Z")
+AWG_CPS_RE=re.compile(r"^(<(b 0x[0-9A-Fa-f]{2,400}|r \d{1,4}|rc \d{1,4}|rd \d{1,4}|t)>){1,16}\Z")
+AWG_FORMATS={"conf":("conf","AmneziaWG / WireGuard config"),"text":("txt","Plain details"),"json":("json","JSON")}
+
+def awg_rng(t):
+  m=AWG_RNG_RE.match(str(t).strip())
+  if not m: return None
+  lo=int(m.group(1)); hi=int(m.group(2)) if m.group(2) is not None else lo
+  return (lo,hi) if lo<=hi else None
+
+def awg_params_new(profile="3.1",hpk=""):
+  # profile 3.1: header protection key, H1-H4 = 1-4, S3/S4 from 12, ContentPaddingAddition 32-128. profile 2.0: random non-overlapping H ranges, S3 from 8, S4 from 4
+  import random
+  r=random.SystemRandom(); v31=profile=="3.1"
+  jmin=r.randint(40,89); jmax=jmin+r.randint(50,250)
+  while True:
+    s1=r.randint(15,150); s2=r.randint(15,150)
+    if s1+56!=s2: break
+  while True:
+    s3=r.randint(12 if v31 else 8,55)
+    if s3!=s2+28: break
+  while True:
+    s4=r.randint(12 if v31 else 4,27)
+    if s4!=16: break
+  if v31: h=["1","2","3","4"]
+  else:
+    n=sorted(r.sample(range(5,2147483647),8)); h=["%d-%d"%(n[0],n[1]),"%d-%d"%(n[2],n[3]),"%d-%d"%(n[4],n[5]),"%d-%d"%(n[6],n[7])]
+    r.shuffle(h)
+  return {"jc":r.randint(3,6),"jmin":jmin,"jmax":jmax,"s1":s1,"s2":s2,"s3":s3,"s4":s4,"h1":h[0],"h2":h[1],"h3":h[2],"h4":h[3],
+          "i1":"","hpk":hpk if v31 else "","cpa":"32-128" if v31 else ""}
+
+def awg_params_ok(p,profile="3.1"):
+  # (clean params, error)
+  if profile not in AWG_PROFILES: return None,"Unknown profile"
+  v31=profile=="3.1"
+  try: v={k:int(p[k]) for k in ("jc","jmin","jmax","s1","s2","s3","s4")}
+  except Exception: return None,"Invalid obfuscation parameters"
+  if not 0<=v["jc"]<=122: return None,"Jc must be 0..122 (amneziawg-go clients crash above that)"
+  if not 0<=v["jmin"]<v["jmax"]<=1280: return None,"Jmin must be below Jmax and Jmax at most 1280"
+  lo=12 if v31 else 0
+  if not (lo<=v["s1"]<=1132 and lo<=v["s2"]<=1188 and lo<=v["s3"]<=1188 and lo<=v["s4"]<=1188): return None,"S1..S4 out of range (3.1 needs at least 12: the header key's nonce comes from them)"
+  if v["s1"]+56==v["s2"]: return None,"S1+56 must differ from S2"
+  if v["s3"]==v["s2"]+28: return None,"S3 must differ from S2+28"
+  if v["s4"]==16: return None,"S4 must not be 16"
+  hs=[]
+  for k in ("h1","h2","h3","h4"):
+    g=awg_rng(p.get(k,""))
+    if not g or g[1]>4294967295 or g[0]<1: return None,"H1..H4 must be numbers or lo-hi ranges between 1 and 4294967295"
+    if not v31 and g[0]<5: return None,"In the 2.0 profile H1..H4 start at 5"
+    hs.append(g); v[k]="%d"%g[0] if g[0]==g[1] else "%d-%d"%g
+  for i in range(4):
+    for j in range(i+1,4):
+      if hs[i][0]<=hs[j][1] and hs[j][0]<=hs[i][1]: return None,"H1..H4 must not overlap"
+  v["i1"]=str(p.get("i1","") or "").strip()
+  if v["i1"] and not AWG_CPS_RE.match(v["i1"]): return None,"I1 must use only the tags <b 0xHEX> <r N> <rc N> <rd N> <t>"
+  v["hpk"]=str(p.get("hpk","") or "").strip(); v["cpa"]=str(p.get("cpa","") or "").strip()
+  if v31:
+    if not AWG_B64_RE.match(v["hpk"]): return None,"HeaderProtectionKey must be a 32-byte base64 key (awg genkey)"
+    if v["cpa"]:
+      g=awg_rng(v["cpa"])
+      if not g or g[1]>65535: return None,"ContentPaddingAddition must be N or lo-hi (0..65535)"
+  else: v["hpk"]=""; v["cpa"]=""
+  return v,""
+
+def awg_cfg():
+  d=rjson(AWGF,{}); profile=d.get("profile") if d.get("profile") in AWG_PROFILES else "3.1"
+  p,_=awg_params_ok(d.get("params") or {},profile)
+  peers=[]
+  for x in d.get("peers",[]):
+    if not isinstance(x,dict) or not AWG_NAME_RE.match(str(x.get("name",""))) or not AWG_B64_RE.match(str(x.get("pub",""))): continue
+    if not re.match(r"^10\.77\.0\.\d{1,3}\Z",str(x.get("ip",""))): continue
+    try: peers.append({"name":x["name"],"pub":x["pub"],"priv":str(x.get("priv","")),"ip":x["ip"],"q":max(0.0,float(x.get("q",0) or 0)),
+                       "exp":int(x.get("exp",0) or 0),"used":int(x.get("used",0) or 0)})
+    except (ValueError,TypeError): continue
+  return {"port":to_port(d.get("port")),"on":bool(d.get("on")),"profile":profile,"params":p,"spub":str(d.get("spub","")),"spriv":str(d.get("spriv","")),"peers":peers}
+
+def awg_save(c):
+  wjson(AWGF,{"port":c["port"],"on":c["on"],"profile":c["profile"],"params":c["params"],"spub":c["spub"],"spriv":c["spriv"],"peers":c["peers"]})
+
+def awg_bin(): return shutil.which("awg",path=ENV["PATH"]) or ""
+def awg_module(): return cmd(["modinfo","amneziawg"])[0]==0
+def awg_userspace(): return bool(shutil.which("amneziawg-go",path=ENV["PATH"]))
+
+def awg_kernel_ok31():
+  # the 3.1 profile needs a third-line module: x86_64 / ARM64 with kernel 6.7 or newer (installer documentation); older kernels get 2.0
+  m=re.match(r"^(\d+)\.(\d+)",cmd(["uname","-r"])[1] or "")
+  return bool(m) and (int(m.group(1)),int(m.group(2)))>=(6,7)
+
+def awg_genkey():
+  r=subprocess.run([awg_bin(),"genkey"],capture_output=True,text=True,env=ENV,timeout=15); k=r.stdout.strip()
+  return (k,"") if r.returncode==0 and AWG_B64_RE.match(k) else ("","awg genkey failed")
+
+def awg_keypair():
+  pr,er=awg_genkey()
+  if er: return "","",er
+  r=subprocess.run([awg_bin(),"pubkey"],input=pr+"\n",capture_output=True,text=True,env=ENV,timeout=15); pub=r.stdout.strip()
+  if r.returncode!=0 or not AWG_B64_RE.match(pub): return "","","awg pubkey failed"
+  return pr,pub,""
+
+def awg_ip_next(peers):
+  used={x.get("ip") for x in peers}
+  for i in range(2,254):
+    if AWG_NET+str(i) not in used: return AWG_NET+str(i)
+  return ""
+
+def awg_over(x,today=None):
+  today=int(time.time()//86400) if today is None else today
+  return (x["q"]>0 and x["used"]>=int(x["q"]*1073741824)) or (x["exp"]>0 and x["exp"]<=today)
+
+def awg_obf(p,profile):
+  t="Jc = %d\nJmin = %d\nJmax = %d\nS1 = %d\nS2 = %d\nS3 = %d\nS4 = %d\nH1 = %s\nH2 = %s\nH3 = %s\nH4 = %s\n"%(p["jc"],p["jmin"],p["jmax"],p["s1"],p["s2"],p["s3"],p["s4"],p["h1"],p["h2"],p["h3"],p["h4"])
+  if p.get("i1"): t+="I1 = %s\n"%p["i1"]
+  if profile=="3.1":
+    t+="HeaderProtectionKey = %s\n"%p["hpk"]
+    if p.get("cpa"): t+="ContentPaddingAddition = %s\n"%p["cpa"]
+  return t
+
+def awg_server_conf(c,today=None):
+  # for `awg setconf`; accounts that are over their volume / date are left out (no handshake is possible for them)
+  t="[Interface]\nPrivateKey = %s\nListenPort = %d\n"%(dec(c["spriv"]),c["port"])+awg_obf(c["params"],c["profile"])
+  for x in c["peers"]:
+    if not awg_over(x,today): t+="\n[Peer]\n# %s\nPublicKey = %s\nAllowedIPs = %s/32\n"%(x["name"],x["pub"],x["ip"])
+  return t
+
+def awg_client_conf(c,x,host):
+  t="[Interface]\nPrivateKey = %s\nAddress = %s/32\nDNS = 1.1.1.1, 8.8.8.8\nMTU = %d\n"%(dec(x["priv"]),x["ip"],AWG_MTU)+awg_obf(c["params"],c["profile"])
+  return t+"\n[Peer]\nPublicKey = %s\nEndpoint = %s:%d\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 25\n"%(c["spub"],host,c["port"])
+
+def awg_write(c):
+  old=os.umask(0o077)
+  try:
+    open(AWG_CONF,"w").write(awg_server_conf(c))
+    open(AWG_ENV,"w").write("AWG_PORT=%d\nAWG_MTU=%d\nAWG_NET=%s\n"%(c["port"],AWG_MTU,AWG_NET+"0/24"))
+  finally: os.umask(old)
+
+def awg_fw(port,add=True):
+  k=fw_kind()
+  if k=="ufw": cmd(["ufw"]+([] if add else ["delete"])+["allow",f"{port}/udp"])
+  elif k=="firewalld":
+    o="--add-port=%d/udp"%port if add else "--remove-port=%d/udp"%port
+    cmd(["firewall-cmd","--permanent",o]); cmd(["firewall-cmd",o])
+  return k
+
+def awg_dump():
+  # pub -> {"ep": endpoint ip, "hs": last handshake (epoch, 0 = never), "rx", "tx"}; None when the interface does not exist
+  if not awg_bin(): return None
+  rc,o,_=cmd([awg_bin(),"show",AWG_DEV,"dump"],10)
+  if rc!=0: return None
+  rows={}
+  for i,l in enumerate(o.splitlines()):
+    f=l.split("\t")
+    if i==0 or len(f)<8: continue
+    ep=f[2].rpartition(":")[0].strip("[]") if f[2] not in ("(none)","") else ""
+    try: rows[f[0]]={"ep":ep,"hs":int(f[4]),"rx":int(f[5]),"tx":int(f[6])}
+    except ValueError: continue
+  return rows
+
+def awg_peer_row(x,dump,now=None):
+  now=int(time.time()) if now is None else now; r=(dump or {}).get(x["pub"],{})
+  left=max(0,x["exp"]-int(now//86400)) if x["exp"] else 0
+  return {"u":x["name"],"ip":x["ip"],"q":x["q"],"ugb":fmt_traffic(x["used"]),"exp":(datetime(1970,1,1)+timedelta(days=x["exp"])).strftime("%Y-%m-%d") if x["exp"] else "Never",
+          "dl":left,"over":awg_over(x),"hs":(now-r["hs"]) if r.get("hs") else None,"ep":r.get("ep",""),"present":x["pub"] in (dump or {})}
+
+def awg_state():
+  c=awg_cfg(); dump=awg_dump(); up=cmd(["ip","link","show",AWG_DEV])[0]==0 if awg_bin() else False
+  with AWGL: job=json.loads(json.dumps(AWGS))
+  p=c["params"]; pub=None
+  if p: pub={k:v for k,v in p.items() if k!="hpk"}; pub["hpk_fp"]=hashlib.sha256(p["hpk"].encode()).hexdigest()[:8] if p.get("hpk") else ""
+  ver=cmd([awg_bin(),"--version"])[1][:60] if awg_bin() else ""
+  return {"installed":bool(awg_bin()),"module":awg_module(),"userspace":awg_userspace(),"ver":ver,"kernel":cmd(["uname","-r"])[1],"ok31":awg_kernel_ok31(),
+          "on":c["on"],"up":up,"port":c["port"],"profile":c["profile"],"params":pub,"fw":fw_kind(),"job":job,"net":AWG_NET+"0/24","mtu":AWG_MTU,
+          "peers":[awg_peer_row(x,dump) for x in c["peers"]]}
+
+def awg_install_job():
+  env=dict(ENV,DEBIAN_FRONTEND="noninteractive")
+  def step(label,ok,txt=""):
+    with AWGL: AWGS["steps"].append({"t":label,"ok":ok,"x":txt[-300:]})
+  def run(label,c,t=600):
+    try: r=subprocess.run(c,capture_output=True,text=True,timeout=t,env=env); ok=r.returncode==0; out=r.stdout+r.stderr
+    except Exception as e: ok=False; out=str(e)
+    step(label,ok,out); return ok
+  try:
+    if not shutil.which("apt-get"): step("apt-get not found (Ubuntu/Debian only)",False); return
+    kh="linux-headers-"+(cmd(["uname","-r"])[1] or "generic")
+    for label,c,t in (("apt-get update",["apt-get","update","-qq"],300),
+                      ("prerequisites (software-properties-common, gnupg2, kernel headers)",["apt-get","install","-y","-qq","software-properties-common","gnupg2",kh],900),
+                      ("add the Amnezia PPA",["add-apt-repository","-y","ppa:amnezia/ppa"],120),
+                      ("apt-get update (PPA)",["apt-get","update","-qq"],300)):
+      if not run(label,c,t): return
+    if not run("install amneziawg-dkms + amneziawg-tools",["apt-get","install","-y","-qq","amneziawg-dkms","amneziawg-tools"],1500):
+      if not run("install amneziawg + amneziawg-tools (other package name)",["apt-get","install","-y","-qq","amneziawg","amneziawg-tools"],1500): return
+    if not awg_bin(): step("the awg command is still missing after the install",False); return
+    if not awg_module() and not awg_userspace():
+      cmd(["modprobe","amneziawg"])
+      if not awg_module(): step("no amneziawg kernel module for this kernel (DKMS build failed?) and no amneziawg-go",False); return
+    step("AmneziaWG is installed (%s)%s"%(cmd([awg_bin(),"--version"])[1][:40],"" if awg_kernel_ok31() else "; kernel older than 6.7: only the 2.0 profile is offered"),True)
+  finally:
+    with AWGL: AWGS["run"]=False; AWGS["ok"]=bool(AWGS["steps"]) and all(s["ok"] for s in AWGS["steps"])
+
+def awg_install():
+  with AWGL:
+    if AWGS["run"]: return 200,{"ok":1,"running":True}
+    AWGS.update(run=True,steps=[],ok=None)
+  threading.Thread(target=awg_install_job,daemon=True).start()
+  return 200,{"ok":1}
+
+def awg_udp_listeners():
+  _,o,_=cmd(["ss","-lunH"],10); s=set()
+  for l in o.splitlines():
+    f=l.split()
+    if len(f)>=4 and f[3].rpartition(":")[2].isdigit(): s.add(int(f[3].rpartition(":")[2]))
+  return s
+
+def awg_port_taken(pt,own=0):
+  # UDP: Snell v5 listens on UDP next to its TCP port (QUIC mode), UDPGW uses 7300/7301 (loopback), and any other UDP listener
+  return pt in snell_ports_used() or pt in (7300,7301) or (pt in awg_udp_listeners() and pt!=own)
+
+def awg_random_port():
+  import random
+  for _ in range(200):
+    p=random.SystemRandom().randint(10000,59999)
+    if p not in (51820,51821) and not awg_port_taken(p) and not snell_port_taken(p): return p
+  return 0
+
+def awg_toggle(d):
+  with AWG_LOCK: return _awg_toggle_impl(d)
+
+def _awg_toggle_impl(d):
+  c=awg_cfg()
+  if not d.get("on"):
+    cmd(["systemctl","disable","--now","sshplus-awg"],60)
+    if c["on"] and c["port"]: awg_fw(c["port"],False)
+    c["on"]=False; awg_save(c); return 200,dict(awg_state(),ok=1)
+  if not awg_bin(): return 400,{"ok":0,"msg":"AmneziaWG is not installed (press Install first)"}
+  profile=str(d.get("profile") or c["profile"] or "3.1")
+  if profile not in AWG_PROFILES: return 400,{"ok":0,"msg":"Unknown profile"}
+  if profile=="3.1" and not awg_kernel_ok31(): return 400,{"ok":0,"msg":"The 3.1 profile needs kernel 6.7 or newer (this one is %s): use the 2.0 profile"%(cmd(["uname","-r"])[1])}
+  pt=to_port(d.get("port")) or c["port"] or awg_random_port()
+  if not pt: return 400,{"ok":0,"msg":"No free UDP port found"}
+  if pt<1024 or awg_port_taken(pt,c["port"] if c["on"] else 0): return 400,{"ok":0,"msg":"Port must be 1024 or higher and not used by another UDP listener, Snell or UDPGW"}
+  if c["on"] and pt!=c["port"]: awg_fw(c["port"],False)
+  regen=profile!=c["profile"] or not c["params"]
+  if regen:
+    hpk=""
+    if profile=="3.1":
+      hpk,er=awg_genkey()
+      if er: return 500,{"ok":0,"msg":er}
+    c["params"]=awg_params_new(profile,hpk)
+  c["profile"]=profile; c["port"]=pt
+  if not c["spriv"]:
+    pr,pub,er=awg_keypair()
+    if er: return 500,{"ok":0,"msg":er}
+    c["spriv"]=enc(pr); c["spub"]=pub
+  c["on"]=True; awg_save(c); awg_write(c); awg_fw(pt,True)
+  cmd(["systemctl","enable","sshplus-awg"]); cmd(["systemctl","restart","sshplus-awg"],60); time.sleep(2)
+  if cmd(["systemctl","is-active","sshplus-awg"])[0]!=0:
+    _,j,_=cmd(["journalctl","-u","sshplus-awg","-n","6","--no-pager","-o","cat"])
+    return 500,dict(awg_state(),ok=0,msg="AmneziaWG did not start: "+j[-250:])
+  return 200,dict(awg_state(),ok=1,regenerated=regen)
+
+def awg_params_regen():
+  with AWG_LOCK:
+    c=awg_cfg()
+    if not c["spub"]: return 400,{"ok":0,"msg":"Enable AmneziaWG once first"}
+    hpk=""
+    if c["profile"]=="3.1":
+      hpk,er=awg_genkey()
+      if er: return 500,{"ok":0,"msg":er}
+    c["params"]=awg_params_new(c["profile"],hpk); awg_save(c); awg_write(c)
+    if c["on"]: cmd(["systemctl","restart","sshplus-awg"],60)
+    return 200,dict(awg_state(),ok=1)
+
+def awg_peer_apply(c,x):
+  # make the running interface follow the account: over volume / date = peer removed, otherwise present
+  if not awg_bin() or cmd(["ip","link","show",AWG_DEV])[0]!=0: return
+  if awg_over(x): cmd([awg_bin(),"set",AWG_DEV,"peer",x["pub"],"remove"])
+  else: cmd([awg_bin(),"set",AWG_DEV,"peer",x["pub"],"allowed-ips",x["ip"]+"/32"])
+
+def awg_peer_save(d):
+  with AWG_LOCK: return _awg_peer_save_impl(d)
+
+def _awg_peer_save_impl(d):
+  c=awg_cfg(); n=str(d.get("u","")).strip(); edit=bool(d.get("edit")); x=next((y for y in c["peers"] if y["name"]==n),None)
+  if not awg_bin(): return 400,{"ok":0,"msg":"AmneziaWG is not installed (AmneziaWG tab > Install)"}
+  if not c["params"] or not c["spub"]: return 400,{"ok":0,"msg":"Enable AmneziaWG once first (AmneziaWG tab)"}
+  if edit and not x: return 404,{"ok":0,"msg":"Not found"}
+  if not edit:
+    if not AWG_NAME_RE.match(n): return 400,{"ok":0,"msg":"Name: letters, digits, _ and - (starts with a letter, max 24)"}
+    if x: return 400,{"ok":0,"msg":"An account with this name exists"}
+    ip=awg_ip_next(c["peers"])
+    if not ip: return 400,{"ok":0,"msg":"No free address left"}
+    pr,pub,er=awg_keypair()
+    if er: return 500,{"ok":0,"msg":er}
+    x={"name":n,"pub":pub,"priv":enc(pr),"ip":ip,"q":0.0,"exp":0,"used":0}; c["peers"].append(x)
+  elif d.get("newkey"):
+    pr,pub,er=awg_keypair()
+    if er: return 500,{"ok":0,"msg":er}
+    if awg_bin() and cmd(["ip","link","show",AWG_DEV])[0]==0: cmd([awg_bin(),"set",AWG_DEV,"peer",x["pub"],"remove"])
+    x["pub"]=pub; x["priv"]=enc(pr); AWG_LASTC.pop(n,None)
+  try:
+    if str(d.get("q","")).strip()!="": x["q"]=min(max(float(d["q"]),0.0),100000.0)
+    days=int(float(d.get("d") or 0))
+  except (ValueError,TypeError): return 400,{"ok":0,"msg":"Invalid number"}
+  if not edit and days<=0: days=30
+  if days>0: x["exp"]=int(time.time()//86400)+min(days,36500)
+  if edit and d.get("never"): x["exp"]=0
+  if d.get("rst"): x["used"]=0; AWG_LASTC.pop(n,None)
+  awg_save(c); awg_write(c); awg_peer_apply(c,x)
+  return 200,{"ok":1,"u":n}
+
+def awg_peer_del(d):
+  with AWG_LOCK:
+    c=awg_cfg(); x=next((y for y in c["peers"] if y["name"]==str(d.get("u",""))),None)
+    if not x: return 404,{"ok":0,"msg":"Not found"}
+    c["peers"].remove(x); awg_save(c); awg_write(c); AWG_LASTC.pop(x["name"],None)
+    if awg_bin() and cmd(["ip","link","show",AWG_DEV])[0]==0: cmd([awg_bin(),"set",AWG_DEV,"peer",x["pub"],"remove"])
+    return 200,{"ok":1}
+
+def awg_peer_file(name,fmt,host):
+  c=awg_cfg(); x=next((y for y in c["peers"] if y["name"]==name),None)
+  if not x or not c["params"] or fmt not in AWG_FORMATS: return None
+  h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else (pub_ip()[0] or "SERVER_IP")
+  if fmt=="conf": t=awg_client_conf(c,x,h)
+  elif fmt=="json":
+    p=c["params"]; t=json.dumps({"name":"CK-"+name,"server":h,"port":c["port"],"profile":c["profile"],"address":x["ip"]+"/32","mtu":AWG_MTU,
+      "private_key":dec(x["priv"]),"server_public_key":c["spub"],"params":p},indent=2)+"\n"
+  else:
+    p=c["params"]; t="CK.VPN AmneziaWG account %s\nServer : %s\nUDP port: %d\nAddress: %s/32\nProfile: %s\nMTU    : %d\nImport the .conf file in the AmneziaWG app (a client with %s support is required)\n"%(name,h,c["port"],x["ip"],c["profile"],AWG_MTU,"3.1" if c["profile"]=="3.1" else "2.0")
+  return t,"ck-%s%s.%s"%(name,"" if fmt=="conf" else "-"+fmt,AWG_FORMATS[fmt][0])
+
+def awg_loop_once():
+  c=awg_cfg()
+  if not c["on"] or not c["peers"] or not awg_bin(): return
+  dump=awg_dump()
+  if dump is None: return
+  today=int(time.time()//86400); deltas={}
+  for x in c["peers"]:
+    r=dump.get(x["pub"]); d=0
+    if r:
+      b=r["rx"]+r["tx"]; prv=AWG_LASTC.get(x["name"]); AWG_LASTC[x["name"]]=b
+      d=(b-prv if b>=prv else b) if prv is not None else 0
+      if d>0: deltas[x["name"]]=d
+    else: AWG_LASTC.pop(x["name"],None)
+    cur=dict(x,used=x["used"]+d)
+    if awg_over(cur,today) and r: cmd([awg_bin(),"set",AWG_DEV,"peer",x["pub"],"remove"])
+    elif not awg_over(cur,today) and not r: cmd([awg_bin(),"set",AWG_DEV,"peer",x["pub"],"allowed-ips",x["ip"]+"/32"])
+  with AWG_LOCK:
+    c=awg_cfg()
+    if deltas:
+      for x in c["peers"]: x["used"]+=deltas.get(x["name"],0)
+      awg_save(c)
+    try:
+      if open(AWG_CONF).read()!=awg_server_conf(c): awg_write(c)                # the file a restart would read follows the accounts
+    except OSError: pass
+
+def awg_loop():
+  while True:
+    try: awg_loop_once()
+    except Exception: pass
+    time.sleep(10)
+
+def awg_capture(name,secs=10):
+  # records the UDP packets to the AmneziaWG port (headers only) while the client connects, and reads the peer's state from `awg show dump`
+  c=awg_cfg(); x=next((y for y in c["peers"] if y["name"]==name),None)
+  if not x or not c["port"]: return 404,{"ok":0,"msg":"Not found"}
+  secs=min(max(int(secs),3),20); local=local_addrs()
+  try: s=socket.socket(socket.AF_PACKET,socket.SOCK_RAW,socket.htons(3)); s.settimeout(0.4)
+  except Exception as e: return 500,{"ok":0,"msg":"Packet capture is not available: "+str(e)[:80]}
+  agg={}; end=time.time()+secs
+  try:
+    while time.time()<end:
+      try: buf,a=s.recvfrom(65535)
+      except socket.timeout: continue
+      if a[0]=="lo": continue
+      r=parse_udp_frame(buf,a[3],a[1],a[2],local)
+      if not r: continue
+      dr,rip,rp,lp,ln=r
+      if lp!=c["port"]: continue
+      e=agg.setdefault(rip,{"in":0,"out":0,"bin":0,"bout":0}); e[dr]+=1; e["b"+dr]+=ln
+  finally: s.close()
+  dump=awg_dump() or {}; row=dump.get(x["pub"],{}); now=int(time.time())
+  rows=[dict(ip=k,**v) for k,v in agg.items()]; rows.sort(key=lambda r:-(r["in"]+r["out"]))
+  hs=(now-row["hs"]) if row.get("hs") else None
+  return 200,{"ok":1,"secs":secs,"rows":rows[:20],"hs":hs,"ep":row.get("ep",""),"rx":row.get("rx",0),"tx":row.get("tx",0),"present":bool(row),
+              "verdict":awg_verdict(sum(r["in"] for r in rows),bool(row),row.get("ep",""),hs,awg_over(x))}
+
+def awg_verdict(pk_in,present,ep,hs,over):
+  # plain reading of a capture (an interpretation; the rules come from the installer documentation for AmneziaWG 3.1)
+  if over: return "over"                                # the account is over its volume / date: its peer is removed from the interface
+  if hs is not None and hs<=180: return "ok"             # a handshake in the last 3 minutes
+  if pk_in==0: return "none"                             # no UDP packet reached the port: address, port or a firewall
+  if not ep: return "params"                             # packets arrive but the peer's endpoint never changed: S1-S4 / H1-H4 / HeaderProtectionKey differ
+  return "handshake"                                     # endpoint changes but no handshake: I1 / obfuscation does not match, or the key is not this account's
 
 
 # ---------- Network monitor: ping / jitter / loss from this server to chosen targets, plus per-session TCP stats ----------
@@ -3264,7 +3724,7 @@ def cert_reload_check():
 
 # ---- 2) encrypted backup / restore
 BK_MAGIC=b"CKBK1"
-BK_FILES=[CFG,PORTS,BV,META,TCONF,TKEY,TKEY+".pub",TKH,SECRETK,DB,TGC,TPL,HIST,CERT,CKEY,TLSC,WGPRIV,WGPUB,SNELLF]
+BK_FILES=[CFG,PORTS,BV,META,TCONF,TKEY,TKEY+".pub",TKH,SECRETK,DB,TGC,TPL,HIST,CERT,CKEY,TLSC,WGPRIV,WGPUB,SNELLF,AWGF]
 
 def bk_key(pw,salt): return base64.urlsafe_b64encode(hashlib.pbkdf2_hmac("sha256",pw.encode(),salt,200000,32))
 
@@ -3815,6 +4275,12 @@ class H(BaseHTTPRequestHandler):
         s.js({"ssh":ssh_uris(x),"sshb":ssh_uris(x,True),"plain_sub":bool(rjson(CFG,{}).get("plain_sub")),"tlsinfo":tls_manual_text(x)}); return
       if p=="/api/allow": s.js({"list":rjson(CFG,{}).get("allow") or [],"me":s.client_address[0]}); return
       if p=="/api/game": s.js(game_state()); return
+      if p=="/api/awg": s.js(awg_state()); return
+      if p=="/api/awg/file":
+        q=parse_qs(urlparse(s.path).query); r=awg_peer_file(q.get("u",[""])[0],q.get("fmt",["conf"])[0],s.headers.get("Host","").split(":")[0])
+        if r is None: s.js({"err":404},404)
+        else: s.raw(r[0].encode(),"text/plain; charset=utf-8",200,{"Content-Disposition":'attachment; filename="%s"'%r[1],"Cache-Control":"no-store"})
+        return
       if p=="/api/snell": s.js(snell_state(s.headers.get("Host","").split(":")[0])); return
       if p=="/api/snell/acct/file":
         q=parse_qs(urlparse(s.path).query); r=snell_acct_file(q.get("u",[""])[0],q.get("fmt",["clash"])[0],s.headers.get("Host","").split(":")[0],q.get("ver",[""])[0])
@@ -3892,6 +4358,12 @@ class H(BaseHTTPRequestHandler):
       elif p=="/api/netmon/save": c,r=netmon_save(d); s.js(r,c)
       elif p=="/api/netmon/capture": c,r=udp_capture(d.get("secs",8)); s.js(r,c)
       elif p=="/api/game": c,r=game_apply(bool(d.get("on"))); s.js(r,c)
+      elif p=="/api/awg/install": c,r=awg_install(); s.js(r,c)
+      elif p=="/api/awg": c,r=awg_toggle(d); s.js(r,c)
+      elif p=="/api/awg/peer": c,r=awg_peer_save(d); s.js(r,c)
+      elif p=="/api/awg/peer/del": c,r=awg_peer_del(d); s.js(r,c)
+      elif p=="/api/awg/regen": c,r=awg_params_regen(); s.js(r,c)
+      elif p=="/api/awg/capture": c,r=awg_capture(str(d.get("u","")),d.get("secs",10)); s.js(r,c)
       elif p=="/api/snell/install": c,r=snell_install(d); s.js(r,c)
       elif p=="/api/snell": c,r=snell_toggle(d); s.js(r,c)
       elif p=="/api/snell/regen": c,r=snell_regen(); s.js(r,c)
@@ -3949,6 +4421,7 @@ if __name__=="__main__":
   threading.Thread(target=mon,daemon=True).start()
   threading.Thread(target=netmon_loop,daemon=True).start()
   threading.Thread(target=snell_loop,daemon=True).start()
+  threading.Thread(target=awg_loop,daemon=True).start()
   threading.Thread(target=tg_poll,daemon=True).start()
   c=rjson(CFG,{})
   srv=Srv((str(c.get("bind","0.0.0.0")),int(c.get("port",2053))),H); SRV[0]=srv  # nosec B104 - the panel is meant to be reachable
@@ -4035,6 +4508,18 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <div style="font-size:.7rem;color:var(--mu);margin-top:.5rem;line-height:1.7">اگر برنامه‌ی تانل لینک را نپذیرفت، یکی از حالت‌های دیگر را امتحان کن. برنامه‌هایی که گواهی self-signed را رد می‌کنند به گواهی معتبر نیاز دارند، یا لینک اشتراک را روی HTTP ساده فعال کن (تنظیمات ← HTTPS).</div>
 </div></div>
 
+<div id="awEdit" class="modal hid"><div class="card" style="width:100%;max-width:420px">
+  <h3 id="awETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت AmneziaWG</h3>
+  <input type="hidden" id="awEu">
+  <label>حجم (GB | 0=نامحدود)</label><input id="awEq" type="number" step="0.5" min="0">
+  <label>تمدید: اعتبار از امروز (روز) — خالی/۰ = بدون تغییر</label><input id="awEd" type="number" min="0" placeholder="0">
+  <div id="awEexp" style="font-size:.76rem;color:var(--mu);margin:-.2rem 0 .5rem"></div>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.4rem"><input type="checkbox" id="awEnever" style="width:auto;margin:0"> بدون انقضا</label>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.4rem;color:var(--wn)"><input type="checkbox" id="awErst" style="width:auto;margin:0"> صفر کردن ترافیک مصرفی</label>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.8rem;color:var(--wn)"><input type="checkbox" id="awEkey" style="width:auto;margin:0"> کلید جدید برای دستگاه (کانفیگ باید دوباره وارد شود)</label>
+  <div style="display:flex;gap:.5rem"><button class="btn" style="flex:1" onclick="awgSave()">ذخیره</button><button class="btn btn-e" onclick="$('awEdit').classList.add('hid')">بستن</button></div>
+</div></div>
+
 <div id="snEdit" class="modal hid"><div class="card" style="width:100%;max-width:420px">
   <h3 id="snETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت Snell</h3>
   <input type="hidden" id="snEu">
@@ -4087,6 +4572,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <button id="bTabL" class="tab-btn" onclick="swTab('l')">🔒 TLS و دامنه</button>
   <button id="bTabH" class="tab-btn" onclick="swTab('h')">📈 آمار</button>
   <button id="bTabN" class="tab-btn" onclick="swTab('n')">🐚 Snell</button>
+  <button id="bTabW" class="tab-btn" onclick="swTab('w')">🛡️ AmneziaWG</button>
   <button id="bTabS" class="tab-btn" onclick="swTab('s')">⚙️ تنظیمات سرور</button>
 </div>
 
@@ -4109,7 +4595,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
       <button class="btn btn-s btn-e" onclick="delTpl()">🗑️</button>
     </div>
     <div class="row">
-      <div><label>نوع اکانت</label><select id="ntype" onchange="ntypeSw()"><option value="ssh">SSH</option><option value="snell">🐚 Snell</option></select></div>
+      <div><label>نوع اکانت</label><select id="ntype" onchange="ntypeSw()"><option value="ssh">SSH</option><option value="snell">🐚 Snell</option><option value="awg">🛡️ AmneziaWG</option></select></div>
       <div id="nkeyBox" class="hid"><label>کلید Snell (آزاد)</label><select id="nkey"></select></div>
       <div><label>نام کاربری (انگلیسی)</label><input id="nu" placeholder="user1" autocapitalize="none"></div>
       <div><label>رمز عبور</label><input id="npw" placeholder="123456" autocapitalize="none"></div>
@@ -4318,12 +4804,13 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
       <div style="font-size:.74rem;color:var(--mu);line-height:1.8;margin:.3rem 0">هر کلید یک پورت و یک PSK جدا دارد و فقط به یک اکانت داده می‌شود (Snell کاربر ندارد؛ حجم و زمان هر اکانت از همین کلید شمرده می‌شود). اول کلید بساز، بعد هنگام ساخت کاربر یکی از کلیدهای آزاد را انتخاب کن.</div>
       <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.4rem">
         <input id="skPort" type="number" min="1024" max="65535" style="width:6.5rem" placeholder="Port (auto)">
-        <select id="skObfs" style="width:5.5rem"><option value="off">obfs off</option><option value="http">http</option><option value="tls">tls</option></select>
+        <select id="skObfs" style="width:5.5rem" onchange="skVerSw()"><option value="off">obfs off</option><option value="http">http</option><option value="tls">tls</option></select>
         <select id="skMode" style="width:6.5rem" class="hid" title="v6 mode"><option value="default">mode default</option><option value="unshaped">mode unshaped</option></select>
         <select id="skVer" style="width:6.5rem" onchange="skVerSw()"><option value="1">v1 (open-snell)</option><option value="2">v2 (open-snell)</option><option value="3">v3 (open-snell)</option><option value="4">v4</option><option value="5" selected>v5</option><option value="6">v6 (official 6.0.0)</option></select>
         <input id="skCount" type="number" min="1" max="20" value="1" style="width:4rem" title="count">
         <button class="btn btn-s" onclick="snellKeyAdd()">ساخت کلید</button>
       </div>
+      <div id="skWarn" style="font-size:.74rem;color:var(--wn);line-height:1.8;margin-bottom:.4rem"></div>
       <div id="snellKeys" style="font-size:.78rem"></div>
     </div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
@@ -4332,6 +4819,26 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
     <pre id="snellCapOut" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;margin:.4rem 0"></pre>
     <div id="snellAccts" style="margin:.6rem 0;overflow-x:auto"></div>
     <a href="#" id="snellRegen" style="display:none;font-size:.74rem" onclick="snellRegen();return false">کلید جدید (PSK)</a>
+  </div>
+</div>
+
+<div id="secW" class="hid">
+  <div class="card" id="awgCard">
+    <h3 style="margin-bottom:.6rem;color:var(--pr)">🛡️ AmneziaWG 3.1 (VPN کامل روی UDP)</h3>
+    <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">WireGuard با ترافیک مبهم‌شده. همهٔ ترافیک گوشی (UDP، پینگ بازی و ICMP) را می‌برد. هر اکانت یک کلید و یک آدرس خودش را دارد و حجم و تاریخ انقضایش شمرده می‌شود؛ هر کلید فقط برای یک دستگاه است (برای دستگاه دوم یک اکانت دیگر بساز). کلاینت باید AmneziaWG با پشتیبانی همین نسخه باشد (۳.۱ یا ۲.۰). نصب فقط با فشردن دکمه انجام می‌شود و به SSH، Dropbear و Snell دست نمی‌زند.</div>
+    <div id="awgStatus" style="font-size:.8rem;line-height:1.9;margin-bottom:.5rem"></div>
+    <div id="awgJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.5rem">
+      <button class="btn btn-s" id="awgInst" onclick="awgInstall()">نصب AmneziaWG</button>
+      <select id="awgProf" style="width:6rem"><option value="3.1">3.1</option><option value="2.0">2.0</option></select>
+      <input id="awgPort" type="number" min="1024" max="65535" style="width:6.5rem" placeholder="UDP (auto)">
+      <button class="btn btn-s" id="awgTog" onclick="awgToggle()">فعال‌سازی</button>
+    </div>
+    <div id="awgParams" style="font-size:.74rem;direction:ltr;text-align:left;color:var(--mu);margin-bottom:.5rem;word-break:break-all"></div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
+      <select id="awgFmt" style="width:auto"><option value="conf">AmneziaWG / WireGuard (.conf)</option><option value="text">Plain details (.txt)</option><option value="json">JSON</option></select></div>
+    <pre id="awgCapOut" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;margin:.4rem 0"></pre>
+    <div id="awgPeers" style="margin:.6rem 0;overflow-x:auto"></div>
   </div>
 </div>
 
@@ -4469,7 +4976,7 @@ const $=id=>document.getElementById(id);
 // ---- language: fa (default) / en. Static labels: EN dictionary; paragraphs: data-th blocks; JS sentences: L(fa,en)
 let LANG="fa"; try{LANG=localStorage.getItem("lang")==="en"?"en":"fa"}catch(e){}
 const L=(fa,en)=>LANG==="en"?en:fa;
-const EN={"👥 کاربران": "👥 Users", "🌐 تانل": "🌐 Tunnel", "📈 آمار": "📈 Statistics", "⚙️ تنظیمات سرور": "⚙️ Server settings", "ورود / Login": "Login", "بستن": "Close", "ذخیره": "Save", "💾 ذخیره": "💾 Save", "ذخیره و ادامه": "Save and continue", "(ذخیره شده)": "(saved)", "وضعیت": "Status", "نوع": "Type", "فعال": "Active", "غیرفعال": "Disabled", "آنلاین / کل کاربران": "Online / Total users", "تانل / Dropbear تانل": "Tunnel / Tunnel Dropbear", "BBR / منابع": "BBR / Resources", "🔌 پورت‌های فعال:": "🔌 Active ports:", "رمز عبور": "Password", "🔐 تغییر رمز پیش‌فرض": "🔐 Change the default password", "رمز پیش‌فرض (admin) امن نیست. برای ادامه یک رمز جدید انتخاب کن (حداقل ۸ کاراکتر).": "The default password (admin) is not secure. Choose a new one to continue (at least 8 characters).", "رمز جدید": "New password", "تکرار رمز": "Repeat password", "➕ ساخت کاربر جدید": "➕ Create new user", "قالب:": "Template:", "— بدون قالب —": "— No template —", "💾 ذخیره فرم به‌عنوان قالب": "💾 Save form as template", "نام کاربری (انگلیسی)": "Username (English letters)", "پورت پیشنهادی": "Suggested port", "پورت پیشنهادی (فقط برای نمایش/کپی)": "Suggested port (display/copy only)", "حجم (GB | 0=نامحدود)": "Quota (GB | 0 = unlimited)", "روز اعتبار": "Validity (days)", "کاربر همزمان": "Concurrent users", "— به کدام سرور وصل شود": "— which server the user connects to", "— با IP کدام سرور خارج شود": "— whose IP the user leaves with", "سرور ۱": "Server 1", "سرور ۲": "Server 2", "سرور ۱ (این سرور)": "Server 1 (this server)", "سرور ۲ (سرور تانل)": "Server 2 (tunnel server)", "سرور ۲ (تانل نصب نیست)": "Server 2 (tunnel not installed)", "ایجاد اکانت": "Create account", "همه پورت‌ها": "All ports", "📦 ساخت دسته‌ای اکانت": "📦 Bulk account creation", "پیشوند نام": "Name prefix", "تعداد (۱ تا ۲۰۰)": "Count (1 to 200)", "شروع شماره": "Start number", "رمز (خالی = تصادفی برای هر اکانت)": "Password (empty = random per account)", "ایجاد اکانت‌ها": "Create accounts", "📋 لیست کاربران": "📋 Users", "📋 کپی": "📋 Copy", "⬇️ دانلود CSV": "⬇️ Download CSV", "ویرایش کاربر": "Edit user", "رمز جدید (خالی = بدون تغییر)": "New password (empty = unchanged)", "تمدید: اعتبار از امروز (روز) — خالی/۰ = بدون تغییر": "Renew: validity from today (days) — empty/0 = unchanged", "صفر کردن ترافیک مصرفی": "Reset used traffic", "با تغییر In/Out اتصال‌های فعال این کاربر قطع می‌شوند.": "Changing In/Out cuts this user's active connections.", "لینک اشتراک و QR": "Subscription link & QR", "📋 کپی لینک اشتراک": "📋 Copy subscription link", "🔗 باز کردن": "🔗 Open", "🌐 وضعیت تانل": "🌐 Tunnel status", "🚀 نصب و اتصال تانل (یک کلیک)": "🚀 Install & connect the tunnel (one click)", "IP یا دامنه‌ی سرور جدید (خروجی)": "IP or domain of the new (exit) server", "پورت SSH": "SSH port", "کاربر (باید root باشد)": "User (must be root)", "رمز SSH سرور جدید": "SSH password of the new server", "⚡ نصب و برقراری تانل": "⚡ Install & connect the tunnel", "♻️ نصب مجدد / تغییر سرور": "♻️ Reinstall / change server", "⏳ در حال نصب...": "⏳ Installing...", "🔍 تست خروجی": "🔍 Test exit", "🔄 ری‌استارت تانل": "🔄 Restart tunnel", "🗑️ حذف تانل": "🗑️ Remove tunnel", "تانل نصب نشده": "Tunnel not installed", "🟢 متصل": "🟢 Connected", "🔴 قطع / در حال اتصال": "🔴 Down / connecting", "هنوز تانلی تنظیم نشده. فرم کناری را پر کن.": "No tunnel is configured yet. Fill in the form beside this.", "↔️ مسیر دوطرفه (همیشه فعال)": "↔️ Two-way routing (always on)", "🔌 هماهنگی پورت‌ها و فایروال دو سرور": "🔌 Port coordination & firewalls (both servers)", "پورت سرور ۱": "Port on server 1", "پورت روی سرور ۲": "Port on server 2", "Dropbear تانل": "Tunnel Dropbear", "SSH دوم": "2nd SSH", "هم‌شماره": "Same number", "جابه‌جا شد (مشغول بود)": "Moved (port was busy)", "منتشر نشد": "Not published", "هنوز پورتی منتشر نشده": "No port published yet", "اگر پورت Dropbear این سرور را برنامه‌ی دیگری گرفته باشد، خودکار با پورت آزاد عوض می‌شود. اگر پورتی روی سرور ۲ مشغول باشد، با شماره‌ی دیگری روی سرور ۲ منتشر می‌شود (پورت‌های این سرور و کانفیگ کلاینت‌های فعلی تغییر نمی‌کنند). فایروال (ufw یا firewalld) هر دو سرور برای پورت‌ها باز می‌شود. همین بررسی خودکار هم با هر راه‌اندازی پنل، نصب تانل و تغییر پورت انجام می‌شود.": "If another program has taken this server's Dropbear port, it is replaced by a free one automatically. If a port is busy on server 2, it is published there under another number (this server's ports and existing client configs do not change). The firewall (ufw or firewalld) of both servers is opened for the ports. The same check also runs automatically on every panel start, tunnel install and port change.", "🔍 بررسی و رفع تداخل + به‌روزرسانی فایروال هر دو سرور": "🔍 Check & fix conflicts + update the firewalls of both servers", "📜 مراحل نصب": "📜 Installation steps", "هنوز نصبی انجام نشده.": "No installation has been run yet.", "🌐 وضعیت تانل (۲۴ ساعت گذشته)": "🌐 Tunnel status (last 24 hours)", "خط آبی: تأخیر (ms) · نوار قرمز: تانل قطع بوده": "Blue line: latency (ms) · red bar: the tunnel was down", "🖥️ بار سرور (۲۴ ساعت)": "🖥️ Server load (24 h)", "آبی: CPU · نارنجی: RAM": "Blue: CPU · orange: RAM", "📊 مصرف روزانه‌ی کل (۱۴ روز)": "📊 Total daily traffic (14 days)", "🏆 پرمصرف‌ترین کاربران (۷ روز)": "🏆 Top users (7 days)", "تانلی تنظیم نشده یا هنوز نمونه‌ای ثبت نشده (هر دقیقه ثبت می‌شود).": "No tunnel configured or no sample recorded yet (one sample per minute).", "هنوز داده‌ای ثبت نشده": "No data recorded yet", "داده‌ای ثبت نشده": "No data recorded", "🚀 BBR (کنترل ازدحام TCP)": "🚀 BBR (TCP congestion control)", "الگوریتم فعلی": "Current algorithm", "کرنل پشتیبانی نمی‌کند": "Kernel does not support it", "⛔ خاموش کردن BBR": "⛔ Turn BBR off", "🚀 روشن کردن BBR": "🚀 Turn BBR on", "روی اتصال‌های جدید اثر می‌گذارد؛ اتصال‌های فعلی تا اتصال مجدد با الگوریتم قبلی می‌مانند.": "Applies to new connections; existing connections keep the previous algorithm until they reconnect.", "👤 نام کاربری و رمز ادمین پنل": "👤 Panel admin username & password", "نام کاربری ادمین": "Admin username", "رمز جدید ادمین": "New admin password", "🔌 پورت‌های OpenSSH و Dropbear (حداکثر ۶ پورت)": "🔌 OpenSSH & Dropbear ports (max 6)", "پورت SSH دوم": "Second SSH port", "پورت SSH اصلی (پنل)": "Main SSH port (panel)", "🌐 پورت‌های Dropbear مخصوص اکانت تانل (حداکثر ۴)": "🌐 Dropbear ports for tunnel accounts (max 4)", "ذخیره پورت‌ها (اتصال‌های Dropbear لحظه‌ای قطع می‌شوند)": "Save ports (Dropbear connections are briefly dropped)", "پورت (TCP داخل تونل)": "Port (TCP inside the tunnel)", "0.0.0.0 (عمومی)": "0.0.0.0 (public)", "127.0.0.1 (امن)": "127.0.0.1 (safe)", "ذخیره و ری‌استارت BadVPN": "Save and restart BadVPN", "🔒 HTTPS و گواهی": "🔒 HTTPS & certificate", "پنل روی همین پورت HTTPS است (آدرس http قدیمی خودکار به https می‌رود). گواهی پیش‌فرض self-signed است و مرورگر هشدار می‌دهد. اگر دامنه داری، گواهی معتبر (مثلاً از Let's Encrypt) را اینجا بگذار.": "The panel is served over HTTPS on this port (an old http address is redirected to https automatically). The default certificate is self-signed, so the browser warns. If you have a domain, put a valid certificate (for example from Let's Encrypt) here.", "گواهی (fullchain، فرمت PEM)": "Certificate (fullchain, PEM format)", "کلید خصوصی (PEM)": "Private key (PEM)", "آپلود گواهی": "Upload certificate", "💾 بکاپ و بازیابی": "💾 Backup & restore", "کاربران، حجم‌ها، تنظیمات، پورت‌ها، کلید تانل و تلگرام در یک فایل رمزنگاری‌شده. پسفریز را گم نکن؛ بدون آن فایل قابل بازیابی نیست.": "Users, quotas, settings, ports, the tunnel key and Telegram in one encrypted file. Do not lose the passphrase; without it the file cannot be restored.", "پسفریز (حداقل ۶ کاراکتر)": "Passphrase (at least 6 characters)", "⬇️ دانلود بکاپ": "⬇️ Download backup", "بازیابی از فایل بکاپ (.ckbk)": "Restore from backup file (.ckbk)", "⬆️ بازیابی (پنل ری‌استارت می‌شود)": "⬆️ Restore (the panel restarts)", "🤖 ربات و هشدار تلگرام": "🤖 Telegram bot & alerts", "توکن ربات": "Bot token", "پسفریز بکاپ خودکار": "Automatic backup passphrase", "ساعت بکاپ روزانه (۰ تا ۲۳)": "Daily backup hour (0 to 23)", "قطع/وصل تانل": "Tunnel down/up", "۹۰٪ و پر شدن حجم": "90% and quota full", "نزدیک/پایان انقضا": "Expiry near/reached", "فشار CPU/RAM": "High CPU/RAM load", "بکاپ روزانه به تلگرام": "Daily backup to Telegram", "📨 پیام آزمایشی": "📨 Test message", "🔎 پیدا کردن Chat ID": "🔎 Find Chat ID", "💾 ارسال بکاپ همین حالا": "💾 Send a backup now", "ℹ️ نحوه‌ی کار": "ℹ️ How it works", "رمز باید حداقل ۸ کاراکتر و غیر از admin باشد": "The password must be at least 8 characters and not 'admin'", "تکرار رمز یکسان نیست": "The passwords do not match", "تلاش‌های ناموفق زیاد؛ ۵ دقیقه صبر کنید": "Too many failed attempts; wait 5 minutes", "نام کاربری یا رمز عبور اشتباه است": "Wrong username or password", "پورت‌ها ذخیره شد": "Ports saved", "BadVPN به‌روز شد": "BadVPN updated", "نام کاربری یا رمز جدید را وارد کنید": "Enter a new username or password", "مشخصات ورود تغییر کرد": "Login details changed", "IP و رمز سرور جدید را وارد کن": "Enter the IP and password of the new server", "گواهی جدید فعال شد (اتصال‌های بعدی از آن استفاده می‌کنند)": "New certificate activated (new connections will use it)", "پسفریز حداقل ۶ کاراکتر": "The passphrase must be at least 6 characters", "فایل بکاپ را انتخاب کن": "Choose the backup file", "پسفریز را وارد کن": "Enter the passphrase", "بازیابی تنظیمات و کاربران فعلی را بازنویسی می‌کند. ادامه؟": "Restore will overwrite the current settings and users. Continue?", "ذخیره شد": "Saved", "پیام ارسال شد": "Message sent", "ارسال نشد: توکن/Chat ID یا دسترسی به تلگرام (مستقیم و از مسیر تانل) را بررسی کن": "Not sent: check the token/Chat ID or the connection to Telegram (direct and through the tunnel)", "پیامی پیدا نشد. اول به ربات پیام /start بده و دوباره امتحان کن": "No message found. First send /start to the bot, then try again", "بکاپ به تلگرام ارسال شد": "Backup sent to Telegram", "نام قالب:": "Template name:", "پیشوند نام را وارد کن": "Enter a name prefix", "⏳ در حال ساخت...": "⏳ Creating...", "لینک هنوز ساخته نشده؛ چند ثانیه بعد دوباره امتحان کن": "The link has not been created yet; try again in a few seconds", "QR در دسترس نیست": "QR unavailable", "ری‌استارت شد؛ چند ثانیه بعد وضعیت را ببین": "Restarted; check the status in a few seconds", "تانل حذف شود؟ اکانت‌های تانل به «مستقیم» تبدیل می‌شوند.": "Remove the tunnel? Tunnel accounts will become “Direct”.", "✔ تانل برقرار شد. در «ساخت کاربر» برای Out گزینه‌ی «سرور ۲» را انتخاب کن.": "✔ The tunnel is up. In “Create new user” choose “Server 2” for Out.", "✖ نصب ناموفق بود؛ تغییری روی کاربران فعلی اعمال نشد.": "✖ Installation failed; no change was made to existing users.", "تانل سالم است": "Tunnel is healthy", "بررسی ابزارهای لازم": "Checking the required tools", "ساخت کلید SSH مخصوص تانل": "Creating the tunnel's SSH key", "تست ورود با کلید": "Testing the key login", "آماده‌سازی سرور مقصد (PermitTunnel / فوروارد / NAT)": "Preparing the exit server (PermitTunnel / forwarding / NAT)", "راه‌اندازی تانل روی این سرور": "Starting the tunnel on this server", "انتظار برای برقراری تانل": "Waiting for the tunnel to come up", "تست خروجی اینترنت از مسیر تانل": "Testing internet access through the tunnel", "خطای داخلی": "Internal error", "رمز عبور یا نام کاربری اشتباه است (wrong password/user)": "Wrong password or username", "کاربر باید root باشد (برای ساخت کارت شبکه تانل)": "The user must be root (needed to create the tunnel network device)", "کلید SSH روی سرور مقصد نصب شد (رمز ذخیره نمی‌شود)": "SSH key installed on the exit server (the password is not stored)", "PermitTunnel + ip_forward + NAT روی سرور مقصد فعال شد": "PermitTunnel + ip_forward + NAT enabled on the exit server", "تانل برقرار است ولی تست اینترنت از مسیر تانل جواب نداد (سرور مقصد اینترنت دارد؟)": "The tunnel is up but the internet test through it got no answer (does the exit server have internet?)", "📋 لینک اشتراک (برای برنامه‌ها)": "📋 Subscription link (for apps)", "📋 متن ساده": "📋 Plain-text list", "📋 لینک SSH": "📋 SSH link", "📋 لینک SSH (base64)": "📋 SSH link (base64 login)", "🔗 باز کردن صفحه": "🔗 Open the page", "اگر برنامه‌ی تانل لینک را نپذیرفت، یکی از حالت‌های دیگر را امتحان کن. برنامه‌هایی که گواهی self-signed را رد می‌کنند به گواهی معتبر نیاز دارند، یا لینک اشتراک را روی HTTP ساده فعال کن (تنظیمات ← HTTPS).": "If a tunnel app does not accept the link, try one of the other formats. Apps that reject a self-signed certificate need a valid certificate, or enable the subscription link over plain HTTP (Settings → HTTPS).", "اجازه‌ی لینک اشتراک روی HTTP ساده (برای برنامه‌هایی که گواهی self-signed را نمی‌پذیرند)": "Allow the subscription link over plain HTTP (for apps that do not accept a self-signed certificate)", "⚠️ رمز اکانت داخل لینک است و روی HTTP ساده در مسیر قابل شنود است. فقط در صورت نیاز روشن کن؛ بقیه‌ی پنل همیشه HTTPS می‌ماند.": "⚠️ The account password is inside the link and can be sniffed on the way over plain HTTP. Turn it on only if you need it; the rest of the panel always stays HTTPS.", "🔒 TLS و دامنه": "🔒 TLS & Domain", "نوع اتصال": "Connection type", "فقط TLS": "TLS only", "🔒 SSH روی TLS": "🔒 SSH over TLS", "فعال‌سازی SSH روی TLS": "Enable SSH over TLS", "پورت(های) TLS اکانت‌های معمولی (با کاما جدا کن)": "TLS port(s) for normal accounts (comma-separated)", "پورت(های) TLS اکانت‌های تانل": "TLS port(s) for tunnel accounts", "💾 ذخیره‌ی پورت‌ها": "💾 Save ports", "📜 گواهی فعلی": "📜 Current certificate", "↩️ بازگشت به گواهی self-signed": "↩️ Back to a self-signed certificate", "🌍 دامنه و گواهی (یک‌کلیک)": "🌍 Domain and certificate (one click)", "منبع دامنه": "Domain source", "دامنه‌ی رایگان (خودکار)": "Free domain (automatic)", "دامنه‌ی خودم را دارم": "I have my own domain", "ایمیل (اختیاری؛ برای هشدار انقضا از Let's Encrypt)": "E-mail (optional; Let's Encrypt expiry warnings)", "سرویس دامنه‌ی رایگان": "Free-domain service", "sslip.io — بدون ثبت‌نام": "sslip.io — no sign-up", "nip.io — بدون ثبت‌نام": "nip.io — no sign-up", "DuckDNS — زیردامنه‌ی ثابت (حساب رایگان لازم است)": "DuckDNS — fixed sub-domain (free account needed)", "سرویس wildcard-DNS دیگر (خودت وارد کن)": "Another wildcard-DNS service (enter it yourself)", "نام زیردامنه در DuckDNS": "DuckDNS sub-domain name", "توکن DuckDNS": "DuckDNS token", "پسوند سرویس (مثلاً sslip.io)": "Service suffix (e.g. sslip.io)", "دامنه‌ی شما": "Your domain", "⚡ دریافت دامنه و گواهی": "⚡ Get domain and certificate", "⏳ در حال دریافت...": "⏳ Working...", "⬆️ آپلود گواهی دلخواه (PEM)": "⬆️ Upload your own certificate (PEM)", "دامنه‌ی این گواهی (برای لینک‌ها و SNI)": "Domain of this certificate (used in links and SNI)", "🔒 رفتن به تب TLS و دامنه": "🔒 Go to the TLS & Domain tab", "پنل روی همین پورت HTTPS است (آدرس http قدیمی خودکار به https می‌رود). گواهی و دامنه در تب «TLS و دامنه» مدیریت می‌شود (یک گواهی برای HTTPS پنل و SSH روی TLS)؛ گواهی پیش‌فرض self-signed است و مرورگر هشدار می‌دهد.": "The panel uses HTTPS on this same port (an old http address redirects to https automatically). The certificate and domain are managed in the “TLS & Domain” tab (one certificate for the panel's HTTPS and for SSH over TLS); the default certificate is self-signed and the browser shows a warning.", "خاموش": "Off", "🟢 فعال": "🟢 Active", "🔴 سرویس بالا نیست": "🔴 Service is not running", "دامنه را وارد کن": "Enter the domain", "به گواهی self-signed برگردیم؟ دامنه‌ی فعلی پاک می‌شود.": "Go back to a self-signed certificate? The current domain will be cleared.", "معمولی + TLS": "Normal + TLS", "فقط معمولی": "Normal only", "🔄 تمدید گواهی": "🔄 Renew certificate", "گواهی همین حالا از Let's Encrypt دوباره صادر شود؟ (تمدید خودکار هم هر روز بررسی می‌شود؛ این دکمه برای تمدید فوری است.)": "Re-issue the certificate from Let's Encrypt right now? (Automatic renewal is also checked every day; this button is for an immediate renewal.)", "حداکثر اتصال هم‌زمان از هر IP روی پورت‌های TLS (۰ = بدون محدودیت)": "Max simultaneous connections per IP on the TLS ports (0 = no limit)", "حالت آزمایشی Let's Encrypt (staging): برای امتحان کردن مراحل بدون مصرف سقف؛ گواهی آن معتبر نیست": "Let's Encrypt test mode (staging): to try the steps without using the rate limit; its certificate is not trusted", "📋 مشخصات TLS (ورود دستی)": "📋 TLS details (manual entry)", "نوع تانل": "Tunnel type", "WireGuard — سریع (UDP، پیشنهادی)": "WireGuard — fast (UDP, recommended)", "SSH — سازگار (TCP، کندتر)": "SSH — compatible (TCP, slower)", "⬆️ به‌روزرسانی سرور مقصد": "⬆️ Update exit server", "🛡️ آدرس‌های مجاز برای ورود به پنل": "🛡️ Addresses allowed to open the panel", "فقط این آدرس‌ها (یا محدوده‌ها مثل 203.0.113.0/24) به پنل می‌رسند؛ خالی یعنی همه. هر آدرس در یک خط یا جدا با ویرگول. آدرس فعلی خودت باید در لیست باشد. لینک‌های اشتراک کاربران همیشه باز می‌مانند.": "Only these addresses (or ranges such as 203.0.113.0/24) can reach the panel; empty means everybody. One address per line or separated by commas. Your own current address must be in the list. Users' subscription links always stay reachable.", "ذخیره‌ی آدرس‌های مجاز": "Save allowed addresses", "اگر قفل شدی، روی سرور بزن: ": "If you lock yourself out, run on the server: ", "اگر قفل شدی، روی سرور بزن:": "If you lock yourself out, run on the server:", "🎮 Game Profile (پینگ پایدار)": "🎮 Game Profile (stable ping)", "فعال‌سازی Game Profile": "Enable Game Profile", "تنظیمات OpenSSH (اختیاری)": "OpenSSH settings (optional)", "اعمال Compression no، UseDNS no و IPQoS lowdelay روی OpenSSH": "Apply Compression no, UseDNS no and IPQoS lowdelay to OpenSSH", "اعمال روی OpenSSH (sshd را reload می‌کند)": "Apply to OpenSSH (reloads sshd)", "Send buffer (بایت، ۰ = پیش‌فرض)": "Send buffer (bytes, 0 = default)", "فقط تنظیمات صف و ارسال همین سرور را برای تأخیر کمتر عوض می‌کند: fq به‌جای صف پیش‌فرض، BBR، tcp_notsent_lowat=16384 و tcp_slow_start_after_idle=0. مقدارهای قبلی ذخیره می‌شوند و با خاموش کردن دقیقاً برمی‌گردند. این تنظیمات جیتر مسیر اپراتور گوشی تا سرور را درست نمی‌کنند؛ برای تشخیص آن از «مانیتور شبکه» استفاده کن.": "Only changes this server's queue and sending settings to lower latency: fq instead of the default queue, BBR, tcp_notsent_lowat=16384 and tcp_slow_start_after_idle=0. The previous values are saved and restored exactly when you turn it off. These settings cannot fix jitter on the mobile operator path between the phone and the server; use the network monitor to tell the two apart.", "Compression no و UseDNS no در sshd فقط به‌صورت سراسری ممکن‌اند و روی همه‌ی پورت‌های SSH (پورت اصلی شما هم) اثر می‌گذارند. IPQoS lowdelay فقط روی پورت‌های SSH همین پنل اعمال می‌شود. اعمال، sshd را reload می‌کند (نشست‌های باز قطع نمی‌شوند). Dropbear به این تنظیمات ربطی ندارد.": "In sshd, Compression no and UseDNS no can only be global, so they also apply to every other SSH port (your main port included). IPQoS lowdelay is applied only to this panel's SSH ports. Applying reloads sshd (open sessions are not dropped). Dropbear is not affected by these settings.", "فقط رمزهای سبک chacha20-poly1305 و aes128-gcm (روی همه‌ی پورت‌های OpenSSH؛ کلاینت‌های قدیمی ممکن است وصل نشوند)": "Only the light ciphers chacha20-poly1305 and aes128-gcm (on all OpenSSH ports; old clients may fail to connect)", "🎮 Game (پورت جدا)": "🎮 Game (own port)", "Game DB 1 (اکانت‌های Game)": "Game DB 1 (Game accounts)", "🛰️ مانیتور شبکه": "🛰️ Network monitor", "فعال‌سازی پایش پینگ": "Enable ping monitoring", "هدف‌ها (حداکثر ۳، با ویرگول)": "Targets (up to 3, comma separated)", "میانگین RTT به میلی‌ثانیه (۱۲ ساعت گذشته)؛ هر خط یک هدف": "Mean RTT in milliseconds (last 12 hours); one line per target", "پکت‌لاس به درصد": "Packet loss in percent", "نشست‌های متصل (RTT از TCP همین سرور)": "Connected sessions (RTT from this server's TCP stack)", "پینگ از همین سرور به هدف‌ها (هر دقیقه ۱۰ بسته). این مسیر «سرور تا هدف» را می‌سنجد و مسیر گوشی تا سرور را نشان نمی‌دهد؛ برای آن جدول نشست‌ها در پایین (RTT از TCP همین سرور) را ببین. جیتر = میانگین اختلاف پاسخ‌های پشت‌سرهم.": "Ping from this server to the targets (10 packets per minute). This measures server-to-target, not the phone-to-server path; for that, see the sessions table below (RTT from this server's own TCP stack). Jitter = mean absolute difference between consecutive replies.", "تعداد IP همزمان": "Concurrent IPs", "UDP MTU: دیتاگرامی بزرگ‌تر از این مقدار، کل نشست UDPGW (همه‌ی جریان‌های UDP آن کلاینت) را قطع می‌کند و بازی وارد لابی نمی‌شود؛ ۱۵۰۰ پیشنهاد می‌شود چون بازی‌ها تا حدود ۱۴۷۲ بایت می‌فرستند.": "UDP MTU: a datagram larger than this resets the whole UDPGW session (every UDP flow of that client) and the game cannot enter the lobby; 1500 is recommended because games send up to about 1472 bytes.", "جریان‌های UDP خروجی (UDPGW، زنده)": "Outgoing UDP flows (UDPGW, live)", "وقتی بازی را باز می‌کنی اینجا می‌بینی بازی UDP می‌فرستد یا نه و سرور بازی جواب می‌دهد یا نه. اگر بازی پینگ نشان نمی‌دهد: «بدون جواب» یعنی بسته رفته ولی جوابی برنگشته؛ نبودن جریان یعنی بازی اصلاً UDP از UDPGW نمی‌فرستد (مثلاً UDPGW در کلاینت خاموش است یا بازی پینگ را با ICMP می‌سنجد که از SSH عبور نمی‌کند).": "When you open the game you can see here whether it sends UDP and whether the game server answers. If the game shows no ping: \"no reply\" means packets went out and nothing came back; no flows at all means the game sends no UDP through UDPGW (for example UDPGW is off in the client, or the game measures ping with ICMP, which cannot pass through SSH).", "ثبت ترافیک UDP (برای وقتی جدول بالا کار نمی‌کند)": "Record UDP traffic (for when the table above does not work)", "دکمه را بزن و در همین ۸ ثانیه در بازی وارد لابی یا مچ شو. برای هر مقصد می‌شمارد چند بسته رفت و چند بسته برگشت؛ فقط سرآیند بسته‌ها خوانده می‌شود، نه محتوا. DNS جدا شمرده می‌شود.": "Press the button and, during these 8 seconds, enter the lobby or a match in the game. For each destination it counts how many packets went out and how many came back; only packet headers are read, never the content. DNS is counted separately.", "ثبت ۸ ثانیه ترافیک UDP": "Record 8 s of UDP traffic", "🐚 Snell (پروتکل Surge)": "🐚 Snell (Surge protocol)", "یک پراکسی جدا از SSH با یک کلید مشترک (PSK) برای همه. حساب جدا، حجم و تاریخ انقضا برای هر کاربر ندارد. کلاینت لازم دارد: Surge، Shadowrocket، Stash یا Loon (Amnezia/HTTP Injector با آن کار نمی‌کنند). فایل snell-server بسته‌متن است و موقع نصب از سرور خود Surge دانلود می‌شود. به SSH و Dropbear دست نمی‌زند.": "A proxy separate from SSH with one shared key (PSK) for everyone: no per-user account, quota or expiry. Needs a client: Surge, Shadowrocket, Stash or Loon (Amnezia/HTTP Injector do not work with it). snell-server is closed source and is downloaded from Surge's own server at install time. It does not touch SSH or Dropbear.", "نصب Snell": "Install Snell", "کلید جدید (PSK)": "New key (PSK)", "فعال‌سازی": "Enable", "🐚 Snell (پورت و کلید جدا)": "🐚 Snell (own port and key)", "کلیدها (پورت + PSK)": "Keys (port + PSK)", "هر کلید یک پورت و یک PSK جدا دارد و فقط به یک اکانت داده می‌شود (Snell کاربر ندارد؛ حجم و زمان هر اکانت از همین کلید شمرده می‌شود). اول کلید بساز، بعد هنگام ساخت کاربر یکی از کلیدهای آزاد را انتخاب کن.": "Every key has its own port and PSK and is given to one account only (Snell has no users; each account's volume and time are counted from its key). Create keys first, then pick a free one when creating a user.", "ساخت کلید": "Create key", "نوع اکانت": "Account type", "کلید Snell (آزاد)": "Snell key (free)", "ویرایش اکانت Snell": "Edit Snell account", "کلید (پورت + PSK)": "Key (port + PSK)", "بدون انقضا": "No expiry", "دانلود فایل:": "Download file:", "همه (v1–v5 کنار هم)": "All (v1-v5 side by side)"}, ENP=[["ویرایش: {0}", "Edit: {0}"], ["پورت‌های فعال sshd: {0} (پورت‌هایی که بیرون از پنل تعریف شده‌اند، مثل پورت اصلی شما، دست نمی‌خورند)", "Active sshd ports: {0} (ports defined outside the panel, such as your own main port, are never touched)"], ["دسترس‌پذیری ۲۴ ساعت: {0}٪ · میانگین تأخیر: {1} ms · {2} نمونه قطع", "24 h availability: {0}% · average latency: {1} ms · {2} samples down"], ["بازیابی انجام شد ({0} کاربر). پنل چند ثانیه دیگر ری‌استارت می‌شود؛ دوباره وارد شو.", "Restore finished ({0} users). The panel restarts in a few seconds; log in again."], ["ارسال نشد: {0}", "Not sent: {0}"], ["قالب «{0}» حذف شود؟", "Delete template “{0}”?"], ["{0} اکانت با پیشوند {1} ساخته شود؟", "Create {0} accounts with prefix {1}?"], ["تانل سالم است. IP خروجی: {0}", "The tunnel is healthy. Exit IP: {0}"], ["تانل حذف شد. اکانت‌های تبدیل‌شده به مستقیم: {0}", "Tunnel removed. Accounts converted to Direct: {0}"], ["اتصال به {0}:{1} با رمز و نصب کلید", "Connecting to {0}:{1} with the password and installing the key"], ["اتصال SSH برقرار نشد: {0}", "SSH connection failed: {0}"], ["ورود با کلید ناموفق: {0}", "Key login failed: {0}"], ["تداخل پورت روی این سرور رفع شد: {0}", "Port conflicts on this server were fixed: {0}"], ["تانل بالا نیامد: {0}", "The tunnel did not come up: {0}"], ["IP خروجی تانل: {0}", "Tunnel exit IP: {0}"]], HT={"tnNote": "The password is only used to install an SSH key and is not stored; after that the link uses the key.<br>⚠️ If you prefer not to type the server's password into the web page, run this in a terminal on this server:<br><code dir=\"ltr\">sshplus-tunnel-setup IP_SERVER [PORT] [USER]</code>", "biNote": "When creating an account the admin has two choices, <bdi dir=\"ltr\"><b>In</b></bdi> and <bdi dir=\"ltr\"><b>Out</b></bdi>: <bdi dir=\"ltr\"><b>In</b></bdi> is which server's IP the user connects to and <bdi dir=\"ltr\"><b>Out</b></bdi> is which server's IP the user reaches the internet with. All four combinations (<span dir=\"ltr\">1→1</span>, <span dir=\"ltr\">1→2</span>, <span dir=\"ltr\">2→1</span>, <span dir=\"ltr\">2→2</span>) are active and UDPGW (games/calls) works on all of them. No separate mode needs to be configured.", "how": "<bdi dir=\"ltr\"><b>In</b></bdi> is the server whose IP the user connects to and <bdi dir=\"ltr\"><b>Out</b></bdi> is the server whose IP is seen on the internet. “Server 1” is this server and “Server 2” is the tunnel server.<br>\n    1) When <bdi dir=\"ltr\"><b>Out</b></bdi> is “Server 2”, the traffic goes through the tunnel. This account works on the <b>SSH (OpenSSH)</b> ports and the <b>tunnel Dropbear</b> ports; the normal Dropbear ports are only for accounts whose <bdi dir=\"ltr\"><b>Out</b></bdi> is “Server 1”. Ports can be changed in the Settings tab.<br>\n    2) When <bdi dir=\"ltr\"><b>In</b></bdi> is “Server 2”, this server's ports are opened on server 2 and forwarded through the tunnel to this server. Port 22 and any port server 2 itself listens on are never touched, so admin access to both servers and to the panel always stays open. The firewall of server 2 must allow these ports and the real IP of the user is not visible on this server.<br>\n    3) If the tunnel goes down, every path that goes through it is <b>blocked</b> (instead of leaking out through the direct IP). It reconnects automatically.<br>\n    4) UDPGW (games/calls) works on all four combinations. When <bdi dir=\"ltr\"><b>Out</b></bdi> is “Server 2” it goes through the tunnel. The client keeps using <span dir=\"ltr\">127.0.0.1:7300</span>.<br>\n    5) The tunnel runs over SSH (TCP); for better speed keep BBR on for both servers.", "tgNote": "First create a bot in Telegram with @BotFather and paste the token here; then send <span dir=\"ltr\">/start</span> to the bot and press “Find Chat ID”. If Telegram cannot be reached from this server, the panel automatically sends through the tunnel.", "tgCmd": "Bot commands (only from the configured Chat ID): <span dir=\"ltr\">/status /users /online /backup</span>", "tlsNote": "SSH is wrapped inside a TLS connection, for apps or networks that want TLS/SNI.<br>• A “Normal only” account cannot log in on a TLS port, and a “TLS only” account cannot log in on the plain Dropbear ports.<br>• A “TLS only” account is also refused on the OpenSSH ports (such as 22); “Normal only” and “Both” accounts can log in there.<br>• Tunnel accounts have their own TLS port (they exit through the tunnel).<br>• The <span dir=\"ltr\">ssh://</span> link format for TLS is not standardised; if your app does not accept it, enter the address, port and SNI by hand.", "tlsShared": "This same certificate and domain are also used for the panel's own HTTPS; nothing else needs to be set up elsewhere."};
+const EN={"👥 کاربران": "👥 Users", "🌐 تانل": "🌐 Tunnel", "📈 آمار": "📈 Statistics", "⚙️ تنظیمات سرور": "⚙️ Server settings", "ورود / Login": "Login", "بستن": "Close", "ذخیره": "Save", "💾 ذخیره": "💾 Save", "ذخیره و ادامه": "Save and continue", "(ذخیره شده)": "(saved)", "وضعیت": "Status", "نوع": "Type", "فعال": "Active", "غیرفعال": "Disabled", "آنلاین / کل کاربران": "Online / Total users", "تانل / Dropbear تانل": "Tunnel / Tunnel Dropbear", "BBR / منابع": "BBR / Resources", "🔌 پورت‌های فعال:": "🔌 Active ports:", "رمز عبور": "Password", "🔐 تغییر رمز پیش‌فرض": "🔐 Change the default password", "رمز پیش‌فرض (admin) امن نیست. برای ادامه یک رمز جدید انتخاب کن (حداقل ۸ کاراکتر).": "The default password (admin) is not secure. Choose a new one to continue (at least 8 characters).", "رمز جدید": "New password", "تکرار رمز": "Repeat password", "➕ ساخت کاربر جدید": "➕ Create new user", "قالب:": "Template:", "— بدون قالب —": "— No template —", "💾 ذخیره فرم به‌عنوان قالب": "💾 Save form as template", "نام کاربری (انگلیسی)": "Username (English letters)", "پورت پیشنهادی": "Suggested port", "پورت پیشنهادی (فقط برای نمایش/کپی)": "Suggested port (display/copy only)", "حجم (GB | 0=نامحدود)": "Quota (GB | 0 = unlimited)", "روز اعتبار": "Validity (days)", "کاربر همزمان": "Concurrent users", "— به کدام سرور وصل شود": "— which server the user connects to", "— با IP کدام سرور خارج شود": "— whose IP the user leaves with", "سرور ۱": "Server 1", "سرور ۲": "Server 2", "سرور ۱ (این سرور)": "Server 1 (this server)", "سرور ۲ (سرور تانل)": "Server 2 (tunnel server)", "سرور ۲ (تانل نصب نیست)": "Server 2 (tunnel not installed)", "ایجاد اکانت": "Create account", "همه پورت‌ها": "All ports", "📦 ساخت دسته‌ای اکانت": "📦 Bulk account creation", "پیشوند نام": "Name prefix", "تعداد (۱ تا ۲۰۰)": "Count (1 to 200)", "شروع شماره": "Start number", "رمز (خالی = تصادفی برای هر اکانت)": "Password (empty = random per account)", "ایجاد اکانت‌ها": "Create accounts", "📋 لیست کاربران": "📋 Users", "📋 کپی": "📋 Copy", "⬇️ دانلود CSV": "⬇️ Download CSV", "ویرایش کاربر": "Edit user", "رمز جدید (خالی = بدون تغییر)": "New password (empty = unchanged)", "تمدید: اعتبار از امروز (روز) — خالی/۰ = بدون تغییر": "Renew: validity from today (days) — empty/0 = unchanged", "صفر کردن ترافیک مصرفی": "Reset used traffic", "با تغییر In/Out اتصال‌های فعال این کاربر قطع می‌شوند.": "Changing In/Out cuts this user's active connections.", "لینک اشتراک و QR": "Subscription link & QR", "📋 کپی لینک اشتراک": "📋 Copy subscription link", "🔗 باز کردن": "🔗 Open", "🌐 وضعیت تانل": "🌐 Tunnel status", "🚀 نصب و اتصال تانل (یک کلیک)": "🚀 Install & connect the tunnel (one click)", "IP یا دامنه‌ی سرور جدید (خروجی)": "IP or domain of the new (exit) server", "پورت SSH": "SSH port", "کاربر (باید root باشد)": "User (must be root)", "رمز SSH سرور جدید": "SSH password of the new server", "⚡ نصب و برقراری تانل": "⚡ Install & connect the tunnel", "♻️ نصب مجدد / تغییر سرور": "♻️ Reinstall / change server", "⏳ در حال نصب...": "⏳ Installing...", "🔍 تست خروجی": "🔍 Test exit", "🔄 ری‌استارت تانل": "🔄 Restart tunnel", "🗑️ حذف تانل": "🗑️ Remove tunnel", "تانل نصب نشده": "Tunnel not installed", "🟢 متصل": "🟢 Connected", "🔴 قطع / در حال اتصال": "🔴 Down / connecting", "هنوز تانلی تنظیم نشده. فرم کناری را پر کن.": "No tunnel is configured yet. Fill in the form beside this.", "↔️ مسیر دوطرفه (همیشه فعال)": "↔️ Two-way routing (always on)", "🔌 هماهنگی پورت‌ها و فایروال دو سرور": "🔌 Port coordination & firewalls (both servers)", "پورت سرور ۱": "Port on server 1", "پورت روی سرور ۲": "Port on server 2", "Dropbear تانل": "Tunnel Dropbear", "SSH دوم": "2nd SSH", "هم‌شماره": "Same number", "جابه‌جا شد (مشغول بود)": "Moved (port was busy)", "منتشر نشد": "Not published", "هنوز پورتی منتشر نشده": "No port published yet", "اگر پورت Dropbear این سرور را برنامه‌ی دیگری گرفته باشد، خودکار با پورت آزاد عوض می‌شود. اگر پورتی روی سرور ۲ مشغول باشد، با شماره‌ی دیگری روی سرور ۲ منتشر می‌شود (پورت‌های این سرور و کانفیگ کلاینت‌های فعلی تغییر نمی‌کنند). فایروال (ufw یا firewalld) هر دو سرور برای پورت‌ها باز می‌شود. همین بررسی خودکار هم با هر راه‌اندازی پنل، نصب تانل و تغییر پورت انجام می‌شود.": "If another program has taken this server's Dropbear port, it is replaced by a free one automatically. If a port is busy on server 2, it is published there under another number (this server's ports and existing client configs do not change). The firewall (ufw or firewalld) of both servers is opened for the ports. The same check also runs automatically on every panel start, tunnel install and port change.", "🔍 بررسی و رفع تداخل + به‌روزرسانی فایروال هر دو سرور": "🔍 Check & fix conflicts + update the firewalls of both servers", "📜 مراحل نصب": "📜 Installation steps", "هنوز نصبی انجام نشده.": "No installation has been run yet.", "🌐 وضعیت تانل (۲۴ ساعت گذشته)": "🌐 Tunnel status (last 24 hours)", "خط آبی: تأخیر (ms) · نوار قرمز: تانل قطع بوده": "Blue line: latency (ms) · red bar: the tunnel was down", "🖥️ بار سرور (۲۴ ساعت)": "🖥️ Server load (24 h)", "آبی: CPU · نارنجی: RAM": "Blue: CPU · orange: RAM", "📊 مصرف روزانه‌ی کل (۱۴ روز)": "📊 Total daily traffic (14 days)", "🏆 پرمصرف‌ترین کاربران (۷ روز)": "🏆 Top users (7 days)", "تانلی تنظیم نشده یا هنوز نمونه‌ای ثبت نشده (هر دقیقه ثبت می‌شود).": "No tunnel configured or no sample recorded yet (one sample per minute).", "هنوز داده‌ای ثبت نشده": "No data recorded yet", "داده‌ای ثبت نشده": "No data recorded", "🚀 BBR (کنترل ازدحام TCP)": "🚀 BBR (TCP congestion control)", "الگوریتم فعلی": "Current algorithm", "کرنل پشتیبانی نمی‌کند": "Kernel does not support it", "⛔ خاموش کردن BBR": "⛔ Turn BBR off", "🚀 روشن کردن BBR": "🚀 Turn BBR on", "روی اتصال‌های جدید اثر می‌گذارد؛ اتصال‌های فعلی تا اتصال مجدد با الگوریتم قبلی می‌مانند.": "Applies to new connections; existing connections keep the previous algorithm until they reconnect.", "👤 نام کاربری و رمز ادمین پنل": "👤 Panel admin username & password", "نام کاربری ادمین": "Admin username", "رمز جدید ادمین": "New admin password", "🔌 پورت‌های OpenSSH و Dropbear (حداکثر ۶ پورت)": "🔌 OpenSSH & Dropbear ports (max 6)", "پورت SSH دوم": "Second SSH port", "پورت SSH اصلی (پنل)": "Main SSH port (panel)", "🌐 پورت‌های Dropbear مخصوص اکانت تانل (حداکثر ۴)": "🌐 Dropbear ports for tunnel accounts (max 4)", "ذخیره پورت‌ها (اتصال‌های Dropbear لحظه‌ای قطع می‌شوند)": "Save ports (Dropbear connections are briefly dropped)", "پورت (TCP داخل تونل)": "Port (TCP inside the tunnel)", "0.0.0.0 (عمومی)": "0.0.0.0 (public)", "127.0.0.1 (امن)": "127.0.0.1 (safe)", "ذخیره و ری‌استارت BadVPN": "Save and restart BadVPN", "🔒 HTTPS و گواهی": "🔒 HTTPS & certificate", "پنل روی همین پورت HTTPS است (آدرس http قدیمی خودکار به https می‌رود). گواهی پیش‌فرض self-signed است و مرورگر هشدار می‌دهد. اگر دامنه داری، گواهی معتبر (مثلاً از Let's Encrypt) را اینجا بگذار.": "The panel is served over HTTPS on this port (an old http address is redirected to https automatically). The default certificate is self-signed, so the browser warns. If you have a domain, put a valid certificate (for example from Let's Encrypt) here.", "گواهی (fullchain، فرمت PEM)": "Certificate (fullchain, PEM format)", "کلید خصوصی (PEM)": "Private key (PEM)", "آپلود گواهی": "Upload certificate", "💾 بکاپ و بازیابی": "💾 Backup & restore", "کاربران، حجم‌ها، تنظیمات، پورت‌ها، کلید تانل و تلگرام در یک فایل رمزنگاری‌شده. پسفریز را گم نکن؛ بدون آن فایل قابل بازیابی نیست.": "Users, quotas, settings, ports, the tunnel key and Telegram in one encrypted file. Do not lose the passphrase; without it the file cannot be restored.", "پسفریز (حداقل ۶ کاراکتر)": "Passphrase (at least 6 characters)", "⬇️ دانلود بکاپ": "⬇️ Download backup", "بازیابی از فایل بکاپ (.ckbk)": "Restore from backup file (.ckbk)", "⬆️ بازیابی (پنل ری‌استارت می‌شود)": "⬆️ Restore (the panel restarts)", "🤖 ربات و هشدار تلگرام": "🤖 Telegram bot & alerts", "توکن ربات": "Bot token", "پسفریز بکاپ خودکار": "Automatic backup passphrase", "ساعت بکاپ روزانه (۰ تا ۲۳)": "Daily backup hour (0 to 23)", "قطع/وصل تانل": "Tunnel down/up", "۹۰٪ و پر شدن حجم": "90% and quota full", "نزدیک/پایان انقضا": "Expiry near/reached", "فشار CPU/RAM": "High CPU/RAM load", "بکاپ روزانه به تلگرام": "Daily backup to Telegram", "📨 پیام آزمایشی": "📨 Test message", "🔎 پیدا کردن Chat ID": "🔎 Find Chat ID", "💾 ارسال بکاپ همین حالا": "💾 Send a backup now", "ℹ️ نحوه‌ی کار": "ℹ️ How it works", "رمز باید حداقل ۸ کاراکتر و غیر از admin باشد": "The password must be at least 8 characters and not 'admin'", "تکرار رمز یکسان نیست": "The passwords do not match", "تلاش‌های ناموفق زیاد؛ ۵ دقیقه صبر کنید": "Too many failed attempts; wait 5 minutes", "نام کاربری یا رمز عبور اشتباه است": "Wrong username or password", "پورت‌ها ذخیره شد": "Ports saved", "BadVPN به‌روز شد": "BadVPN updated", "نام کاربری یا رمز جدید را وارد کنید": "Enter a new username or password", "مشخصات ورود تغییر کرد": "Login details changed", "IP و رمز سرور جدید را وارد کن": "Enter the IP and password of the new server", "گواهی جدید فعال شد (اتصال‌های بعدی از آن استفاده می‌کنند)": "New certificate activated (new connections will use it)", "پسفریز حداقل ۶ کاراکتر": "The passphrase must be at least 6 characters", "فایل بکاپ را انتخاب کن": "Choose the backup file", "پسفریز را وارد کن": "Enter the passphrase", "بازیابی تنظیمات و کاربران فعلی را بازنویسی می‌کند. ادامه؟": "Restore will overwrite the current settings and users. Continue?", "ذخیره شد": "Saved", "پیام ارسال شد": "Message sent", "ارسال نشد: توکن/Chat ID یا دسترسی به تلگرام (مستقیم و از مسیر تانل) را بررسی کن": "Not sent: check the token/Chat ID or the connection to Telegram (direct and through the tunnel)", "پیامی پیدا نشد. اول به ربات پیام /start بده و دوباره امتحان کن": "No message found. First send /start to the bot, then try again", "بکاپ به تلگرام ارسال شد": "Backup sent to Telegram", "نام قالب:": "Template name:", "پیشوند نام را وارد کن": "Enter a name prefix", "⏳ در حال ساخت...": "⏳ Creating...", "لینک هنوز ساخته نشده؛ چند ثانیه بعد دوباره امتحان کن": "The link has not been created yet; try again in a few seconds", "QR در دسترس نیست": "QR unavailable", "ری‌استارت شد؛ چند ثانیه بعد وضعیت را ببین": "Restarted; check the status in a few seconds", "تانل حذف شود؟ اکانت‌های تانل به «مستقیم» تبدیل می‌شوند.": "Remove the tunnel? Tunnel accounts will become “Direct”.", "✔ تانل برقرار شد. در «ساخت کاربر» برای Out گزینه‌ی «سرور ۲» را انتخاب کن.": "✔ The tunnel is up. In “Create new user” choose “Server 2” for Out.", "✖ نصب ناموفق بود؛ تغییری روی کاربران فعلی اعمال نشد.": "✖ Installation failed; no change was made to existing users.", "تانل سالم است": "Tunnel is healthy", "بررسی ابزارهای لازم": "Checking the required tools", "ساخت کلید SSH مخصوص تانل": "Creating the tunnel's SSH key", "تست ورود با کلید": "Testing the key login", "آماده‌سازی سرور مقصد (PermitTunnel / فوروارد / NAT)": "Preparing the exit server (PermitTunnel / forwarding / NAT)", "راه‌اندازی تانل روی این سرور": "Starting the tunnel on this server", "انتظار برای برقراری تانل": "Waiting for the tunnel to come up", "تست خروجی اینترنت از مسیر تانل": "Testing internet access through the tunnel", "خطای داخلی": "Internal error", "رمز عبور یا نام کاربری اشتباه است (wrong password/user)": "Wrong password or username", "کاربر باید root باشد (برای ساخت کارت شبکه تانل)": "The user must be root (needed to create the tunnel network device)", "کلید SSH روی سرور مقصد نصب شد (رمز ذخیره نمی‌شود)": "SSH key installed on the exit server (the password is not stored)", "PermitTunnel + ip_forward + NAT روی سرور مقصد فعال شد": "PermitTunnel + ip_forward + NAT enabled on the exit server", "تانل برقرار است ولی تست اینترنت از مسیر تانل جواب نداد (سرور مقصد اینترنت دارد؟)": "The tunnel is up but the internet test through it got no answer (does the exit server have internet?)", "📋 لینک اشتراک (برای برنامه‌ها)": "📋 Subscription link (for apps)", "📋 متن ساده": "📋 Plain-text list", "📋 لینک SSH": "📋 SSH link", "📋 لینک SSH (base64)": "📋 SSH link (base64 login)", "🔗 باز کردن صفحه": "🔗 Open the page", "اگر برنامه‌ی تانل لینک را نپذیرفت، یکی از حالت‌های دیگر را امتحان کن. برنامه‌هایی که گواهی self-signed را رد می‌کنند به گواهی معتبر نیاز دارند، یا لینک اشتراک را روی HTTP ساده فعال کن (تنظیمات ← HTTPS).": "If a tunnel app does not accept the link, try one of the other formats. Apps that reject a self-signed certificate need a valid certificate, or enable the subscription link over plain HTTP (Settings → HTTPS).", "اجازه‌ی لینک اشتراک روی HTTP ساده (برای برنامه‌هایی که گواهی self-signed را نمی‌پذیرند)": "Allow the subscription link over plain HTTP (for apps that do not accept a self-signed certificate)", "⚠️ رمز اکانت داخل لینک است و روی HTTP ساده در مسیر قابل شنود است. فقط در صورت نیاز روشن کن؛ بقیه‌ی پنل همیشه HTTPS می‌ماند.": "⚠️ The account password is inside the link and can be sniffed on the way over plain HTTP. Turn it on only if you need it; the rest of the panel always stays HTTPS.", "🔒 TLS و دامنه": "🔒 TLS & Domain", "نوع اتصال": "Connection type", "فقط TLS": "TLS only", "🔒 SSH روی TLS": "🔒 SSH over TLS", "فعال‌سازی SSH روی TLS": "Enable SSH over TLS", "پورت(های) TLS اکانت‌های معمولی (با کاما جدا کن)": "TLS port(s) for normal accounts (comma-separated)", "پورت(های) TLS اکانت‌های تانل": "TLS port(s) for tunnel accounts", "💾 ذخیره‌ی پورت‌ها": "💾 Save ports", "📜 گواهی فعلی": "📜 Current certificate", "↩️ بازگشت به گواهی self-signed": "↩️ Back to a self-signed certificate", "🌍 دامنه و گواهی (یک‌کلیک)": "🌍 Domain and certificate (one click)", "منبع دامنه": "Domain source", "دامنه‌ی رایگان (خودکار)": "Free domain (automatic)", "دامنه‌ی خودم را دارم": "I have my own domain", "ایمیل (اختیاری؛ برای هشدار انقضا از Let's Encrypt)": "E-mail (optional; Let's Encrypt expiry warnings)", "سرویس دامنه‌ی رایگان": "Free-domain service", "sslip.io — بدون ثبت‌نام": "sslip.io — no sign-up", "nip.io — بدون ثبت‌نام": "nip.io — no sign-up", "DuckDNS — زیردامنه‌ی ثابت (حساب رایگان لازم است)": "DuckDNS — fixed sub-domain (free account needed)", "سرویس wildcard-DNS دیگر (خودت وارد کن)": "Another wildcard-DNS service (enter it yourself)", "نام زیردامنه در DuckDNS": "DuckDNS sub-domain name", "توکن DuckDNS": "DuckDNS token", "پسوند سرویس (مثلاً sslip.io)": "Service suffix (e.g. sslip.io)", "دامنه‌ی شما": "Your domain", "⚡ دریافت دامنه و گواهی": "⚡ Get domain and certificate", "⏳ در حال دریافت...": "⏳ Working...", "⬆️ آپلود گواهی دلخواه (PEM)": "⬆️ Upload your own certificate (PEM)", "دامنه‌ی این گواهی (برای لینک‌ها و SNI)": "Domain of this certificate (used in links and SNI)", "🔒 رفتن به تب TLS و دامنه": "🔒 Go to the TLS & Domain tab", "پنل روی همین پورت HTTPS است (آدرس http قدیمی خودکار به https می‌رود). گواهی و دامنه در تب «TLS و دامنه» مدیریت می‌شود (یک گواهی برای HTTPS پنل و SSH روی TLS)؛ گواهی پیش‌فرض self-signed است و مرورگر هشدار می‌دهد.": "The panel uses HTTPS on this same port (an old http address redirects to https automatically). The certificate and domain are managed in the “TLS & Domain” tab (one certificate for the panel's HTTPS and for SSH over TLS); the default certificate is self-signed and the browser shows a warning.", "خاموش": "Off", "🟢 فعال": "🟢 Active", "🔴 سرویس بالا نیست": "🔴 Service is not running", "دامنه را وارد کن": "Enter the domain", "به گواهی self-signed برگردیم؟ دامنه‌ی فعلی پاک می‌شود.": "Go back to a self-signed certificate? The current domain will be cleared.", "معمولی + TLS": "Normal + TLS", "فقط معمولی": "Normal only", "🔄 تمدید گواهی": "🔄 Renew certificate", "گواهی همین حالا از Let's Encrypt دوباره صادر شود؟ (تمدید خودکار هم هر روز بررسی می‌شود؛ این دکمه برای تمدید فوری است.)": "Re-issue the certificate from Let's Encrypt right now? (Automatic renewal is also checked every day; this button is for an immediate renewal.)", "حداکثر اتصال هم‌زمان از هر IP روی پورت‌های TLS (۰ = بدون محدودیت)": "Max simultaneous connections per IP on the TLS ports (0 = no limit)", "حالت آزمایشی Let's Encrypt (staging): برای امتحان کردن مراحل بدون مصرف سقف؛ گواهی آن معتبر نیست": "Let's Encrypt test mode (staging): to try the steps without using the rate limit; its certificate is not trusted", "📋 مشخصات TLS (ورود دستی)": "📋 TLS details (manual entry)", "نوع تانل": "Tunnel type", "WireGuard — سریع (UDP، پیشنهادی)": "WireGuard — fast (UDP, recommended)", "SSH — سازگار (TCP، کندتر)": "SSH — compatible (TCP, slower)", "⬆️ به‌روزرسانی سرور مقصد": "⬆️ Update exit server", "🛡️ آدرس‌های مجاز برای ورود به پنل": "🛡️ Addresses allowed to open the panel", "فقط این آدرس‌ها (یا محدوده‌ها مثل 203.0.113.0/24) به پنل می‌رسند؛ خالی یعنی همه. هر آدرس در یک خط یا جدا با ویرگول. آدرس فعلی خودت باید در لیست باشد. لینک‌های اشتراک کاربران همیشه باز می‌مانند.": "Only these addresses (or ranges such as 203.0.113.0/24) can reach the panel; empty means everybody. One address per line or separated by commas. Your own current address must be in the list. Users' subscription links always stay reachable.", "ذخیره‌ی آدرس‌های مجاز": "Save allowed addresses", "اگر قفل شدی، روی سرور بزن: ": "If you lock yourself out, run on the server: ", "اگر قفل شدی، روی سرور بزن:": "If you lock yourself out, run on the server:", "🎮 Game Profile (پینگ پایدار)": "🎮 Game Profile (stable ping)", "فعال‌سازی Game Profile": "Enable Game Profile", "تنظیمات OpenSSH (اختیاری)": "OpenSSH settings (optional)", "اعمال Compression no، UseDNS no و IPQoS lowdelay روی OpenSSH": "Apply Compression no, UseDNS no and IPQoS lowdelay to OpenSSH", "اعمال روی OpenSSH (sshd را reload می‌کند)": "Apply to OpenSSH (reloads sshd)", "Send buffer (بایت، ۰ = پیش‌فرض)": "Send buffer (bytes, 0 = default)", "فقط تنظیمات صف و ارسال همین سرور را برای تأخیر کمتر عوض می‌کند: fq به‌جای صف پیش‌فرض، BBR، tcp_notsent_lowat=16384 و tcp_slow_start_after_idle=0. مقدارهای قبلی ذخیره می‌شوند و با خاموش کردن دقیقاً برمی‌گردند. این تنظیمات جیتر مسیر اپراتور گوشی تا سرور را درست نمی‌کنند؛ برای تشخیص آن از «مانیتور شبکه» استفاده کن.": "Only changes this server's queue and sending settings to lower latency: fq instead of the default queue, BBR, tcp_notsent_lowat=16384 and tcp_slow_start_after_idle=0. The previous values are saved and restored exactly when you turn it off. These settings cannot fix jitter on the mobile operator path between the phone and the server; use the network monitor to tell the two apart.", "Compression no و UseDNS no در sshd فقط به‌صورت سراسری ممکن‌اند و روی همه‌ی پورت‌های SSH (پورت اصلی شما هم) اثر می‌گذارند. IPQoS lowdelay فقط روی پورت‌های SSH همین پنل اعمال می‌شود. اعمال، sshd را reload می‌کند (نشست‌های باز قطع نمی‌شوند). Dropbear به این تنظیمات ربطی ندارد.": "In sshd, Compression no and UseDNS no can only be global, so they also apply to every other SSH port (your main port included). IPQoS lowdelay is applied only to this panel's SSH ports. Applying reloads sshd (open sessions are not dropped). Dropbear is not affected by these settings.", "فقط رمزهای سبک chacha20-poly1305 و aes128-gcm (روی همه‌ی پورت‌های OpenSSH؛ کلاینت‌های قدیمی ممکن است وصل نشوند)": "Only the light ciphers chacha20-poly1305 and aes128-gcm (on all OpenSSH ports; old clients may fail to connect)", "🎮 Game (پورت جدا)": "🎮 Game (own port)", "Game DB 1 (اکانت‌های Game)": "Game DB 1 (Game accounts)", "🛰️ مانیتور شبکه": "🛰️ Network monitor", "فعال‌سازی پایش پینگ": "Enable ping monitoring", "هدف‌ها (حداکثر ۳، با ویرگول)": "Targets (up to 3, comma separated)", "میانگین RTT به میلی‌ثانیه (۱۲ ساعت گذشته)؛ هر خط یک هدف": "Mean RTT in milliseconds (last 12 hours); one line per target", "پکت‌لاس به درصد": "Packet loss in percent", "نشست‌های متصل (RTT از TCP همین سرور)": "Connected sessions (RTT from this server's TCP stack)", "پینگ از همین سرور به هدف‌ها (هر دقیقه ۱۰ بسته). این مسیر «سرور تا هدف» را می‌سنجد و مسیر گوشی تا سرور را نشان نمی‌دهد؛ برای آن جدول نشست‌ها در پایین (RTT از TCP همین سرور) را ببین. جیتر = میانگین اختلاف پاسخ‌های پشت‌سرهم.": "Ping from this server to the targets (10 packets per minute). This measures server-to-target, not the phone-to-server path; for that, see the sessions table below (RTT from this server's own TCP stack). Jitter = mean absolute difference between consecutive replies.", "تعداد IP همزمان": "Concurrent IPs", "UDP MTU: دیتاگرامی بزرگ‌تر از این مقدار، کل نشست UDPGW (همه‌ی جریان‌های UDP آن کلاینت) را قطع می‌کند و بازی وارد لابی نمی‌شود؛ ۱۵۰۰ پیشنهاد می‌شود چون بازی‌ها تا حدود ۱۴۷۲ بایت می‌فرستند.": "UDP MTU: a datagram larger than this resets the whole UDPGW session (every UDP flow of that client) and the game cannot enter the lobby; 1500 is recommended because games send up to about 1472 bytes.", "جریان‌های UDP خروجی (UDPGW، زنده)": "Outgoing UDP flows (UDPGW, live)", "وقتی بازی را باز می‌کنی اینجا می‌بینی بازی UDP می‌فرستد یا نه و سرور بازی جواب می‌دهد یا نه. اگر بازی پینگ نشان نمی‌دهد: «بدون جواب» یعنی بسته رفته ولی جوابی برنگشته؛ نبودن جریان یعنی بازی اصلاً UDP از UDPGW نمی‌فرستد (مثلاً UDPGW در کلاینت خاموش است یا بازی پینگ را با ICMP می‌سنجد که از SSH عبور نمی‌کند).": "When you open the game you can see here whether it sends UDP and whether the game server answers. If the game shows no ping: \"no reply\" means packets went out and nothing came back; no flows at all means the game sends no UDP through UDPGW (for example UDPGW is off in the client, or the game measures ping with ICMP, which cannot pass through SSH).", "ثبت ترافیک UDP (برای وقتی جدول بالا کار نمی‌کند)": "Record UDP traffic (for when the table above does not work)", "دکمه را بزن و در همین ۸ ثانیه در بازی وارد لابی یا مچ شو. برای هر مقصد می‌شمارد چند بسته رفت و چند بسته برگشت؛ فقط سرآیند بسته‌ها خوانده می‌شود، نه محتوا. DNS جدا شمرده می‌شود.": "Press the button and, during these 8 seconds, enter the lobby or a match in the game. For each destination it counts how many packets went out and how many came back; only packet headers are read, never the content. DNS is counted separately.", "ثبت ۸ ثانیه ترافیک UDP": "Record 8 s of UDP traffic", "🐚 Snell (پروتکل Surge)": "🐚 Snell (Surge protocol)", "یک پراکسی جدا از SSH با یک کلید مشترک (PSK) برای همه. حساب جدا، حجم و تاریخ انقضا برای هر کاربر ندارد. کلاینت لازم دارد: Surge، Shadowrocket، Stash یا Loon (Amnezia/HTTP Injector با آن کار نمی‌کنند). فایل snell-server بسته‌متن است و موقع نصب از سرور خود Surge دانلود می‌شود. به SSH و Dropbear دست نمی‌زند.": "A proxy separate from SSH with one shared key (PSK) for everyone: no per-user account, quota or expiry. Needs a client: Surge, Shadowrocket, Stash or Loon (Amnezia/HTTP Injector do not work with it). snell-server is closed source and is downloaded from Surge's own server at install time. It does not touch SSH or Dropbear.", "نصب Snell": "Install Snell", "کلید جدید (PSK)": "New key (PSK)", "فعال‌سازی": "Enable", "🐚 Snell (پورت و کلید جدا)": "🐚 Snell (own port and key)", "کلیدها (پورت + PSK)": "Keys (port + PSK)", "هر کلید یک پورت و یک PSK جدا دارد و فقط به یک اکانت داده می‌شود (Snell کاربر ندارد؛ حجم و زمان هر اکانت از همین کلید شمرده می‌شود). اول کلید بساز، بعد هنگام ساخت کاربر یکی از کلیدهای آزاد را انتخاب کن.": "Every key has its own port and PSK and is given to one account only (Snell has no users; each account's volume and time are counted from its key). Create keys first, then pick a free one when creating a user.", "ساخت کلید": "Create key", "نوع اکانت": "Account type", "کلید Snell (آزاد)": "Snell key (free)", "ویرایش اکانت Snell": "Edit Snell account", "کلید (پورت + PSK)": "Key (port + PSK)", "بدون انقضا": "No expiry", "دانلود فایل:": "Download file:", "همه (v1–v5 کنار هم)": "All (v1-v5 side by side)", "ویرایش اکانت AmneziaWG": "Edit AmneziaWG account", "کلید جدید برای دستگاه (کانفیگ باید دوباره وارد شود)": "New key for the device (the config must be imported again)", "🛡️ AmneziaWG 3.1 (VPN کامل روی UDP)": "🛡️ AmneziaWG 3.1 (full VPN over UDP)", "WireGuard با ترافیک مبهم‌شده. همهٔ ترافیک گوشی (UDP، پینگ بازی و ICMP) را می‌برد. هر اکانت یک کلید و یک آدرس خودش را دارد و حجم و تاریخ انقضایش شمرده می‌شود؛ هر کلید فقط برای یک دستگاه است (برای دستگاه دوم یک اکانت دیگر بساز). کلاینت باید AmneziaWG با پشتیبانی همین نسخه باشد (۳.۱ یا ۲.۰). نصب فقط با فشردن دکمه انجام می‌شود و به SSH، Dropbear و Snell دست نمی‌زند.": "WireGuard with obfuscated traffic. It carries all of the phone's traffic (UDP, game ping and ICMP). Every account has its own key and address, and its volume and expiry are counted; a key is for one device only (make another account for a second device). The client must be AmneziaWG with support for the same version (3.1 or 2.0). Installation only happens when you press the button and does not touch SSH, Dropbear or Snell.", "نصب AmneziaWG": "Install AmneziaWG"}, ENP=[["ویرایش: {0}", "Edit: {0}"], ["پورت‌های فعال sshd: {0} (پورت‌هایی که بیرون از پنل تعریف شده‌اند، مثل پورت اصلی شما، دست نمی‌خورند)", "Active sshd ports: {0} (ports defined outside the panel, such as your own main port, are never touched)"], ["دسترس‌پذیری ۲۴ ساعت: {0}٪ · میانگین تأخیر: {1} ms · {2} نمونه قطع", "24 h availability: {0}% · average latency: {1} ms · {2} samples down"], ["بازیابی انجام شد ({0} کاربر). پنل چند ثانیه دیگر ری‌استارت می‌شود؛ دوباره وارد شو.", "Restore finished ({0} users). The panel restarts in a few seconds; log in again."], ["ارسال نشد: {0}", "Not sent: {0}"], ["قالب «{0}» حذف شود؟", "Delete template “{0}”?"], ["{0} اکانت با پیشوند {1} ساخته شود؟", "Create {0} accounts with prefix {1}?"], ["تانل سالم است. IP خروجی: {0}", "The tunnel is healthy. Exit IP: {0}"], ["تانل حذف شد. اکانت‌های تبدیل‌شده به مستقیم: {0}", "Tunnel removed. Accounts converted to Direct: {0}"], ["اتصال به {0}:{1} با رمز و نصب کلید", "Connecting to {0}:{1} with the password and installing the key"], ["اتصال SSH برقرار نشد: {0}", "SSH connection failed: {0}"], ["ورود با کلید ناموفق: {0}", "Key login failed: {0}"], ["تداخل پورت روی این سرور رفع شد: {0}", "Port conflicts on this server were fixed: {0}"], ["تانل بالا نیامد: {0}", "The tunnel did not come up: {0}"], ["IP خروجی تانل: {0}", "Tunnel exit IP: {0}"]], HT={"tnNote": "The password is only used to install an SSH key and is not stored; after that the link uses the key.<br>⚠️ If you prefer not to type the server's password into the web page, run this in a terminal on this server:<br><code dir=\"ltr\">sshplus-tunnel-setup IP_SERVER [PORT] [USER]</code>", "biNote": "When creating an account the admin has two choices, <bdi dir=\"ltr\"><b>In</b></bdi> and <bdi dir=\"ltr\"><b>Out</b></bdi>: <bdi dir=\"ltr\"><b>In</b></bdi> is which server's IP the user connects to and <bdi dir=\"ltr\"><b>Out</b></bdi> is which server's IP the user reaches the internet with. All four combinations (<span dir=\"ltr\">1→1</span>, <span dir=\"ltr\">1→2</span>, <span dir=\"ltr\">2→1</span>, <span dir=\"ltr\">2→2</span>) are active and UDPGW (games/calls) works on all of them. No separate mode needs to be configured.", "how": "<bdi dir=\"ltr\"><b>In</b></bdi> is the server whose IP the user connects to and <bdi dir=\"ltr\"><b>Out</b></bdi> is the server whose IP is seen on the internet. “Server 1” is this server and “Server 2” is the tunnel server.<br>\n    1) When <bdi dir=\"ltr\"><b>Out</b></bdi> is “Server 2”, the traffic goes through the tunnel. This account works on the <b>SSH (OpenSSH)</b> ports and the <b>tunnel Dropbear</b> ports; the normal Dropbear ports are only for accounts whose <bdi dir=\"ltr\"><b>Out</b></bdi> is “Server 1”. Ports can be changed in the Settings tab.<br>\n    2) When <bdi dir=\"ltr\"><b>In</b></bdi> is “Server 2”, this server's ports are opened on server 2 and forwarded through the tunnel to this server. Port 22 and any port server 2 itself listens on are never touched, so admin access to both servers and to the panel always stays open. The firewall of server 2 must allow these ports and the real IP of the user is not visible on this server.<br>\n    3) If the tunnel goes down, every path that goes through it is <b>blocked</b> (instead of leaking out through the direct IP). It reconnects automatically.<br>\n    4) UDPGW (games/calls) works on all four combinations. When <bdi dir=\"ltr\"><b>Out</b></bdi> is “Server 2” it goes through the tunnel. The client keeps using <span dir=\"ltr\">127.0.0.1:7300</span>.<br>\n    5) The tunnel runs over SSH (TCP); for better speed keep BBR on for both servers.", "tgNote": "First create a bot in Telegram with @BotFather and paste the token here; then send <span dir=\"ltr\">/start</span> to the bot and press “Find Chat ID”. If Telegram cannot be reached from this server, the panel automatically sends through the tunnel.", "tgCmd": "Bot commands (only from the configured Chat ID): <span dir=\"ltr\">/status /users /online /backup</span>", "tlsNote": "SSH is wrapped inside a TLS connection, for apps or networks that want TLS/SNI.<br>• A “Normal only” account cannot log in on a TLS port, and a “TLS only” account cannot log in on the plain Dropbear ports.<br>• A “TLS only” account is also refused on the OpenSSH ports (such as 22); “Normal only” and “Both” accounts can log in there.<br>• Tunnel accounts have their own TLS port (they exit through the tunnel).<br>• The <span dir=\"ltr\">ssh://</span> link format for TLS is not standardised; if your app does not accept it, enter the address, port and SNI by hand.", "tlsShared": "This same certificate and domain are also used for the panel's own HTTPS; nothing else needs to be set up elsewhere."};
 const FAre=/[؀-ۿ]/, nrm=s=>String(s).replace(/\s+/g," ").trim(), ATTRS=["placeholder","title","aria-label"];
 const PATRE=ENP.map(p=>new RegExp("^"+nrm(p[0]).split(/(\{\d+\})/).map(x=>/^\{\d+\}$/.test(x)?"(.+?)":x.replace(/[.*+?^$()|[\]\\]/g,"\\$&")).join("")+"$","s"));
 function tr(s){
@@ -4515,7 +5022,7 @@ function setLang(l,init){
   if(l==="en"){trTree(document.body); MO.observe(document.body,MOopt)} else revert();
   document.querySelectorAll(".langBtn").forEach(b=>b.textContent=l==="en"?"FA":"EN");
   if(!init&&tok&&$("lBox").classList.contains("hid")){
-    load(1); if(!$("secT").classList.contains("hid")) loadTun(); if(!$("secL").classList.contains("hid")) loadTls(true); if(!$("secH").classList.contains("hid")){loadHist();loadNet();loadUdp()} if(!$("secN").classList.contains("hid")) loadSnell(); if(!$("secS").classList.contains("hid")){loadCert();loadTg()}
+    load(1); if(!$("secT").classList.contains("hid")) loadTun(); if(!$("secL").classList.contains("hid")) loadTls(true); if(!$("secH").classList.contains("hid")){loadHist();loadNet();loadUdp()} if(!$("secN").classList.contains("hid")) loadSnell(); if(!$("secW").classList.contains("hid")) loadAwg(); if(!$("secS").classList.contains("hid")){loadCert();loadTg()}
   }
 }
 function toggleLang(){setLang(LANG==="en"?"fa":"en")}
@@ -4526,12 +5033,13 @@ function lsSet(k,v){try{localStorage.setItem(k,v)}catch(e){}}
 function lsDel(k){try{localStorage.removeItem(k)}catch(e){}}
 let stLast={}, tok=lsGet("tok")||"", ul=[], pCfg={ssh:22,ssh2:0,db:[]}, bv={}, bbrOn=false, lastSig="", tlsB={}, tlsS={};
 function swTab(t){
-  const T={u:"secU",t:"secT",l:"secL",h:"secH",n:"secN",s:"secS"}, B={u:"bTabU",t:"bTabT",l:"bTabL",h:"bTabH",n:"bTabN",s:"bTabS"};
+  const T={u:"secU",t:"secT",l:"secL",h:"secH",n:"secN",w:"secW",s:"secS"}, B={u:"bTabU",t:"bTabT",l:"bTabL",h:"bTabH",n:"bTabN",w:"bTabW",s:"bTabS"};
   Object.keys(T).forEach(k=>{$(T[k]).classList.toggle("hid",k!==t); $(B[k]).classList.toggle("act",k===t)});
   if(t==="t") loadTun();
   if(t==="l") loadTls(true);
   if(t==="h"){loadHist();loadNet();loadUdp()}
   if(t==="n") loadSnell();
+  if(t==="w") loadAwg();
   if(t==="s"){loadCert();loadTg()}
 }
 function srvName(v){return v==="B"?"S2":"S1"}
@@ -4687,6 +5195,9 @@ function editU(u){
 async function saveUser(edit){
   const b=edit?{edit:1,u:$("eu").value,pw:$("epw").value,pt:$("ept").value,en:$("een").value,tm:$("eex").value==="B"?"tunnel":"direct",cx:$("ecx").value,q:$("eq").value,l:$("el").value,d:$("ed").value,rst:$("erst").checked}
               :{edit:0,u:$("nu").value,pw:$("npw").value,pt:$("npt").value,en:$("nen").value,tm:$("nex").value==="B"?"tunnel":"direct",cx:$("ncx").value,q:$("nq").value,l:$("nl").value,d:$("nd").value};
+  if(!edit&&$("ntype").value==="awg"){
+    const r=await api("/api/awg/peer","POST",{u:b.u,q:b.q,d:b.d});
+    if(r.ok){$("nu").value="";load(0);loadAwg();alert(L("اکانت AmneziaWG ساخته شد؛ کانفیگش را از تب AmneziaWG دانلود کن.","AmneziaWG account created; download its config in the AmneziaWG tab."))} else alert(r.msg||"Error"); return}
   if(!edit&&$("ntype").value==="snell"){
     const r=await api("/api/snell/acct","POST",{u:b.u,q:b.q,l:b.l,d:b.d,key:$("nkey").value});
     if(r.ok){$("nu").value="";load(0);loadSnell();alert(L("اکانت Snell ساخته شد؛ خط اتصال در تب Snell است.","Snell account created; its client line is in the Snell tab."))} else alert(r.msg||"Error"); return}
@@ -4874,10 +5385,10 @@ async function snellDl(u){
 async function snellDel(u){ if(!confirm(L("حذف اکانت Snell ","Delete Snell account ")+u+"؟")) return; await api("/api/snell/acct/del","POST",{u}); loadSnell() }
 const NSSH_IDS=["npw","nen","nex","ncx","npt"];
 function ntypeSw(){
-  const sn=$("ntype").value==="snell";
+  const t=$("ntype").value, sn=t==="snell", aw=t==="awg", other=sn||aw;
   $("nkeyBox").classList.toggle("hid",!sn);
-  NSSH_IDS.forEach(i=>{const b=$(i).closest("div"); if(b) b.classList.toggle("hid",sn)});
-  $("nHint").style.display=$("nCx").style.display=sn?"none":"";
+  NSSH_IDS.forEach(i=>{const b=$(i).closest("div"); if(b) b.classList.toggle("hid",other)});
+  $("nHint").style.display=$("nCx").style.display=other?"none":"";
   if(sn) loadSnellKeys()
 }
 async function loadSnellKeys(){
@@ -4886,7 +5397,8 @@ async function loadSnellKeys(){
   $("nkey").innerHTML=free.length?free.map(k=>`<option value="${esc(k.id)}">${esc(k.id)} · ${k.port} · v${esc(k.ver)}${k.obfs!=="off"?" · "+esc(k.obfs):""}</option>`).join(""):`<option value="">${esc(L("کلید آزاد نیست: در تب Snell بساز","no free key: create one in the Snell tab"))}</option>`;
   if(cur&&free.some(k=>k.id===cur)) $("nkey").value=cur
 }
-function skVerSw(){const v6=$("skVer").value==="6"; if(v6) $("skObfs").value="off"; $("skObfs").disabled=v6; $("skMode").classList.toggle("hid",!v6); if(!v6) $("skMode").value="default"}
+function skVerSw(){const v=$("skVer").value, v6=v==="6"; if(v6) $("skObfs").value="off"; $("skObfs").disabled=v6; $("skMode").classList.toggle("hid",!v6); if(!v6) $("skMode").value="default";
+  $("skWarn").innerText=(+v>=4&&!v6&&$("skObfs").value==="tls")?L("⛔ obfs tls با Snell v4/v5 کار نمی‌کند (آزمون واقعی با کلاینت مرجع: tls ناموفق، http و بدون obfs موفق). obfs را خاموش یا http بگذار، یا برای tls از v3 استفاده کن.","⛔ obfs tls does not work with Snell v4/v5 (field test with the reference client: tls failed, http and off worked). Use obfs off or http, or v3 for tls."):""}
 async function snellKeyAdd(){
   const n=Math.min(Math.max(parseInt($("skCount").value)||1,1),20); let err="";
   for(let i=0;i<n;i++){
@@ -4900,6 +5412,69 @@ async function snellRegen(){
   if(!confirm(L("کلید جدید ساخته می‌شود و همه‌ی کلاینت‌ها باید آن را عوض کنند. ادامه؟","A new key is generated; every client must change it. Continue?"))) return;
   const r=await api("/api/snell/regen","POST",{}); if(!r.ok) alert(r.msg||"Error"); loadSnell()
 }
+// ---- AmneziaWG
+let awgPoll=null;
+async function loadAwg(){
+  const d=await api("/api/awg"); if(!d||d.err) return; const j=d.job||{};
+  const st=[(d.installed?"✅ ":"▫️ ")+L("نصب: ","Installed: ")+(d.installed?(d.module?"kernel module":(d.userspace?"amneziawg-go":L("بدون ماژول","no module")))+(d.ver?" · "+d.ver:""):L("نشده","no")),
+    (d.up?"✅ ":"▫️ ")+L("سرویس: ","Service: ")+(d.up?L("روشن (UDP ","running (UDP ")+d.port+")":L("خاموش","off")),
+    (d.ok31?"✅ ":"⚠️ ")+L("هستهٔ لینوکس: ","Linux kernel: ")+d.kernel+(d.ok31?"":L(" — پروفایل ۳.۱ به هستهٔ ۶.۷ یا بالاتر نیاز دارد","  — the 3.1 profile needs kernel 6.7+"))];
+  if(d.on&&d.fw==="ufw") st.push(L("ufw: پورت UDP باز شد. فایروال هاست را هم باید خودت باز کنی.","ufw: the UDP port was opened. Open it in your provider's firewall too."));
+  $("awgStatus").innerHTML=st.map(x=>`<div>${esc(x)}</div>`).join("");
+  $("awgJob").innerHTML=(j.steps||[]).map(x=>`<div>${x.ok?"✅":"❌"} ${esc(x.t)}${x.ok?"":"<br><span style='color:var(--wn)'>"+esc(x.x||"")+"</span>"}</div>`).join("");
+  $("awgInst").disabled=!!j.run; $("awgInst").innerText=j.run?L("در حال نصب…","Installing…"):(d.installed?L("نصب دوباره","Reinstall"):L("نصب AmneziaWG","Install AmneziaWG"));
+  $("awgTog").innerText=d.on?L("خاموش کردن","Turn off"):L("فعال‌سازی","Enable");
+  if(document.activeElement!==$("awgPort")) $("awgPort").value=d.port||"";
+  if(!d.on) $("awgProf").value=d.profile; $("awgProf").disabled=!!d.on;
+  const p=d.params; $("awgParams").innerHTML=p?"Profile "+esc(d.profile)+" · Jc="+p.jc+" Jmin="+p.jmin+" Jmax="+p.jmax+" S1-4="+[p.s1,p.s2,p.s3,p.s4].join("/")+" H1-4="+[p.h1,p.h2,p.h3,p.h4].map(esc).join("/")+(p.hpk_fp?" · key fp "+esc(p.hpk_fp):"")+(p.cpa?" · pad "+esc(p.cpa):"")+` · MTU ${d.mtu} <a href="#" onclick="awgRegen();return false">${esc(L("پارامترهای جدید","new parameters"))}</a>`:"";
+  window._awgPeers=d.peers||[];
+  $("awgPeers").innerHTML=(d.peers||[]).length?`<table style="width:100%;font-size:.76rem;border-collapse:collapse"><tr style="color:var(--mu)"><td>${esc(L("نام","Name"))}</td><td>${esc(L("مصرف","Used"))}</td><td>${esc(L("انقضا","Expiry"))}</td><td>${esc(L("اتصال","Link"))}</td><td></td></tr>`
+    +d.peers.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}<br><span style="color:var(--mu)">${esc(a.ip)}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.hs==null?esc(L("بدون هندشیک","no handshake")):esc(a.hs+" s")}${a.ep?"<br><span style='color:var(--mu)'>"+esc(a.ep)+"</span>":""}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="awgCap(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت وصل شو","Listens for 10 s; connect in the client meanwhile"))}">🔍</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="awgDl(this.dataset.u)">⬇</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="awgEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="awgDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>":"";
+  if(j.run&&!awgPoll) awgPoll=setInterval(loadAwg,3000);
+  if(!j.run&&awgPoll){clearInterval(awgPoll); awgPoll=null}
+}
+async function awgInstall(){
+  if(!confirm(L("AmneziaWG از PPA رسمی Amnezia نصب می‌شود (ماژول کرنل با DKMS ساخته می‌شود؛ چند دقیقه طول می‌کشد). SSH، Dropbear و Snell تغییری نمی‌کنند. ادامه؟","AmneziaWG will be installed from the official Amnezia PPA (the kernel module is built with DKMS; takes a few minutes). SSH, Dropbear and Snell are not changed. Continue?"))) return;
+  await api("/api/awg/install","POST",{}); loadAwg()
+}
+async function awgToggle(){
+  const d=await api("/api/awg"), r=await api("/api/awg","POST",{on:!d.on,port:$("awgPort").value,profile:$("awgProf").value});
+  if(!r.ok) alert(r.msg||"Error"); else if(r.regenerated&&(d.peers||[]).length) alert(L("پارامترها عوض شد: کانفیگ همهٔ اکانت‌ها را دوباره دانلود و وارد کن.","Parameters changed: download and import every account's config again."));
+  loadAwg()
+}
+async function awgRegen(){
+  if(!confirm(L("پارامترها و کلید سرور جدید ساخته می‌شود و کانفیگ همهٔ اکانت‌ها باید دوباره وارد شود. ادامه؟","New parameters will be generated; every account must import its config again. Continue?"))) return;
+  const r=await api("/api/awg/regen","POST",{}); if(!r.ok) alert(r.msg||"Error"); loadAwg()
+}
+async function awgDl(u){
+  const fmt=$("awgFmt").value, r=await fetch("/api/awg/file?u="+encodeURIComponent(u)+"&fmt="+fmt,{headers:{"Authorization":"Bearer "+tok}});
+  if(!r.ok){alert("Error");return}
+  const nm=((r.headers.get("Content-Disposition")||"").match(/filename="([^"]+)"/)||[])[1]||("ck-"+u+".conf");
+  const bl=await r.blob(), a=document.createElement("a"); a.href=URL.createObjectURL(bl); a.download=nm; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+}
+async function awgCap(u){
+  const e=$("awgCapOut"); e.style.display="block"; e.innerText=L("۱۰ ثانیه گوش می‌دهم… الان در کلاینت وصل شو.","Listening for 10 s… connect in the client now.");
+  const r=await api("/api/awg/capture","POST",{u,secs:10}); if(!r.ok){e.innerText=r.msg||"Error";return}
+  const V={ok:L("هندشیک موفق است: کلاینت وصل است.","Handshake is fresh: the client is connected."),
+    none:L("هیچ بستهٔ UDP به این پورت نرسید: آدرس، پورت یا فایروال (هاست و سرور) را بررسی کن.","No UDP packet reached the port: check the address, the port and the firewalls (provider and server)."),
+    params:L("بسته می‌رسد ولی endpoint هم‌تای کلاینت هیچ‌وقت عوض نشد: S1–S4، H1–H4 یا کلید HeaderProtectionKey کلاینت با سرور فرق دارد. کانفیگ را دوباره از همین‌جا دانلود و وارد کن.","Packets arrive but the peer's endpoint never changed: S1-S4, H1-H4 or the HeaderProtectionKey differ between client and server. Download the config again and re-import it."),
+    handshake:L("endpoint عوض شد ولی هندشیک کامل نشد: معمولاً I1/مبهم‌سازی نمی‌خواند یا کلید این اکانت نیست. کانفیگ تازه وارد کن.","The endpoint changed but no handshake completed: usually I1/obfuscation does not match, or the key is not this account's. Import a fresh config."),
+    over:L("این اکانت حجم یا تاریخش تمام شده؛ از اینترفیس برداشته شده است.","This account is over its volume or date; its peer is removed from the interface.")}[r.verdict];
+  e.innerText=V+"\n"+L("(تفسیر، نه اثبات؛ قاعده‌ها از مستند نصب‌کنندهٔ AmneziaWG)","(an interpretation, not proof; rules from the AmneziaWG installer documentation)")+"\n"+(r.rows||[]).map(x=>`${x.ip}  → ${x.in} pk / ${x.bin} B   ← ${x.out} pk / ${x.bout} B`).join("\n")+`\nrx ${r.rx} B · tx ${r.tx} B · endpoint ${r.ep||"-"} · handshake ${r.hs==null?"-":r.hs+" s ago"}`
+}
+function awgEdit(u){
+  const a=(window._awgPeers||[]).find(x=>x.u===u); if(!a) return;
+  $("awEu").value=u; $("awETit").innerText=L("ویرایش اکانت AmneziaWG: ","Edit AmneziaWG account: ")+u;
+  $("awEq").value=a.q; $("awEd").value=""; $("awEnever").checked=false; $("awErst").checked=false; $("awEkey").checked=false;
+  $("awEexp").innerText=L("انقضای فعلی: ","Current expiry: ")+a.exp+(a.exp!=="Never"?" ("+a.dl+L(" روز مانده"," days left")+")":"");
+  $("awEdit").classList.remove("hid")
+}
+async function awgSave(){
+  const b={edit:1,u:$("awEu").value,q:$("awEq").value,d:$("awEd").value||"0",rst:$("awErst").checked,never:$("awEnever").checked,newkey:$("awEkey").checked};
+  const r=await api("/api/awg/peer","POST",b); if(!r.ok){alert(r.msg||"Error");return}
+  $("awEdit").classList.add("hid"); loadAwg()
+}
+async function awgDel(u){ if(!confirm(L("حذف اکانت AmneziaWG ","Delete AmneziaWG account ")+u+"؟")) return; await api("/api/awg/peer/del","POST",{u}); $("awgCapOut").style.display="none"; loadAwg() }
 async function loadAllow(){const d=await api("/api/allow"); $("alwList").value=(d.list||[]).join("\n"); $("alwMe").innerText=L("آدرس فعلی تو: ","Your current address: ")+(d.me||"")}
 async function saveAllow(){
   const r=await api("/api/allow","POST",{list:$("alwList").value});
@@ -5191,6 +5766,10 @@ fi
 # Snell (opt-in from the panel) stays on after an update
 if python3 -c 'import json,sys;sys.exit(0 if json.load(open("/etc/SSHPlus/snell.json")).get("on") else 1)' 2>/dev/null; then
   systemctl enable sshplus-snell >/dev/null 2>&1; systemctl restart sshplus-snell
+fi
+# AmneziaWG (opt-in from the panel) stays on after an update
+if python3 -c 'import json,sys;sys.exit(0 if json.load(open("/etc/SSHPlus/awg.json")).get("on") else 1)' 2>/dev/null; then
+  systemctl enable sshplus-awg >/dev/null 2>&1; systemctl restart sshplus-awg
 fi
 # SSH over TLS stays on after an update if it was switched on from the panel
 if python3 -c 'import json,sys;sys.exit(0 if json.load(open("/etc/SSHPlus/tls.json")).get("on") else 1)' 2>/dev/null; then

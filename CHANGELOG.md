@@ -1,5 +1,31 @@
 # Changelog
 
+## v1.9.19 — AmneziaWG 3.1 tab (accounts with volume and expiry)
+### Added
+- **AmneziaWG tab** next to Snell (details in `docs/AMNEZIAWG.md`): one-click install from `ppa:amnezia/ppa`, enable on a random UDP port, **profile 3.1** (header protection key, `H1`-`H4` = 1-4, `S3`/`S4` from 12, `ContentPaddingAddition 32-128`) or **2.0** (random non-overlapping `H` ranges) for older clients; the 3.1 profile is refused on kernels older than 6.7.
+- **Accounts** (the new-user form has the type *AmneziaWG*): one WireGuard peer each with its own key and address; volume (GB), days, "no expiry", reset usage, new key; counted from `awg show awg0 dump` every 10 s; an account over its volume or date is removed from the interface and the config file and comes back after a renewal. 1 key = 1 device.
+- Downloads (`.conf`, plain details, JSON), edit dialog, delete, and a **🔍 connection test** that reads the peer's state during 10 s and names the likely cause (nothing arrived / S-H-key mismatch / no handshake / over limit).
+- AmneziaWG state is in the encrypted backup; Snell keys cannot take the AmneziaWG UDP port (Snell v5 listens on UDP too) and the other way round.
+### Security of the interface
+- VPN clients cannot reach each other and cannot open new connections to the server itself (panel, SSH): only the internet through it.
+### Not verified
+- No real AmneziaWG module or `amneziawg-go` was run (building third-party code was not possible in the build sandbox); key names and formats were checked in the official `amneziawg-tools` source, the 3.1 profile values come from a third-party installer's documentation. Client apps must support the chosen profile.
+
+## v1.9.18 — documentation: tls on v4/v5 closed as a server limitation
+- Tested the idea that Surge's v5 server needs an `obfs-host` line for tls: the server starts with it, nothing changes, the reference client still cannot connect. `docs/SNELL-PROTOCOL.md` now lists the field results of every obfs/version combination; the panel keeps refusing v4/v5 + tls (use http, off, or v3 for tls).
+
+## v1.9.17 — obfs tls is refused for Snell v4/v5
+### Field result (Clash Verge Rev / mihomo, against Surge's official servers)
+- v3 + tls: works. v5 + **http**: works. v4 + **tls** and v5 + **tls**: fail (no connection) even with the reference client; v4/v5 with obfs off work. So tls obfuscation does not work with Surge's v4/v5 servers in practice (empirical; I did not find it documented, and the Surge notes could not be read here).
+### Changed
+- Creating a v4 or v5 key with **obfs tls is refused** (API and form, with the reason); http and off are accepted, v3 keeps tls. The key form shows the warning as soon as v4/v5 + tls is chosen. Keys created earlier (e.g. test2: v5 + tls) are not touched, they keep failing until recreated with http or off.
+
+## v1.9.16 — field result with the reference client, obfs warning
+### Field result (Clash Verge Rev / mihomo, the reference client)
+- Accounts test1 (v3 tls), test4 (v5 off), test5 (v4 off) and the others connected through the panel's keys and files; only test2 (**v5 + obfs tls**) did not. So the panel, the keys, the PSKs and Surge's v4.1.1 / v5.0.1 servers work, **CK Client's v4/v5 path is the one that stalls** (it did so with obfs off too, against the same servers), and v4/v5 with obfs tls fails even in mihomo (one data point: cause unknown, server or client).
+### Added
+- Key form: a warning when a v4/v5 key is created with obfs on (see above). v3 with obfs is the verified combination; v4/v5 should use obfs off for now.
+
 ## v1.9.15 — Snell v6 (official server 6.0.0)
 ### Added
 - **Snell v6 is installable**: default release `v6.0.0` (official download `dl.nssurge.com/snell/snell-server-v6.0.0-linux-{amd64,aarch64,i386}`; i386 is not wired in the panel's CPU map), included in "install all versions". A key of version 6 can carry the server `mode`: `default` or `unshaped` (`unsafe-raw`, which sends plaintext, is not offered); it is written to the server config (`mode = ...`, only when not default), to the Clash YAML (`mode:`), JSON and the details file, and shown in the key list. v6 keys stay without obfs; for v6 the old `ipv6 = false` line is left out of the config (not verified whether v6 still reads it).
