@@ -437,10 +437,10 @@ def snell_state(host=""):
   c=snell_cfg(); h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else ""
   with SNELLL: job=json.loads(json.dumps(SNELLS))
   tbl=snell_ips_by_port(); up=cmd(["systemctl","is-active","sshplus-snell"])[0]==0
-  return {"installed":os.path.exists(SNELL_BIN),"on":c["on"],"up":up,"port":c["port"],"obfs":c["obfs"],"ver":c["ver"],"psk":c["psk"],"fw":fw_kind(),"job":job,"bins":{v:snell_exact_bin(v) for v in SNELL_VERS},
+  return {"fp":snell_psk_fp(c["psk"]),"installed":os.path.exists(SNELL_BIN),"on":c["on"],"up":up,"port":c["port"],"obfs":c["obfs"],"ver":c["ver"],"psk":c["psk"],"fw":fw_kind(),"job":job,"bins":{v:snell_exact_bin(v) for v in SNELL_VERS},
           "line":snell_client_line(c,h or pub_ip()[0] or "SERVER_IP") if c["psk"] else "",
           "accts":[snell_acct_row(a,h or pub_ip()[0] or "SERVER_IP",tbl) for a in snell_accts()],
-          "keys":[{"id":k["id"],"port":k["port"],"obfs":k["obfs"],"ver":k["ver"],"exact":snell_exact_bin(k["ver"]),"acct":next((a["name"] for a in snell_accts() if a["key"]==k["id"]),"")} for k in snell_keys()],"kill_ok":SNELL_LIM["kill_ok"]}
+          "keys":[{"id":k["id"],"port":k["port"],"obfs":k["obfs"],"ver":k["ver"],"fp":snell_psk_fp(k["psk"]),"exact":snell_exact_bin(k["ver"]),"acct":next((a["name"] for a in snell_accts() if a["key"]==k["id"]),"")} for k in snell_keys()],"kill_ok":SNELL_LIM["kill_ok"]}
 
 SNELL_ALL=(("5","v5.0.1"),("4","v4.1.1"),("3","v3.0.1"))      # "install all": v5 (default server), v4, and open-snell for v1-v3 side by side (v6 needs a typed release, so it is not in here)
 
@@ -715,7 +715,7 @@ def snell_acct_row(a,host,table=None):
   ips=(snell_ips_by_port() if table is None else table).get(a["port"],[])
   left=max(0,a["exp"]-int(time.time()//86400)) if a["exp"] else 0
   return {"u":a["name"],"port":a["port"],"q":a["q"],"ugb":fmt_traffic(a["used"]),"exp":(datetime(1970,1,1)+timedelta(days=a["exp"])).strftime("%Y-%m-%d") if a["exp"] else "Never",
-          "dl":left,"lim":a["lim"],"ips":ips,"over":snell_acct_over(a),"key":a["key"],"line":snell_client_line(dict(snell_cfg(),port=a["port"],psk=a["psk"],obfs=a["obfs"],ver=a["ver"]),host).replace("CK-Snell","CK-"+a["name"],1)}
+          "dl":left,"lim":a["lim"],"ips":ips,"over":snell_acct_over(a),"key":a["key"],"fp":snell_psk_fp(a["psk"]),"line":snell_client_line(dict(snell_cfg(),port=a["port"],psk=a["psk"],obfs=a["obfs"],ver=a["ver"]),host).replace("CK-Snell","CK-"+a["name"],1)}
 
 SNELL_OBFS_HOST="www.apple.com"
 SNELL_FORMATS={"clash":("yaml","Clash / Mihomo"),"stash":("yaml","Stash"),"surge":("conf","Surge / Shadowrocket"),"loon":("conf","Loon"),"line":("txt","Surge line"),"text":("txt","Plain details"),"json":("json","JSON")}
@@ -724,6 +724,11 @@ def snell_view(a,host,ver=None):
   # one account as the values every format is built from; ver = protocol version the client file should speak (3, 4 or 5)
   h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else "SERVER_IP"
   return {"name":a["name"],"label":"CK-"+a["name"],"host":h,"port":a["port"],"psk":a["psk"],"ver":ver if ver in SNELL_VERS else a["ver"],"obfs":a["obfs"]}
+
+def snell_psk_fp(psk):
+  # first 8 hex digits of sha256(psk): lets the admin compare a client's PSK with the server's without showing either one
+  # (same formula as the CK Client log line: printf %s "$PSK" | sha256sum | cut -c1-8)
+  return hashlib.sha256(str(psk).encode()).hexdigest()[:8] if psk else ""
 
 SNELL_V6_MIN_PSK=12                                                  # mihomo (snell v6): the PSK must be 12..255 bytes
 
@@ -851,7 +856,7 @@ def snell_capture_api(d):
   c,r=snell_capture(port,d.get("secs",10))
   if c==200 and a:
     top=max([x["c2s"] for x in r.get("rows",[])]+[0]); g=snell_client_generation(top,snell_obfs_for(a["ver"],a["obfs"]))
-    r["client_gen"]=g; r["key_gen"]=snell_ver_class(a["ver"]); r["gen_mismatch"]=bool(g and g!=r["key_gen"])
+    r["fp"]=snell_psk_fp(a["psk"]); r["client_gen"]=g; r["key_gen"]=snell_ver_class(a["ver"]); r["gen_mismatch"]=bool(g and g!=r["key_gen"])
     r["log"]=snell_server_log(a["name"])
     if snell_psk_mismatch(r["log"]): r["verdict"]="psk"                                  # open-snell logs "message authentication failed" when the PSK (or the obfs) is wrong
   return c,r

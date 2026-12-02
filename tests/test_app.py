@@ -1196,6 +1196,13 @@ class SnellAccounts(unittest.TestCase):
             self.assertFalse(app.snell_capture_api({"u": "ali"})[1]["gen_mismatch"])
         finally: app.snell_capture, app.snell_server_log = keep
 
+    def test_psk_fingerprint_matches_the_client_formula(self):
+        # same as the CK Client log hint: printf %s "$PSK" | sha256sum | cut -c1-8
+        self.assertEqual(app.snell_psk_fp("0123456789abcdef0123456789abcdef"), "3eb1bd43"); self.assertEqual(app.snell_psk_fp(""), "")
+        app.snell_key_add({}); app.snell_acct_save({"u": "ali", "key": "k1"}); a = app.snell_accts()[0]
+        self.assertEqual(app.snell_acct_row(a, "h")["fp"], app.snell_psk_fp(a["psk"]))
+        st = app.snell_state("h"); self.assertEqual(st["keys"][0]["fp"], app.snell_psk_fp(a["psk"])); self.assertIn("fp", st)
+
     def test_over_quota_or_expired(self):
         a = {"name": "x", "port": 21001, "psk": "a" * 32, "q": 1.0, "exp": 0, "lim": 1, "used": 0}
         self.assertFalse(app.snell_acct_over(a)); a["used"] = 1073741824; self.assertTrue(app.snell_acct_over(a))
