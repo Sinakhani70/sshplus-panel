@@ -397,6 +397,37 @@ def tun_table_ok():
   rc,o,_=cmd(["ip","route","show","table",str(TUN_TABLE)]); return rc==0 and bool(o.strip())
 def tun_user_ensure():
   if cmd(["id","-u",TUN_USER])[0]!=0: cmd(["useradd","-r","-M","-s","/usr/sbin/nologin",TUN_USER])
+TUN_NEED_IN_MSG="Entry via the second server needs the tunnel (open the Tunnel tab first)"
+REV_LOCK=threading.Lock()
+def en_norm(v): return "B" if str(v).upper()=="B" else "A"
+def en_check(d,cur):
+  # In = A (this server) / B (the exit server forwards the port through the tunnel); returns (value, error response or None)
+  v=en_norm(d["en"]) if "en" in d else cur
+  if v=="B" and not tun_conf_ok(): return v,(400,{"ok":0,"msg":TUN_NEED_IN_MSG})
+  return v,None
+def in_ep(en,port,host,udp=False):
+  # address a client of an In=B account connects to: the exit server and the port it forwards to this server
+  if en!="B": return host,port
+  t=tconf(); th=t.get("TUN_HOST","")
+  if not th: return host,port
+  mp={}
+  for x in t.get("REV_MAP","").split(","):
+    a,_,b=x.partition(":")
+    if a.isdigit() and b.isdigit(): mp[int(a)]=int(b)
+  return th,(port if udp else mp.get(port,port))
+def in_skipped(en,port):
+  # True when the exit server could not take this port over (something there already listens on it): the account cannot be entered through server 2
+  if en!="B": return False
+  return str(port) in tconf().get("REV_SKIPPED","").split(",")
+
+def rev_resync():
+  # the exit server forwards the ports of In=B accounts: re-apply in the background (it is an ssh round trip)
+  def run():
+    with REV_LOCK:
+      try:
+        if tconf().get("TUN_HOST") and not TS["run"]: tunnel_route_apply("both")
+      except Exception: pass
+  threading.Thread(target=run,daemon=True).start()
 TUN_NEED_MSG="The tunnel is not set up: open the Tunnel tab first (an account that leaves through server 2 needs it)"
 
 # ---------- Snell: Surge's proxy protocol (one shared PSK), opt-in. snell-server is closed source and may not be redistributed:
@@ -587,7 +618,7 @@ def snell_accts():
     psk=dec(a.get("psk",""))
     if not SNELL_PSK_RE.match(psk) or not to_port(a.get("port")): continue
     out.append({"name":a["name"],"port":to_port(a["port"]),"psk":psk,"q":max(0.0,float(a.get("q",0) or 0)),"exp":int(a.get("exp",0) or 0),
-                "lim":max(1,int(a.get("lim",1) or 1)),"used":int(a.get("used",0) or 0),"key":str(a.get("key","")),"tm":tm_norm(a.get("tm")),
+                "lim":max(1,int(a.get("lim",1) or 1)),"used":int(a.get("used",0) or 0),"key":str(a.get("key","")),"tm":tm_norm(a.get("tm")),"en":en_norm(a.get("en")),
                 "obfs":a.get("obfs") if a.get("obfs") in SNELL_OBFS else snell_cfg()["obfs"],"ver":a.get("ver") if a.get("ver") in SNELL_VERS else snell_cfg()["ver"],"mode":a.get("mode") if a.get("mode") in SNELL_MODES else "default"})
   return out
 
@@ -637,7 +668,7 @@ def _snell_key_del_impl(d):
   keys.remove(k); snell_keys_save(keys); snell_fw(k["port"],False); return 200,{"ok":1}
 
 def snell_accts_save(accts):
-  d=rjson(SNELLF,{}); d["accts"]=[{"name":a["name"],"port":a["port"],"psk":enc(a["psk"]),"q":a["q"],"exp":a["exp"],"lim":a["lim"],"used":a["used"],"key":a.get("key",""),"obfs":a["obfs"],"ver":a["ver"],"mode":a.get("mode","default"),"tm":a.get("tm","direct")} for a in accts]
+  d=rjson(SNELLF,{}); d["accts"]=[{"name":a["name"],"port":a["port"],"psk":enc(a["psk"]),"q":a["q"],"exp":a["exp"],"lim":a["lim"],"used":a["used"],"key":a.get("key",""),"obfs":a["obfs"],"ver":a["ver"],"mode":a.get("mode","default"),"tm":a.get("tm","direct"),"en":a.get("en","A")} for a in accts]
   wjson(SNELLF,d)
 
 def snell_acct_over(a,today=None):
@@ -763,7 +794,7 @@ def snell_acct_row(a,host,table=None):
   ips=(snell_ips_by_port() if table is None else table).get(a["port"],[])
   left=max(0,a["exp"]-int(time.time()//86400)) if a["exp"] else 0
   return {"u":a["name"],"port":a["port"],"q":a["q"],"ugb":fmt_traffic(a["used"]),"exp":(datetime(1970,1,1)+timedelta(days=a["exp"])).strftime("%Y-%m-%d") if a["exp"] else "Never",
-          "dl":left,"lim":a["lim"],"ips":ips,"over":snell_acct_over(a),"key":a["key"],"tm":a.get("tm","direct"),"fp":snell_psk_fp(a["psk"]),"line":snell_client_line(dict(snell_cfg(),port=a["port"],psk=a["psk"],obfs=a["obfs"],ver=a["ver"]),host).replace("CK-Snell","CK-"+a["name"],1)}
+          "dl":left,"lim":a["lim"],"ips":ips,"over":snell_acct_over(a),"key":a["key"],"tm":a.get("tm","direct"),"en":a.get("en","A"),"inw":in_skipped(a.get("en"),a["port"]),"fp":snell_psk_fp(a["psk"]),"line":snell_client_line(dict(snell_cfg(),port=in_ep(a.get("en"),a["port"],host)[1],psk=a["psk"],obfs=a["obfs"],ver=a["ver"]),in_ep(a.get("en"),a["port"],host)[0]).replace("CK-Snell","CK-"+a["name"],1)}
 
 SNELL_OBFS_HOST="www.apple.com"
 SNELL_FORMATS={"clash":("yaml","Clash / Mihomo"),"stash":("yaml","Stash"),"surge":("conf","Surge / Shadowrocket"),"loon":("conf","Loon"),"line":("txt","Surge line"),"text":("txt","Plain details"),"json":("json","JSON")}
@@ -823,6 +854,7 @@ def snell_acct_file(name,fmt,host,ver=None):
   a=next((x for x in snell_accts() if x["name"]==name),None)
   if not a or fmt not in SNELL_FORMATS: return None
   h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else (pub_ip()[0] or "SERVER_IP")
+  h,pt=in_ep(a.get("en"),a["port"],h); a=dict(a,port=pt)
   ext=SNELL_FORMATS[fmt][0]
   if fmt=="clash": t=snell_clash_yaml(a,h,ver)
   elif fmt=="stash": t=snell_clash_yaml(a,h,ver,True)
@@ -947,10 +979,13 @@ def _snell_acct_save_impl(d):
       rc,r=snell_key_add({"obfs":snell_cfg()["obfs"],"ver":snell_cfg()["ver"]})
       if rc!=200: return rc,r
       k=next(x for x in snell_keys() if x["id"]==r["id"])
-    a={"name":n,"port":k["port"],"psk":k["psk"],"q":0.0,"exp":0,"lim":1,"used":0,"key":k["id"],"obfs":k["obfs"],"ver":k["ver"],"mode":k.get("mode","default"),"tm":"direct"}; accts.append(a)
+    a={"name":n,"port":k["port"],"psk":k["psk"],"q":0.0,"exp":0,"lim":1,"used":0,"key":k["id"],"obfs":k["obfs"],"ver":k["ver"],"mode":k.get("mode","default"),"tm":"direct","en":"A"}; accts.append(a)
   old_tm=a.get("tm","direct"); new_tm=tm_norm(d["tm"]) if "tm" in d else old_tm
   if new_tm=="tunnel" and not tun_conf_ok(): return 400,{"ok":0,"msg":TUN_NEED_MSG}
   a["tm"]=new_tm
+  old_en=a.get("en","A"); new_en,er=en_check(d,old_en)
+  if er: return er
+  a["en"]=new_en
   newk=str(d.get("key","")) if edit else ""
   if newk and newk!=a["key"]:                                                # move the account to another free key (new port and PSK)
     k=next((x for x in snell_keys() if x["id"]==newk),None)
@@ -968,6 +1003,7 @@ def _snell_acct_save_impl(d):
   if edit and d.get("never"): a["exp"]=0
   if d.get("rst"): a["used"]=0; SNELL_LASTC.pop(n,None)
   snell_accts_save(accts); snell_acct_write(a,c)
+  if new_en!=old_en: rev_resync()
   if new_tm!=old_tm or (not edit and new_tm=="tunnel"): snell_tun_apply(n,new_tm)                 # before the (re)start: the unit's user changes
   if not edit and not a["key"]: snell_fw(a["port"],True)
   if not snell_acct_over(a): cmd(["systemctl","restart" if edit else "start",SNELL_UNIT+n+".service"],60)
@@ -1071,7 +1107,7 @@ def awg_cfg():
     if not isinstance(x,dict) or not AWG_NAME_RE.match(str(x.get("name",""))) or not AWG_B64_RE.match(str(x.get("pub",""))): continue
     if not re.match(r"^10\.77\.0\.\d{1,3}\Z",str(x.get("ip",""))): continue
     try: peers.append({"name":x["name"],"pub":x["pub"],"priv":str(x.get("priv","")),"ip":x["ip"],"q":max(0.0,float(x.get("q",0) or 0)),
-                       "exp":int(x.get("exp",0) or 0),"used":int(x.get("used",0) or 0),"tm":tm_norm(x.get("tm"))})
+                       "exp":int(x.get("exp",0) or 0),"used":int(x.get("used",0) or 0),"tm":tm_norm(x.get("tm")),"en":en_norm(x.get("en"))})
     except (ValueError,TypeError): continue
   return {"port":to_port(d.get("port")),"on":bool(d.get("on")),"profile":profile,"params":p,"spub":str(d.get("spub","")),"spriv":str(d.get("spriv","")),"peers":peers}
 
@@ -1176,7 +1212,7 @@ def awg_peer_row(x,dump,now=None):
   now=int(time.time()) if now is None else now; r=(dump or {}).get(x["pub"],{})
   left=max(0,x["exp"]-int(now//86400)) if x["exp"] else 0
   return {"u":x["name"],"ip":x["ip"],"q":x["q"],"ugb":fmt_traffic(x["used"]),"exp":(datetime(1970,1,1)+timedelta(days=x["exp"])).strftime("%Y-%m-%d") if x["exp"] else "Never",
-          "dl":left,"over":awg_over(x),"tm":x.get("tm","direct"),"hs":(now-r["hs"]) if r.get("hs") else None,"ep":r.get("ep",""),"present":x["pub"] in (dump or {})}
+          "dl":left,"over":awg_over(x),"tm":x.get("tm","direct"),"en":x.get("en","A"),"inw":in_skipped(x.get("en"),awg_cfg()["port"]),"hs":(now-r["hs"]) if r.get("hs") else None,"ep":r.get("ep",""),"present":x["pub"] in (dump or {})}
 
 def awg_state():
   c=awg_cfg(); dump=awg_dump(); up=cmd(["ip","link","show",AWG_DEV])[0]==0 if awg_bin() else False
@@ -1308,7 +1344,7 @@ def _awg_peer_save_impl(d):
     if not ip: return 400,{"ok":0,"msg":"No free address left"}
     pr,pub,er=awg_keypair()
     if er: return 500,{"ok":0,"msg":er}
-    x={"name":n,"pub":pub,"priv":enc(pr),"ip":ip,"q":0.0,"exp":0,"used":0,"tm":"direct"}; c["peers"].append(x)
+    x={"name":n,"pub":pub,"priv":enc(pr),"ip":ip,"q":0.0,"exp":0,"used":0,"tm":"direct","en":"A"}; c["peers"].append(x)
   elif d.get("newkey"):
     pr,pub,er=awg_keypair()
     if er: return 500,{"ok":0,"msg":er}
@@ -1317,6 +1353,9 @@ def _awg_peer_save_impl(d):
   if "tm" in d:
     if tm_norm(d["tm"])=="tunnel" and not tun_conf_ok(): return 400,{"ok":0,"msg":TUN_NEED_MSG}
     x["tm"]=tm_norm(d["tm"])
+  old_en=x.get("en","A"); new_en,er=en_check(d,old_en)
+  if er: return er
+  x["en"]=new_en
   try:
     if str(d.get("q","")).strip()!="": x["q"]=min(max(float(d["q"]),0.0),100000.0)
     days=int(float(d.get("d") or 0))
@@ -1326,6 +1365,7 @@ def _awg_peer_save_impl(d):
   if edit and d.get("never"): x["exp"]=0
   if d.get("rst"): x["used"]=0; AWG_LASTC.pop(n,None)
   awg_save(c); awg_write(c); awg_tun_sync(c); awg_peer_apply(c,x)
+  if new_en!=old_en: rev_resync()
   return 200,{"ok":1,"u":n}
 
 def awg_peer_del(d):
@@ -1340,6 +1380,7 @@ def awg_peer_file(name,fmt,host):
   c=awg_cfg(); x=next((y for y in c["peers"] if y["name"]==name),None)
   if not x or not c["params"] or fmt not in AWG_FORMATS: return None
   h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else (pub_ip()[0] or "SERVER_IP")
+  h,_pt=in_ep(x.get("en"),c["port"],h,True)                            # UDP: the exit server forwards the same port number
   if fmt=="conf": t=awg_client_conf(c,x,h)
   elif fmt=="json":
     p=c["params"]; t=json.dumps({"name":"CK-"+name,"server":h,"port":c["port"],"profile":c["profile"],"address":x["ip"]+"/32","mtu":AWG_MTU,
@@ -1432,7 +1473,7 @@ def rl_cfg():
   peers=[]
   for x in d.get("peers",[]):
     if not isinstance(x,dict) or not RL_NAME_RE.match(str(x.get("name",""))) or not RL_UUID_RE.match(str(x.get("uuid",""))): continue
-    try: peers.append({"name":x["name"],"uuid":x["uuid"],"q":max(0.0,float(x.get("q",0) or 0)),"exp":int(x.get("exp",0) or 0),"used":int(x.get("used",0) or 0),"lim":min(max(int(x.get("lim",0) or 0),0),50),"tm":tm_norm(x.get("tm"))})
+    try: peers.append({"name":x["name"],"uuid":x["uuid"],"q":max(0.0,float(x.get("q",0) or 0)),"exp":int(x.get("exp",0) or 0),"used":int(x.get("used",0) or 0),"lim":min(max(int(x.get("lim",0) or 0),0),50),"tm":tm_norm(x.get("tm")),"en":en_norm(x.get("en"))})
     except (ValueError,TypeError): continue
   fp=d.get("fp") if d.get("fp") in RL_FP else "chrome"; pub=str(d.get("pbk","")); sid=str(d.get("sid",""))
   return {"on":bool(d.get("on")),"port":to_port(d.get("port")),"sni":sni if RL_HOST_RE.match(sni) else "","fp":fp,"priv":str(d.get("priv","")),
@@ -1510,6 +1551,7 @@ def rl_peer_file(name,fmt,host):
   c=rl_cfg(); x=next((y for y in c["peers"] if y["name"]==name),None)
   if not x or not c["pbk"] or fmt not in RL_FORMATS: return None
   h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else (pub_ip()[0] or "SERVER_IP")
+  h,pt=in_ep(x.get("en"),c["port"],h); c=dict(c,port=pt)
   if fmt=="link": t=rl_link(c,x,h)+"\n"
   elif fmt=="clash": t=rl_clash(c,x,h)
   elif fmt=="xray": t=rl_xray_client(c,x,h)
@@ -1666,7 +1708,7 @@ def rl_state():
   with RLL: job=json.loads(json.dumps(RLS))
   ver=((cmd([RL_BIN,"version"])[1].splitlines() or [""])[0][:60]) if os.path.exists(RL_BIN) else ""
   per=rl_connected(c) if c["on"] else {}
-  rows=[{"u":x["name"],"lim":x.get("lim",0),"ips":per.get(x["name"],[]),"blocked":sorted(i for i,(e,u,pt) in RL_BLOCKED.items() if e==x["name"]),"tm":x.get("tm","direct"),"ugb":fmt_traffic(x["used"]),"q":x["q"],"over":rl_over(x),"exp":(datetime(1970,1,1)+timedelta(days=x["exp"])).strftime("%Y-%m-%d") if x["exp"] else "Never",
+  rows=[{"u":x["name"],"lim":x.get("lim",0),"ips":per.get(x["name"],[]),"blocked":sorted(i for i,(e,u,pt) in RL_BLOCKED.items() if e==x["name"]),"tm":x.get("tm","direct"),"en":x.get("en","A"),"inw":in_skipped(x.get("en"),c["port"]),"ugb":fmt_traffic(x["used"]),"q":x["q"],"over":rl_over(x),"exp":(datetime(1970,1,1)+timedelta(days=x["exp"])).strftime("%Y-%m-%d") if x["exp"] else "Never",
          "dl":max(0,x["exp"]-int(now//86400)) if x["exp"] else 0,"fp":hashlib.sha256(x["uuid"].encode()).hexdigest()[:8]} for x in c["peers"]]
   return {"installed":os.path.exists(RL_BIN),"ver":ver,"on":c["on"],"up":cmd(["systemctl","is-active",RL_UNIT])[0]==0,"port":c["port"],"sni":c["sni"],"fp":c["fp"],
           "pbk_fp":hashlib.sha256(c["pbk"].encode()).hexdigest()[:8] if c["pbk"] else "","sid":c["sid"],"tests":c["tests"],"job":job,"fw":fw_kind(),"peers":rows,"candidates":list(RL_CANDIDATES)}
@@ -1772,13 +1814,16 @@ def _rl_peer_save_impl(d):
     if not RL_NAME_RE.match(n): return 400,{"ok":0,"msg":"Name: letters, digits, _ and - (starts with a letter, max 24)"}
     if x: return 400,{"ok":0,"msg":"An account with this name exists"}
     import uuid
-    x={"name":n,"uuid":str(uuid.uuid4()),"q":0.0,"exp":0,"used":0,"lim":0,"tm":"direct"}; c["peers"].append(x)
+    x={"name":n,"uuid":str(uuid.uuid4()),"q":0.0,"exp":0,"used":0,"lim":0,"tm":"direct","en":"A"}; c["peers"].append(x)
   elif d.get("newid"):
     import uuid
     x["uuid"]=str(uuid.uuid4())
   if "tm" in d:
     if tm_norm(d["tm"])=="tunnel" and not tun_conf_ok(): return 400,{"ok":0,"msg":TUN_NEED_MSG}
     x["tm"]=tm_norm(d["tm"])
+  old_en=x.get("en","A"); new_en,er=en_check(d,old_en)
+  if er: return er
+  x["en"]=new_en
   try:
     if str(d.get("q","")).strip()!="": x["q"]=min(max(float(d["q"]),0.0),100000.0)
     if str(d.get("l","")).strip()!="": x["lim"]=min(max(int(float(d["l"])),0),50)                # simultaneous client IPs, 0 = unlimited
@@ -1789,6 +1834,7 @@ def _rl_peer_save_impl(d):
   if edit and d.get("never"): x["exp"]=0
   if d.get("rst"): x["used"]=0
   rl_save(c); rl_restart_if_changed(c)
+  if new_en!=old_en: rev_resync()
   return 200,{"ok":1,"u":n}
 
 def rl_peer_del(d):
@@ -2237,6 +2283,7 @@ sshd -T 2>/dev/null | grep -qiE "$CHK" || { echo "PermitTunnel could not be enab
 printf 'net.ipv4.ip_forward=1\n' > /etc/sysctl.d/98-sshplus-exit.conf
 # ports of THIS server that are forwarded through the tunnel to the panel server ("enter via exit server" routing)
 if [ "${REV_PORTS+x}" = x ]; then printf '%s\n' "$REV_PORTS" > /etc/sshplus-exit.ports; fi
+if [ "${REV_UDP+x}" = x ]; then printf '%s\n' "$REV_UDP" > /etc/sshplus-exit.udp; fi
 cat > /usr/local/bin/sshplus-exit.sh <<'XEOF'
 #!/bin/bash
 r() { t=$1; c=$2; shift 2; iptables -t "$t" -C "$c" "$@" 2>/dev/null || iptables -t "$t" -I "$c" "$@"; }
@@ -2263,7 +2310,17 @@ for e in $(tr ',' ' ' < /etc/sshplus-exit.ports 2>/dev/null); do
   iptables -A SSHPLUS_REVF -o tun99 -p tcp --dport "$ap" -j ACCEPT
   ok="$ok $bp:$ap"
 done
-[ -n "$ok" ] && r nat POSTROUTING -o tun99 -j MASQUERADE
+# UDP (AmneziaWG, Snell's UDP relay): the same, for the ports listed in /etc/sshplus-exit.udp
+for e in $(tr ',' ' ' < /etc/sshplus-exit.udp 2>/dev/null); do
+  case "$e" in *:*) bp=${e%%:*}; ap=${e##*:};; *) bp=$e; ap=$e;; esac
+  case "$bp$ap" in ''|*[!0-9]*) continue;; esac
+  [ "$bp" -ge 1 ] && [ "$bp" -le 65535 ] && [ "$ap" -ge 1 ] && [ "$ap" -le 65535 ] || continue
+  if [ "$bp" = 22 ] || ss -lunH "sport = :$bp" 2>/dev/null | grep -q .; then continue; fi
+  iptables -t nat -A SSHPLUS_REV ! -i tun99 -m addrtype --dst-type LOCAL -p udp --dport "$bp" -j DNAT --to-destination "10.99.0.1:$ap"
+  iptables -A SSHPLUS_REVF -o tun99 -p udp --dport "$ap" -j ACCEPT
+  udpok=1
+done
+{ [ -n "$ok" ] || [ -n "$udpok" ]; } && r nat POSTROUTING -o tun99 -j MASQUERADE
 echo "REV_OK:${ok# }"; echo "REV_SKIPPED:${sk# }"
 XEOF
 chmod 755 /usr/local/bin/sshplus-exit.sh
@@ -2536,7 +2593,7 @@ def tunnel_setup_run(host,port,user,pw,mode="ssh"):
     if not wg: _run(["ssh"]+_ssh_o(port)+[tgt,"systemctl disable --now sshplus-exit-wg.service >/dev/null 2>&1; ip link show tun99 2>/dev/null | grep -q . && [ -f /etc/sshplus-wg/exit.conf ] && ip link del tun99; true"],t=40)
     mp=rev_map_calc(rev_ports(),remote_listeners(host,port,user))
     ent=",".join("%d:%d"%(b,a) for a,b in sorted(mp.items()))
-    rc,o,er=_run(["ssh"]+_ssh_o(port)+[tgt,"bash -s"],inp="export REV_PORTS=%s\n"%ent+REMOTE_SCRIPT,t=400)
+    rc,o,er=_run(["ssh"]+_ssh_o(port)+[tgt,"bash -s"],inp="export REV_PORTS=%s REV_UDP=%s\n"%(ent,",".join("%d:%d"%(mp.get(p,p),p) for p in rev_udp_ports()))+REMOTE_SCRIPT,t=400)
     if rc!=0 or "SSHPLUS_REMOTE_OK" not in o: return False,(o.splitlines()[-1:] or [er or "failed"])[0][-250:]
     ctx["okm"]={}; ctx["sk"]=[]
     for l in o.splitlines():
@@ -2631,7 +2688,23 @@ def rev_ports():
   for x in list(pc.get("db",[]))+list(pc.get("tdb",[]))+game_ports()+[pc.get("ssh2",0)]+extra:
     v=to_port(x)
     if v and v!=22 and v not in out: out.append(v)
+  for v in rev_extra_tcp():
+    if v not in out: out.append(v)
   return out
+
+def rev_extra_tcp():
+  # Snell account ports and the Reality port, for accounts that are entered through the exit server
+  out=[a["port"] for a in snell_accts() if a.get("en")=="B"]
+  rc=rl_cfg()
+  if rc["port"] and any(x.get("en")=="B" for x in rc["peers"]): out.append(rc["port"])
+  return sorted({v for v in out if v and v!=22})
+
+def rev_udp_ports():
+  # UDP: Snell's UDP relay (same port as its TCP) and the AmneziaWG port
+  out=[a["port"] for a in snell_accts() if a.get("en")=="B"]
+  ac=awg_cfg()
+  if ac["port"] and any(x.get("en")=="B" for x in ac["peers"]): out.append(ac["port"])
+  return sorted({v for v in out if v and v!=22})
 
 def ports_autofix():
   # Dropbear ports (direct + tunnel) that another program already listens on are replaced by free ports
@@ -2677,11 +2750,12 @@ def rev_map_calc(aports,blis):
       if 0<q<65536 and q not in used: m[p]=q; used.add(q); break
   return m
 
-def tunnel_push(mapping,host=None,port=None,user=None):
+def tunnel_push(mapping,host=None,port=None,user=None,udp=None):
   # (re)applies the exit-server side: NAT, the forwards {a_port: b_port} and the exit server's firewall
   c=tconf(); host=host or c.get("TUN_HOST",""); port=port or to_port(c.get("TUN_PORT",22)) or 22; user=user or c.get("TUN_USER","root")
   ent=",".join("%d:%d"%(b,a) for a,b in sorted(mapping.items()))
-  pre="export SKIP_APT=1 REV_PORTS=%s\n"%ent
+  if udp is None: udp=rev_udp_ports()
+  pre="export SKIP_APT=1 REV_PORTS=%s REV_UDP=%s\n"%(ent,",".join("%d:%d"%(mapping.get(p,p),p) for p in udp))
   rc,o,er=_run(["ssh"]+_ssh_o(port)+[f"{user}@{host}","bash -s"],inp=pre+REMOTE_SCRIPT,t=120)
   if rc!=0 or "SSHPLUS_REMOTE_OK" not in o: return False,{},[],"",(o.splitlines()[-1:] or [er or "failed"])[0][-200:]
   okm={}; sk=[]; fw="none"
@@ -2764,20 +2838,23 @@ def tunnel_test():
 
 def tun_accounts_to_direct():
   # Snell / AmneziaWG / Reality accounts that left through server 2 become direct accounts when the tunnel is removed
-  n=0
+  n=0; k0=0
   with SNELL_LOCK:
     accts=snell_accts()
     for a in accts:
+      if a.get("en")=="B": a["en"]="A"; k0+=1
       if a.get("tm")=="tunnel": a["tm"]="direct"; snell_tun_apply(a["name"],"direct"); cmd(["systemctl","try-restart","sshplus-snell@%s.service"%a["name"]]); n+=1
-    if n: snell_accts_save(accts)
+    if n or k0: snell_accts_save(accts)
   with AWG_LOCK:
     c=awg_cfg(); k=0
     for x in c["peers"]:
+      if x.get("en")=="B": x["en"]="A"; k+=1
       if x.get("tm")=="tunnel": x["tm"]="direct"; k+=1
     if k: awg_save(c); awg_write(c); awg_tun_sync(c); n+=k
   with RL_LOCK:
     c=rl_cfg(); k=0
     for x in c["peers"]:
+      if x.get("en")=="B": x["en"]="A"; k+=1
       if x.get("tm")=="tunnel": x["tm"]="direct"; k+=1
     if k: rl_save(c); rl_write(c); n+=k
   return n

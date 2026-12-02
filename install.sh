@@ -1317,6 +1317,37 @@ def tun_table_ok():
   rc,o,_=cmd(["ip","route","show","table",str(TUN_TABLE)]); return rc==0 and bool(o.strip())
 def tun_user_ensure():
   if cmd(["id","-u",TUN_USER])[0]!=0: cmd(["useradd","-r","-M","-s","/usr/sbin/nologin",TUN_USER])
+TUN_NEED_IN_MSG="Entry via the second server needs the tunnel (open the Tunnel tab first)"
+REV_LOCK=threading.Lock()
+def en_norm(v): return "B" if str(v).upper()=="B" else "A"
+def en_check(d,cur):
+  # In = A (this server) / B (the exit server forwards the port through the tunnel); returns (value, error response or None)
+  v=en_norm(d["en"]) if "en" in d else cur
+  if v=="B" and not tun_conf_ok(): return v,(400,{"ok":0,"msg":TUN_NEED_IN_MSG})
+  return v,None
+def in_ep(en,port,host,udp=False):
+  # address a client of an In=B account connects to: the exit server and the port it forwards to this server
+  if en!="B": return host,port
+  t=tconf(); th=t.get("TUN_HOST","")
+  if not th: return host,port
+  mp={}
+  for x in t.get("REV_MAP","").split(","):
+    a,_,b=x.partition(":")
+    if a.isdigit() and b.isdigit(): mp[int(a)]=int(b)
+  return th,(port if udp else mp.get(port,port))
+def in_skipped(en,port):
+  # True when the exit server could not take this port over (something there already listens on it): the account cannot be entered through server 2
+  if en!="B": return False
+  return str(port) in tconf().get("REV_SKIPPED","").split(",")
+
+def rev_resync():
+  # the exit server forwards the ports of In=B accounts: re-apply in the background (it is an ssh round trip)
+  def run():
+    with REV_LOCK:
+      try:
+        if tconf().get("TUN_HOST") and not TS["run"]: tunnel_route_apply("both")
+      except Exception: pass
+  threading.Thread(target=run,daemon=True).start()
 TUN_NEED_MSG="The tunnel is not set up: open the Tunnel tab first (an account that leaves through server 2 needs it)"
 
 # ---------- Snell: Surge's proxy protocol (one shared PSK), opt-in. snell-server is closed source and may not be redistributed:
@@ -1507,7 +1538,7 @@ def snell_accts():
     psk=dec(a.get("psk",""))
     if not SNELL_PSK_RE.match(psk) or not to_port(a.get("port")): continue
     out.append({"name":a["name"],"port":to_port(a["port"]),"psk":psk,"q":max(0.0,float(a.get("q",0) or 0)),"exp":int(a.get("exp",0) or 0),
-                "lim":max(1,int(a.get("lim",1) or 1)),"used":int(a.get("used",0) or 0),"key":str(a.get("key","")),"tm":tm_norm(a.get("tm")),
+                "lim":max(1,int(a.get("lim",1) or 1)),"used":int(a.get("used",0) or 0),"key":str(a.get("key","")),"tm":tm_norm(a.get("tm")),"en":en_norm(a.get("en")),
                 "obfs":a.get("obfs") if a.get("obfs") in SNELL_OBFS else snell_cfg()["obfs"],"ver":a.get("ver") if a.get("ver") in SNELL_VERS else snell_cfg()["ver"],"mode":a.get("mode") if a.get("mode") in SNELL_MODES else "default"})
   return out
 
@@ -1557,7 +1588,7 @@ def _snell_key_del_impl(d):
   keys.remove(k); snell_keys_save(keys); snell_fw(k["port"],False); return 200,{"ok":1}
 
 def snell_accts_save(accts):
-  d=rjson(SNELLF,{}); d["accts"]=[{"name":a["name"],"port":a["port"],"psk":enc(a["psk"]),"q":a["q"],"exp":a["exp"],"lim":a["lim"],"used":a["used"],"key":a.get("key",""),"obfs":a["obfs"],"ver":a["ver"],"mode":a.get("mode","default"),"tm":a.get("tm","direct")} for a in accts]
+  d=rjson(SNELLF,{}); d["accts"]=[{"name":a["name"],"port":a["port"],"psk":enc(a["psk"]),"q":a["q"],"exp":a["exp"],"lim":a["lim"],"used":a["used"],"key":a.get("key",""),"obfs":a["obfs"],"ver":a["ver"],"mode":a.get("mode","default"),"tm":a.get("tm","direct"),"en":a.get("en","A")} for a in accts]
   wjson(SNELLF,d)
 
 def snell_acct_over(a,today=None):
@@ -1683,7 +1714,7 @@ def snell_acct_row(a,host,table=None):
   ips=(snell_ips_by_port() if table is None else table).get(a["port"],[])
   left=max(0,a["exp"]-int(time.time()//86400)) if a["exp"] else 0
   return {"u":a["name"],"port":a["port"],"q":a["q"],"ugb":fmt_traffic(a["used"]),"exp":(datetime(1970,1,1)+timedelta(days=a["exp"])).strftime("%Y-%m-%d") if a["exp"] else "Never",
-          "dl":left,"lim":a["lim"],"ips":ips,"over":snell_acct_over(a),"key":a["key"],"tm":a.get("tm","direct"),"fp":snell_psk_fp(a["psk"]),"line":snell_client_line(dict(snell_cfg(),port=a["port"],psk=a["psk"],obfs=a["obfs"],ver=a["ver"]),host).replace("CK-Snell","CK-"+a["name"],1)}
+          "dl":left,"lim":a["lim"],"ips":ips,"over":snell_acct_over(a),"key":a["key"],"tm":a.get("tm","direct"),"en":a.get("en","A"),"inw":in_skipped(a.get("en"),a["port"]),"fp":snell_psk_fp(a["psk"]),"line":snell_client_line(dict(snell_cfg(),port=in_ep(a.get("en"),a["port"],host)[1],psk=a["psk"],obfs=a["obfs"],ver=a["ver"]),in_ep(a.get("en"),a["port"],host)[0]).replace("CK-Snell","CK-"+a["name"],1)}
 
 SNELL_OBFS_HOST="www.apple.com"
 SNELL_FORMATS={"clash":("yaml","Clash / Mihomo"),"stash":("yaml","Stash"),"surge":("conf","Surge / Shadowrocket"),"loon":("conf","Loon"),"line":("txt","Surge line"),"text":("txt","Plain details"),"json":("json","JSON")}
@@ -1743,6 +1774,7 @@ def snell_acct_file(name,fmt,host,ver=None):
   a=next((x for x in snell_accts() if x["name"]==name),None)
   if not a or fmt not in SNELL_FORMATS: return None
   h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else (pub_ip()[0] or "SERVER_IP")
+  h,pt=in_ep(a.get("en"),a["port"],h); a=dict(a,port=pt)
   ext=SNELL_FORMATS[fmt][0]
   if fmt=="clash": t=snell_clash_yaml(a,h,ver)
   elif fmt=="stash": t=snell_clash_yaml(a,h,ver,True)
@@ -1867,10 +1899,13 @@ def _snell_acct_save_impl(d):
       rc,r=snell_key_add({"obfs":snell_cfg()["obfs"],"ver":snell_cfg()["ver"]})
       if rc!=200: return rc,r
       k=next(x for x in snell_keys() if x["id"]==r["id"])
-    a={"name":n,"port":k["port"],"psk":k["psk"],"q":0.0,"exp":0,"lim":1,"used":0,"key":k["id"],"obfs":k["obfs"],"ver":k["ver"],"mode":k.get("mode","default"),"tm":"direct"}; accts.append(a)
+    a={"name":n,"port":k["port"],"psk":k["psk"],"q":0.0,"exp":0,"lim":1,"used":0,"key":k["id"],"obfs":k["obfs"],"ver":k["ver"],"mode":k.get("mode","default"),"tm":"direct","en":"A"}; accts.append(a)
   old_tm=a.get("tm","direct"); new_tm=tm_norm(d["tm"]) if "tm" in d else old_tm
   if new_tm=="tunnel" and not tun_conf_ok(): return 400,{"ok":0,"msg":TUN_NEED_MSG}
   a["tm"]=new_tm
+  old_en=a.get("en","A"); new_en,er=en_check(d,old_en)
+  if er: return er
+  a["en"]=new_en
   newk=str(d.get("key","")) if edit else ""
   if newk and newk!=a["key"]:                                                # move the account to another free key (new port and PSK)
     k=next((x for x in snell_keys() if x["id"]==newk),None)
@@ -1888,6 +1923,7 @@ def _snell_acct_save_impl(d):
   if edit and d.get("never"): a["exp"]=0
   if d.get("rst"): a["used"]=0; SNELL_LASTC.pop(n,None)
   snell_accts_save(accts); snell_acct_write(a,c)
+  if new_en!=old_en: rev_resync()
   if new_tm!=old_tm or (not edit and new_tm=="tunnel"): snell_tun_apply(n,new_tm)                 # before the (re)start: the unit's user changes
   if not edit and not a["key"]: snell_fw(a["port"],True)
   if not snell_acct_over(a): cmd(["systemctl","restart" if edit else "start",SNELL_UNIT+n+".service"],60)
@@ -1991,7 +2027,7 @@ def awg_cfg():
     if not isinstance(x,dict) or not AWG_NAME_RE.match(str(x.get("name",""))) or not AWG_B64_RE.match(str(x.get("pub",""))): continue
     if not re.match(r"^10\.77\.0\.\d{1,3}\Z",str(x.get("ip",""))): continue
     try: peers.append({"name":x["name"],"pub":x["pub"],"priv":str(x.get("priv","")),"ip":x["ip"],"q":max(0.0,float(x.get("q",0) or 0)),
-                       "exp":int(x.get("exp",0) or 0),"used":int(x.get("used",0) or 0),"tm":tm_norm(x.get("tm"))})
+                       "exp":int(x.get("exp",0) or 0),"used":int(x.get("used",0) or 0),"tm":tm_norm(x.get("tm")),"en":en_norm(x.get("en"))})
     except (ValueError,TypeError): continue
   return {"port":to_port(d.get("port")),"on":bool(d.get("on")),"profile":profile,"params":p,"spub":str(d.get("spub","")),"spriv":str(d.get("spriv","")),"peers":peers}
 
@@ -2096,7 +2132,7 @@ def awg_peer_row(x,dump,now=None):
   now=int(time.time()) if now is None else now; r=(dump or {}).get(x["pub"],{})
   left=max(0,x["exp"]-int(now//86400)) if x["exp"] else 0
   return {"u":x["name"],"ip":x["ip"],"q":x["q"],"ugb":fmt_traffic(x["used"]),"exp":(datetime(1970,1,1)+timedelta(days=x["exp"])).strftime("%Y-%m-%d") if x["exp"] else "Never",
-          "dl":left,"over":awg_over(x),"tm":x.get("tm","direct"),"hs":(now-r["hs"]) if r.get("hs") else None,"ep":r.get("ep",""),"present":x["pub"] in (dump or {})}
+          "dl":left,"over":awg_over(x),"tm":x.get("tm","direct"),"en":x.get("en","A"),"inw":in_skipped(x.get("en"),awg_cfg()["port"]),"hs":(now-r["hs"]) if r.get("hs") else None,"ep":r.get("ep",""),"present":x["pub"] in (dump or {})}
 
 def awg_state():
   c=awg_cfg(); dump=awg_dump(); up=cmd(["ip","link","show",AWG_DEV])[0]==0 if awg_bin() else False
@@ -2228,7 +2264,7 @@ def _awg_peer_save_impl(d):
     if not ip: return 400,{"ok":0,"msg":"No free address left"}
     pr,pub,er=awg_keypair()
     if er: return 500,{"ok":0,"msg":er}
-    x={"name":n,"pub":pub,"priv":enc(pr),"ip":ip,"q":0.0,"exp":0,"used":0,"tm":"direct"}; c["peers"].append(x)
+    x={"name":n,"pub":pub,"priv":enc(pr),"ip":ip,"q":0.0,"exp":0,"used":0,"tm":"direct","en":"A"}; c["peers"].append(x)
   elif d.get("newkey"):
     pr,pub,er=awg_keypair()
     if er: return 500,{"ok":0,"msg":er}
@@ -2237,6 +2273,9 @@ def _awg_peer_save_impl(d):
   if "tm" in d:
     if tm_norm(d["tm"])=="tunnel" and not tun_conf_ok(): return 400,{"ok":0,"msg":TUN_NEED_MSG}
     x["tm"]=tm_norm(d["tm"])
+  old_en=x.get("en","A"); new_en,er=en_check(d,old_en)
+  if er: return er
+  x["en"]=new_en
   try:
     if str(d.get("q","")).strip()!="": x["q"]=min(max(float(d["q"]),0.0),100000.0)
     days=int(float(d.get("d") or 0))
@@ -2246,6 +2285,7 @@ def _awg_peer_save_impl(d):
   if edit and d.get("never"): x["exp"]=0
   if d.get("rst"): x["used"]=0; AWG_LASTC.pop(n,None)
   awg_save(c); awg_write(c); awg_tun_sync(c); awg_peer_apply(c,x)
+  if new_en!=old_en: rev_resync()
   return 200,{"ok":1,"u":n}
 
 def awg_peer_del(d):
@@ -2260,6 +2300,7 @@ def awg_peer_file(name,fmt,host):
   c=awg_cfg(); x=next((y for y in c["peers"] if y["name"]==name),None)
   if not x or not c["params"] or fmt not in AWG_FORMATS: return None
   h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else (pub_ip()[0] or "SERVER_IP")
+  h,_pt=in_ep(x.get("en"),c["port"],h,True)                            # UDP: the exit server forwards the same port number
   if fmt=="conf": t=awg_client_conf(c,x,h)
   elif fmt=="json":
     p=c["params"]; t=json.dumps({"name":"CK-"+name,"server":h,"port":c["port"],"profile":c["profile"],"address":x["ip"]+"/32","mtu":AWG_MTU,
@@ -2352,7 +2393,7 @@ def rl_cfg():
   peers=[]
   for x in d.get("peers",[]):
     if not isinstance(x,dict) or not RL_NAME_RE.match(str(x.get("name",""))) or not RL_UUID_RE.match(str(x.get("uuid",""))): continue
-    try: peers.append({"name":x["name"],"uuid":x["uuid"],"q":max(0.0,float(x.get("q",0) or 0)),"exp":int(x.get("exp",0) or 0),"used":int(x.get("used",0) or 0),"lim":min(max(int(x.get("lim",0) or 0),0),50),"tm":tm_norm(x.get("tm"))})
+    try: peers.append({"name":x["name"],"uuid":x["uuid"],"q":max(0.0,float(x.get("q",0) or 0)),"exp":int(x.get("exp",0) or 0),"used":int(x.get("used",0) or 0),"lim":min(max(int(x.get("lim",0) or 0),0),50),"tm":tm_norm(x.get("tm")),"en":en_norm(x.get("en"))})
     except (ValueError,TypeError): continue
   fp=d.get("fp") if d.get("fp") in RL_FP else "chrome"; pub=str(d.get("pbk","")); sid=str(d.get("sid",""))
   return {"on":bool(d.get("on")),"port":to_port(d.get("port")),"sni":sni if RL_HOST_RE.match(sni) else "","fp":fp,"priv":str(d.get("priv","")),
@@ -2430,6 +2471,7 @@ def rl_peer_file(name,fmt,host):
   c=rl_cfg(); x=next((y for y in c["peers"] if y["name"]==name),None)
   if not x or not c["pbk"] or fmt not in RL_FORMATS: return None
   h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else (pub_ip()[0] or "SERVER_IP")
+  h,pt=in_ep(x.get("en"),c["port"],h); c=dict(c,port=pt)
   if fmt=="link": t=rl_link(c,x,h)+"\n"
   elif fmt=="clash": t=rl_clash(c,x,h)
   elif fmt=="xray": t=rl_xray_client(c,x,h)
@@ -2586,7 +2628,7 @@ def rl_state():
   with RLL: job=json.loads(json.dumps(RLS))
   ver=((cmd([RL_BIN,"version"])[1].splitlines() or [""])[0][:60]) if os.path.exists(RL_BIN) else ""
   per=rl_connected(c) if c["on"] else {}
-  rows=[{"u":x["name"],"lim":x.get("lim",0),"ips":per.get(x["name"],[]),"blocked":sorted(i for i,(e,u,pt) in RL_BLOCKED.items() if e==x["name"]),"tm":x.get("tm","direct"),"ugb":fmt_traffic(x["used"]),"q":x["q"],"over":rl_over(x),"exp":(datetime(1970,1,1)+timedelta(days=x["exp"])).strftime("%Y-%m-%d") if x["exp"] else "Never",
+  rows=[{"u":x["name"],"lim":x.get("lim",0),"ips":per.get(x["name"],[]),"blocked":sorted(i for i,(e,u,pt) in RL_BLOCKED.items() if e==x["name"]),"tm":x.get("tm","direct"),"en":x.get("en","A"),"inw":in_skipped(x.get("en"),c["port"]),"ugb":fmt_traffic(x["used"]),"q":x["q"],"over":rl_over(x),"exp":(datetime(1970,1,1)+timedelta(days=x["exp"])).strftime("%Y-%m-%d") if x["exp"] else "Never",
          "dl":max(0,x["exp"]-int(now//86400)) if x["exp"] else 0,"fp":hashlib.sha256(x["uuid"].encode()).hexdigest()[:8]} for x in c["peers"]]
   return {"installed":os.path.exists(RL_BIN),"ver":ver,"on":c["on"],"up":cmd(["systemctl","is-active",RL_UNIT])[0]==0,"port":c["port"],"sni":c["sni"],"fp":c["fp"],
           "pbk_fp":hashlib.sha256(c["pbk"].encode()).hexdigest()[:8] if c["pbk"] else "","sid":c["sid"],"tests":c["tests"],"job":job,"fw":fw_kind(),"peers":rows,"candidates":list(RL_CANDIDATES)}
@@ -2692,13 +2734,16 @@ def _rl_peer_save_impl(d):
     if not RL_NAME_RE.match(n): return 400,{"ok":0,"msg":"Name: letters, digits, _ and - (starts with a letter, max 24)"}
     if x: return 400,{"ok":0,"msg":"An account with this name exists"}
     import uuid
-    x={"name":n,"uuid":str(uuid.uuid4()),"q":0.0,"exp":0,"used":0,"lim":0,"tm":"direct"}; c["peers"].append(x)
+    x={"name":n,"uuid":str(uuid.uuid4()),"q":0.0,"exp":0,"used":0,"lim":0,"tm":"direct","en":"A"}; c["peers"].append(x)
   elif d.get("newid"):
     import uuid
     x["uuid"]=str(uuid.uuid4())
   if "tm" in d:
     if tm_norm(d["tm"])=="tunnel" and not tun_conf_ok(): return 400,{"ok":0,"msg":TUN_NEED_MSG}
     x["tm"]=tm_norm(d["tm"])
+  old_en=x.get("en","A"); new_en,er=en_check(d,old_en)
+  if er: return er
+  x["en"]=new_en
   try:
     if str(d.get("q","")).strip()!="": x["q"]=min(max(float(d["q"]),0.0),100000.0)
     if str(d.get("l","")).strip()!="": x["lim"]=min(max(int(float(d["l"])),0),50)                # simultaneous client IPs, 0 = unlimited
@@ -2709,6 +2754,7 @@ def _rl_peer_save_impl(d):
   if edit and d.get("never"): x["exp"]=0
   if d.get("rst"): x["used"]=0
   rl_save(c); rl_restart_if_changed(c)
+  if new_en!=old_en: rev_resync()
   return 200,{"ok":1,"u":n}
 
 def rl_peer_del(d):
@@ -3157,6 +3203,7 @@ sshd -T 2>/dev/null | grep -qiE "$CHK" || { echo "PermitTunnel could not be enab
 printf 'net.ipv4.ip_forward=1\n' > /etc/sysctl.d/98-sshplus-exit.conf
 # ports of THIS server that are forwarded through the tunnel to the panel server ("enter via exit server" routing)
 if [ "${REV_PORTS+x}" = x ]; then printf '%s\n' "$REV_PORTS" > /etc/sshplus-exit.ports; fi
+if [ "${REV_UDP+x}" = x ]; then printf '%s\n' "$REV_UDP" > /etc/sshplus-exit.udp; fi
 cat > /usr/local/bin/sshplus-exit.sh <<'XEOF'
 #!/bin/bash
 r() { t=$1; c=$2; shift 2; iptables -t "$t" -C "$c" "$@" 2>/dev/null || iptables -t "$t" -I "$c" "$@"; }
@@ -3183,7 +3230,17 @@ for e in $(tr ',' ' ' < /etc/sshplus-exit.ports 2>/dev/null); do
   iptables -A SSHPLUS_REVF -o tun99 -p tcp --dport "$ap" -j ACCEPT
   ok="$ok $bp:$ap"
 done
-[ -n "$ok" ] && r nat POSTROUTING -o tun99 -j MASQUERADE
+# UDP (AmneziaWG, Snell's UDP relay): the same, for the ports listed in /etc/sshplus-exit.udp
+for e in $(tr ',' ' ' < /etc/sshplus-exit.udp 2>/dev/null); do
+  case "$e" in *:*) bp=${e%%:*}; ap=${e##*:};; *) bp=$e; ap=$e;; esac
+  case "$bp$ap" in ''|*[!0-9]*) continue;; esac
+  [ "$bp" -ge 1 ] && [ "$bp" -le 65535 ] && [ "$ap" -ge 1 ] && [ "$ap" -le 65535 ] || continue
+  if [ "$bp" = 22 ] || ss -lunH "sport = :$bp" 2>/dev/null | grep -q .; then continue; fi
+  iptables -t nat -A SSHPLUS_REV ! -i tun99 -m addrtype --dst-type LOCAL -p udp --dport "$bp" -j DNAT --to-destination "10.99.0.1:$ap"
+  iptables -A SSHPLUS_REVF -o tun99 -p udp --dport "$ap" -j ACCEPT
+  udpok=1
+done
+{ [ -n "$ok" ] || [ -n "$udpok" ]; } && r nat POSTROUTING -o tun99 -j MASQUERADE
 echo "REV_OK:${ok# }"; echo "REV_SKIPPED:${sk# }"
 XEOF
 chmod 755 /usr/local/bin/sshplus-exit.sh
@@ -3456,7 +3513,7 @@ def tunnel_setup_run(host,port,user,pw,mode="ssh"):
     if not wg: _run(["ssh"]+_ssh_o(port)+[tgt,"systemctl disable --now sshplus-exit-wg.service >/dev/null 2>&1; ip link show tun99 2>/dev/null | grep -q . && [ -f /etc/sshplus-wg/exit.conf ] && ip link del tun99; true"],t=40)
     mp=rev_map_calc(rev_ports(),remote_listeners(host,port,user))
     ent=",".join("%d:%d"%(b,a) for a,b in sorted(mp.items()))
-    rc,o,er=_run(["ssh"]+_ssh_o(port)+[tgt,"bash -s"],inp="export REV_PORTS=%s\n"%ent+REMOTE_SCRIPT,t=400)
+    rc,o,er=_run(["ssh"]+_ssh_o(port)+[tgt,"bash -s"],inp="export REV_PORTS=%s REV_UDP=%s\n"%(ent,",".join("%d:%d"%(mp.get(p,p),p) for p in rev_udp_ports()))+REMOTE_SCRIPT,t=400)
     if rc!=0 or "SSHPLUS_REMOTE_OK" not in o: return False,(o.splitlines()[-1:] or [er or "failed"])[0][-250:]
     ctx["okm"]={}; ctx["sk"]=[]
     for l in o.splitlines():
@@ -3551,7 +3608,23 @@ def rev_ports():
   for x in list(pc.get("db",[]))+list(pc.get("tdb",[]))+game_ports()+[pc.get("ssh2",0)]+extra:
     v=to_port(x)
     if v and v!=22 and v not in out: out.append(v)
+  for v in rev_extra_tcp():
+    if v not in out: out.append(v)
   return out
+
+def rev_extra_tcp():
+  # Snell account ports and the Reality port, for accounts that are entered through the exit server
+  out=[a["port"] for a in snell_accts() if a.get("en")=="B"]
+  rc=rl_cfg()
+  if rc["port"] and any(x.get("en")=="B" for x in rc["peers"]): out.append(rc["port"])
+  return sorted({v for v in out if v and v!=22})
+
+def rev_udp_ports():
+  # UDP: Snell's UDP relay (same port as its TCP) and the AmneziaWG port
+  out=[a["port"] for a in snell_accts() if a.get("en")=="B"]
+  ac=awg_cfg()
+  if ac["port"] and any(x.get("en")=="B" for x in ac["peers"]): out.append(ac["port"])
+  return sorted({v for v in out if v and v!=22})
 
 def ports_autofix():
   # Dropbear ports (direct + tunnel) that another program already listens on are replaced by free ports
@@ -3597,11 +3670,12 @@ def rev_map_calc(aports,blis):
       if 0<q<65536 and q not in used: m[p]=q; used.add(q); break
   return m
 
-def tunnel_push(mapping,host=None,port=None,user=None):
+def tunnel_push(mapping,host=None,port=None,user=None,udp=None):
   # (re)applies the exit-server side: NAT, the forwards {a_port: b_port} and the exit server's firewall
   c=tconf(); host=host or c.get("TUN_HOST",""); port=port or to_port(c.get("TUN_PORT",22)) or 22; user=user or c.get("TUN_USER","root")
   ent=",".join("%d:%d"%(b,a) for a,b in sorted(mapping.items()))
-  pre="export SKIP_APT=1 REV_PORTS=%s\n"%ent
+  if udp is None: udp=rev_udp_ports()
+  pre="export SKIP_APT=1 REV_PORTS=%s REV_UDP=%s\n"%(ent,",".join("%d:%d"%(mapping.get(p,p),p) for p in udp))
   rc,o,er=_run(["ssh"]+_ssh_o(port)+[f"{user}@{host}","bash -s"],inp=pre+REMOTE_SCRIPT,t=120)
   if rc!=0 or "SSHPLUS_REMOTE_OK" not in o: return False,{},[],"",(o.splitlines()[-1:] or [er or "failed"])[0][-200:]
   okm={}; sk=[]; fw="none"
@@ -3684,20 +3758,23 @@ def tunnel_test():
 
 def tun_accounts_to_direct():
   # Snell / AmneziaWG / Reality accounts that left through server 2 become direct accounts when the tunnel is removed
-  n=0
+  n=0; k0=0
   with SNELL_LOCK:
     accts=snell_accts()
     for a in accts:
+      if a.get("en")=="B": a["en"]="A"; k0+=1
       if a.get("tm")=="tunnel": a["tm"]="direct"; snell_tun_apply(a["name"],"direct"); cmd(["systemctl","try-restart","sshplus-snell@%s.service"%a["name"]]); n+=1
-    if n: snell_accts_save(accts)
+    if n or k0: snell_accts_save(accts)
   with AWG_LOCK:
     c=awg_cfg(); k=0
     for x in c["peers"]:
+      if x.get("en")=="B": x["en"]="A"; k+=1
       if x.get("tm")=="tunnel": x["tm"]="direct"; k+=1
     if k: awg_save(c); awg_write(c); awg_tun_sync(c); n+=k
   with RL_LOCK:
     c=rl_cfg(); k=0
     for x in c["peers"]:
+      if x.get("en")=="B": x["en"]="A"; k+=1
       if x.get("tm")=="tunnel": x["tm"]="direct"; k+=1
     if k: rl_save(c); rl_write(c); n+=k
   return n
@@ -5092,6 +5169,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
 <div id="awEdit" class="modal hid"><div class="card" style="width:100%;max-width:420px">
   <h3 id="awETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت AmneziaWG</h3>
   <input type="hidden" id="awEu">
+  <label><bdi dir="ltr">In</bdi> — به کدام سرور وصل شود</label><select id="awEen"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
   <label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="awEex"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
   <label>حجم (GB | 0=نامحدود)</label><input id="awEq" type="number" step="0.5" min="0">
   <label>تمدید: اعتبار از امروز (روز) — خالی/۰ = بدون تغییر</label><input id="awEd" type="number" min="0" placeholder="0">
@@ -5105,6 +5183,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
 <div id="rlEdit" class="modal hid"><div class="card" style="width:100%;max-width:420px">
   <h3 id="rlETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت Reality</h3>
   <input type="hidden" id="rlEu">
+  <label><bdi dir="ltr">In</bdi> — به کدام سرور وصل شود</label><select id="rlEen"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
   <label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="rlEex"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
   <label>حجم (GB | 0=نامحدود)</label><input id="rlEq" type="number" step="0.5" min="0">
   <label>تعداد IP همزمان (۰ = نامحدود)</label><input id="rlEl" type="number" min="0" max="50">
@@ -5120,6 +5199,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <h3 id="snETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت Snell</h3>
   <input type="hidden" id="snEu">
   <label>کلید (پورت + PSK)</label><select id="snEkey"></select>
+  <label><bdi dir="ltr">In</bdi> — به کدام سرور وصل شود</label><select id="snEen"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
   <label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="snEex"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
   <div style="display:flex;gap:.5rem">
     <div style="flex:1"><label>حجم (GB | 0=نامحدود)</label><input id="snEq" type="number" step="0.5" min="0"></div>
@@ -5704,7 +5784,7 @@ function cxHint(en,cx){
   return w.join("<br>");
 }
 function fillSrv(){
-  ["nen","nex","een","eex","bu_en","bu_ex","snEex","awEex","rlEex"].forEach(id=>{
+  ["nen","nex","een","eex","bu_en","bu_ex","snEex","awEex","rlEex","snEen","awEen","rlEen"].forEach(id=>{
     const o=$(id).options; o[0].text="سرور ۱"; o[0].title=location.hostname;
     o[1].text=tnCfg.conf?"سرور ۲":"سرور ۲ (تانل نصب نیست)"; o[1].title=tnCfg.host||""; o[1].disabled=!tnCfg.conf;
     if(!tnCfg.conf&&$(id).value==="B") $(id).value="A";
@@ -5832,13 +5912,13 @@ async function saveUser(edit){
   const b=edit?{edit:1,u:$("eu").value,pw:$("epw").value,pt:$("ept").value,en:$("een").value,tm:$("eex").value==="B"?"tunnel":"direct",cx:$("ecx").value,q:$("eq").value,l:$("el").value,d:$("ed").value,rst:$("erst").checked}
               :{edit:0,u:$("nu").value,pw:$("npw").value,pt:$("npt").value,en:$("nen").value,tm:$("nex").value==="B"?"tunnel":"direct",cx:$("ncx").value,q:$("nq").value,l:$("nl").value,d:$("nd").value};
   if(!edit&&$("ntype").value==="rl"){
-    const r=await api("/api/reality/peer","POST",{u:b.u,q:b.q,l:b.l,d:b.d,tm:b.tm});
+    const r=await api("/api/reality/peer","POST",{u:b.u,q:b.q,l:b.l,d:b.d,tm:b.tm,en:b.en});
     if(r.ok){$("nu").value="";load(0);loadRl();alert(L("اکانت Reality ساخته شد؛ لینک و QR آن در تب Reality است.","Reality account created; its link and QR are in the Reality tab."))} else alert(r.msg||"Error"); return}
   if(!edit&&$("ntype").value==="awg"){
-    const r=await api("/api/awg/peer","POST",{u:b.u,q:b.q,d:b.d,tm:b.tm});
+    const r=await api("/api/awg/peer","POST",{u:b.u,q:b.q,d:b.d,tm:b.tm,en:b.en});
     if(r.ok){$("nu").value="";load(0);loadAwg();alert(L("اکانت AmneziaWG ساخته شد؛ کانفیگش را از تب AmneziaWG دانلود کن.","AmneziaWG account created; download its config in the AmneziaWG tab."))} else alert(r.msg||"Error"); return}
   if(!edit&&$("ntype").value==="snell"){
-    const r=await api("/api/snell/acct","POST",{u:b.u,q:b.q,l:b.l,d:b.d,key:$("nkey").value,tm:b.tm});
+    const r=await api("/api/snell/acct","POST",{u:b.u,q:b.q,l:b.l,d:b.d,key:$("nkey").value,tm:b.tm,en:b.en});
     if(r.ok){$("nu").value="";load(0);loadSnell();alert(L("اکانت Snell ساخته شد؛ خط اتصال در تب Snell است.","Snell account created; its client line is in the Snell tab."))} else alert(r.msg||"Error"); return}
   const r=await api("/api/user/save","POST",b);
   if(r.ok){$("eBox").classList.add("hid");$("nu").value="";$("npw").value="";load(0); if(r.warn==="tls_off") alert(L("حساب ذخیره شد، ولی SSH روی TLS هنوز روشن نیست (تب «TLS و دامنه»).","Account saved, but SSH over TLS is not switched on yet (TLS & Domain tab)."))}else alert(r.msg||"Error");
@@ -5968,7 +6048,7 @@ async function loadSnell(live){
   if($("snellVer").value!=="all") $("snellVer").value=d.ver; $("snellObfs").value=d.obfs; snellRelSw(); }
   $("snellBins").innerHTML=Object.keys(d.bins||{}).map(v=>`<span style="margin-inline-end:.5rem">${d.bins[v]?"✅":"▫️"} v${esc(v)}</span>`).join("")+`<span style="color:var(--mu)">${esc(L("(نسخه‌های ۱ تا ۳ با یک سرور open-snell اجرا می‌شوند)","(versions 1-3 run on one open-snell server)"))}</span>`;
   $("snellAccts").innerHTML=(d.accts||[]).length?`<table style="width:100%;font-size:.76rem;border-collapse:collapse"><tr style="color:var(--mu)"><td>${esc(L("نام","Name"))}</td><td>${esc(L("مصرف","Used"))}</td><td>${esc(L("انقضا","Expiry"))}</td><td>IP</td><td></td></tr>`
-    +d.accts.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}${a.tm==="tunnel"?` <span style="color:var(--pr)" title="${esc(L("خروج از سرور ۲ (تانل)","Leaves through server 2 (tunnel)"))}">Out↪S2</span>`:""}<br><span style="color:var(--mu)">${a.port} · fp ${esc(a.fp)}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.ips.length}/${a.lim}${a.ips.length?"<br><span style='color:var(--mu);font-size:.7rem'>"+a.ips.map(esc).join(", ")+"</span>":""}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellCap(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت Connect بزن","Listens for 10 s; press Connect in the client meanwhile"))}">🔍</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellLine(this.dataset.u)">${esc(L("خط","Line"))}</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellDl(this.dataset.u)" title="${esc(L("دانلود با فرمت و نسخهٔ انتخاب‌شده بالا","Download with the format and version chosen above"))}">⬇</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="snellEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="snellDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>"
+    +d.accts.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}${a.en==="B"?` <span style="color:var(--pr)" title="${esc(a.inw?L("سرور ۲ این پورت را نتوانست بردارد؛ پورت را عوض کن","Server 2 could not take this port over; change the port"):L("ورود از سرور ۲","Enters through server 2"))}">In S2${a.inw?" ⚠":""}</span>`:""}${a.tm==="tunnel"?` <span style="color:var(--pr)" title="${esc(L("خروج از سرور ۲ (تانل)","Leaves through server 2 (tunnel)"))}">Out S2</span>`:""}<br><span style="color:var(--mu)">${a.port} · fp ${esc(a.fp)}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.ips.length}/${a.lim}${a.ips.length?"<br><span style='color:var(--mu);font-size:.7rem'>"+a.ips.map(esc).join(", ")+"</span>":""}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellCap(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت Connect بزن","Listens for 10 s; press Connect in the client meanwhile"))}">🔍</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellLine(this.dataset.u)">${esc(L("خط","Line"))}</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellDl(this.dataset.u)" title="${esc(L("دانلود با فرمت و نسخهٔ انتخاب‌شده بالا","Download with the format and version chosen above"))}">⬇</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="snellEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="snellDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>"
     +(d.kill_ok===false?`<div style="color:var(--wn);font-size:.74rem;margin-top:.3rem">${esc(L("این کرنل قطع اتصال انتخابی (ss -K) را پشتیبانی نمی‌کند؛ محدودیت IP اعمال نمی‌شود.","This kernel does not support targeted socket kill (ss -K): the IP limit is not enforced."))}</div>`:""):"";
   window._snellAccts=d.accts||[];
   $("snellKeys").innerHTML=(d.keys||[]).length?`<table style="width:100%;border-collapse:collapse">`+(d.keys).map(k=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(k.id)}</b></td><td>${k.port} <span style="color:var(--mu)">fp ${esc(k.fp)}</span></td><td>v${esc(k.ver)}${k.obfs!=="off"?" · "+esc(k.obfs):""}${k.mode&&k.mode!=="default"?" · "+esc(k.mode):""}${k.exact?"":` <span title="${esc(L("باینری این نسخه نصب نیست؛ سرور پیش‌فرض (v5) اجرا می‌شود. نسخهٔ همین کلید را از بالا نصب کن.","The binary of this version is not installed; the default server (v5) runs it. Install this version above."))}">⚠️</span>`}</td><td>${k.acct?"👤 "+esc(k.acct):esc(L("آزاد","free"))}</td><td>${k.acct?"":`<button class="btn btn-s btn-d" data-id="${esc(k.id)}" onclick="snellKeyDel(this.dataset.id)">✕</button>`}</td></tr>`).join("")+"</table>":"";
@@ -5994,12 +6074,12 @@ async function snellEdit(u){
   $("snEu").value=u; $("snETit").innerText=L("ویرایش اکانت Snell: ","Edit Snell account: ")+u;
   $("snEkey").innerHTML=free.map(k=>`<option value="${esc(k.id)}">${esc(k.id)} · ${k.port} · v${esc(k.ver)}${k.obfs!=="off"?" · "+esc(k.obfs):""}${k.acct?" ("+esc(L("فعلی","current"))+")":""}</option>`).join("");
   if(a.key) $("snEkey").value=a.key; else $("snEkey").insertAdjacentHTML("afterbegin",`<option value="">${esc(L("کلید فعلی (قدیمی) ","current (legacy) "))}${a.port}</option>`), $("snEkey").value="";
-  $("snEex").value=a.tm==="tunnel"?"B":"A"; $("snEq").value=a.q; $("snEl").value=a.lim; $("snEd").value=""; $("snEnever").checked=false; $("snErst").checked=false;
+  $("snEex").value=a.tm==="tunnel"?"B":"A"; $("snEen").value=a.en==="B"?"B":"A"; $("snEq").value=a.q; $("snEl").value=a.lim; $("snEd").value=""; $("snEnever").checked=false; $("snErst").checked=false;
   $("snEexp").innerText=L("انقضای فعلی: ","Current expiry: ")+a.exp+(a.exp!=="Never"?" ("+a.dl+L(" روز مانده"," days left")+")":"");
   $("snEdit").classList.remove("hid")
 }
 async function snellSave(){
-  const b={edit:1,u:$("snEu").value,q:$("snEq").value,l:$("snEl").value,d:$("snEd").value||"0",rst:$("snErst").checked,never:$("snEnever").checked,key:$("snEkey").value,tm:$("snEex").value==="B"?"tunnel":"direct"};
+  const b={edit:1,u:$("snEu").value,q:$("snEq").value,l:$("snEl").value,d:$("snEd").value||"0",rst:$("snErst").checked,never:$("snEnever").checked,key:$("snEkey").value,tm:$("snEex").value==="B"?"tunnel":"direct",en:$("snEen").value};
   const r=await api("/api/snell/acct","POST",b); if(!r.ok){alert(r.msg||"Error");return}
   $("snEdit").classList.add("hid"); loadSnell()
 }
@@ -6022,7 +6102,7 @@ async function snellDl(u){
   const bl=await r.blob(), a=document.createElement("a"); a.href=URL.createObjectURL(bl); a.download=nm; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000)
 }
 async function snellDel(u){ if(!confirm(L("حذف اکانت Snell ","Delete Snell account ")+u+"؟")) return; await api("/api/snell/acct/del","POST",{u}); loadSnell() }
-const NSSH_IDS=["npw","nen","ncx","npt"];                       // the Out choice (nex) stays for every protocol
+const NSSH_IDS=["npw","ncx","npt"];                             // the In / Out choices (nen, nex) stay for every protocol
 function ntypeSw(){
   const t=$("ntype").value, sn=t==="snell", aw=t==="awg", rl=t==="rl", other=sn||aw||rl;
   $("nkeyBox").classList.toggle("hid",!sn);
@@ -6069,7 +6149,7 @@ async function loadAwg(live){
   const p=d.params; $("awgParams").innerHTML=p?"Profile "+esc(d.profile)+" · Jc="+p.jc+" Jmin="+p.jmin+" Jmax="+p.jmax+" S1-4="+[p.s1,p.s2,p.s3,p.s4].join("/")+" H1-4="+[p.h1,p.h2,p.h3,p.h4].map(esc).join("/")+(p.hpk_fp?" · key fp "+esc(p.hpk_fp):"")+(p.cpa?" · pad "+esc(p.cpa):"")+` · MTU ${d.mtu} <a href="#" onclick="awgRegen();return false">${esc(L("پارامترهای جدید","new parameters"))}</a>`:"";
   window._awgPeers=d.peers||[];
   $("awgPeers").innerHTML=(d.peers||[]).length?`<table style="width:100%;font-size:.76rem;border-collapse:collapse"><tr style="color:var(--mu)"><td>${esc(L("نام","Name"))}</td><td>${esc(L("مصرف","Used"))}</td><td>${esc(L("انقضا","Expiry"))}</td><td>${esc(L("اتصال","Link"))}</td><td></td></tr>`
-    +d.peers.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}${a.tm==="tunnel"?` <span style="color:var(--pr)" title="${esc(L("خروج از سرور ۲ (تانل)","Leaves through server 2 (tunnel)"))}">Out↪S2</span>`:""}<br><span style="color:var(--mu)">${esc(a.ip)}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.hs==null?esc(L("بدون هندشیک","no handshake")):esc(a.hs+" s")}${a.ep?"<br><span style='color:var(--mu)'>"+esc(a.ep)+"</span>":""}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="awgCap(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت وصل شو","Listens for 10 s; connect in the client meanwhile"))}">🔍</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="awgDl(this.dataset.u)">⬇</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="awgEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="awgDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>":"";
+    +d.peers.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}${a.en==="B"?` <span style="color:var(--pr)" title="${esc(a.inw?L("سرور ۲ این پورت را نتوانست بردارد؛ پورت را عوض کن","Server 2 could not take this port over; change the port"):L("ورود از سرور ۲","Enters through server 2"))}">In S2${a.inw?" ⚠":""}</span>`:""}${a.tm==="tunnel"?` <span style="color:var(--pr)" title="${esc(L("خروج از سرور ۲ (تانل)","Leaves through server 2 (tunnel)"))}">Out S2</span>`:""}<br><span style="color:var(--mu)">${esc(a.ip)}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.hs==null?esc(L("بدون هندشیک","no handshake")):esc(a.hs+" s")}${a.ep?"<br><span style='color:var(--mu)'>"+esc(a.ep)+"</span>":""}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="awgCap(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت وصل شو","Listens for 10 s; connect in the client meanwhile"))}">🔍</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="awgDl(this.dataset.u)">⬇</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="awgEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="awgDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>":"";
   if(j.run&&!awgPoll) awgPoll=setInterval(loadAwg,3000);
   if(!j.run&&awgPoll){clearInterval(awgPoll); awgPoll=null}
 }
@@ -6105,12 +6185,12 @@ async function awgCap(u){
 function awgEdit(u){
   const a=(window._awgPeers||[]).find(x=>x.u===u); if(!a) return;
   $("awEu").value=u; $("awETit").innerText=L("ویرایش اکانت AmneziaWG: ","Edit AmneziaWG account: ")+u;
-  $("awEex").value=a.tm==="tunnel"?"B":"A"; $("awEq").value=a.q; $("awEd").value=""; $("awEnever").checked=false; $("awErst").checked=false; $("awEkey").checked=false;
+  $("awEex").value=a.tm==="tunnel"?"B":"A"; $("awEen").value=a.en==="B"?"B":"A"; $("awEq").value=a.q; $("awEd").value=""; $("awEnever").checked=false; $("awErst").checked=false; $("awEkey").checked=false;
   $("awEexp").innerText=L("انقضای فعلی: ","Current expiry: ")+a.exp+(a.exp!=="Never"?" ("+a.dl+L(" روز مانده"," days left")+")":"");
   $("awEdit").classList.remove("hid")
 }
 async function awgSave(){
-  const b={edit:1,u:$("awEu").value,q:$("awEq").value,d:$("awEd").value||"0",rst:$("awErst").checked,never:$("awEnever").checked,newkey:$("awEkey").checked,tm:$("awEex").value==="B"?"tunnel":"direct"};
+  const b={edit:1,u:$("awEu").value,q:$("awEq").value,d:$("awEd").value||"0",rst:$("awErst").checked,never:$("awEnever").checked,newkey:$("awEkey").checked,tm:$("awEex").value==="B"?"tunnel":"direct",en:$("awEen").value};
   const r=await api("/api/awg/peer","POST",b); if(!r.ok){alert(r.msg||"Error");return}
   $("awEdit").classList.add("hid"); loadAwg()
 }
@@ -6131,7 +6211,7 @@ async function loadRl(live){
   $("rlTests").innerHTML=(d.tests||[]).length?(d.tests).map(t=>`${t.ok&&t.h2?"✅":"❌"} ${esc(t.host)} ${t.ok?t.ms+" ms":"—"}${t.ok&&!t.h2?" (no h2)":""}${t.host===d.sni?" ← "+esc(L("انتخاب‌شده","chosen")):""}`).join(" · "):"";
   window._rlPeers=d.peers||[];
   $("rlPeers").innerHTML=(d.peers||[]).length?`<table style="width:100%;font-size:.76rem;border-collapse:collapse"><tr style="color:var(--mu)"><td>${esc(L("نام","Name"))}</td><td>${esc(L("مصرف","Used"))}</td><td>${esc(L("انقضا","Expiry"))}</td><td>IP</td><td></td></tr>`
-    +d.peers.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}${a.tm==="tunnel"?` <span style="color:var(--pr)" title="${esc(L("خروج از سرور ۲ (تانل)","Leaves through server 2 (tunnel)"))}">Out↪S2</span>`:""}<br><span style="color:var(--mu)">id ${esc(a.fp)}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.ips.length}/${a.lim>0?a.lim:"∞"}${a.ips.length?"<br><span style='color:var(--mu);font-size:.7rem'>"+a.ips.map(esc).join(", ")+"</span>":""}${a.blocked.length?"<br><span style='color:var(--wn)'>⛔ "+a.blocked.map(esc).join(", ")+"</span>":""}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlCap(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت وصل شو","Listens for 10 s; connect in the client meanwhile"))}">🔍</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlCopy(this.dataset.u)" title="${esc(L("کپی لینک vless://","Copy the vless:// link"))}">📋</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlQrShow(this.dataset.u)">QR</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlDl(this.dataset.u)">⬇</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="rlEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="rlDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>":"";
+    +d.peers.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}${a.en==="B"?` <span style="color:var(--pr)" title="${esc(a.inw?L("سرور ۲ این پورت را نتوانست بردارد؛ پورت را عوض کن","Server 2 could not take this port over; change the port"):L("ورود از سرور ۲","Enters through server 2"))}">In S2${a.inw?" ⚠":""}</span>`:""}${a.tm==="tunnel"?` <span style="color:var(--pr)" title="${esc(L("خروج از سرور ۲ (تانل)","Leaves through server 2 (tunnel)"))}">Out S2</span>`:""}<br><span style="color:var(--mu)">id ${esc(a.fp)}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.ips.length}/${a.lim>0?a.lim:"∞"}${a.ips.length?"<br><span style='color:var(--mu);font-size:.7rem'>"+a.ips.map(esc).join(", ")+"</span>":""}${a.blocked.length?"<br><span style='color:var(--wn)'>⛔ "+a.blocked.map(esc).join(", ")+"</span>":""}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlCap(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت وصل شو","Listens for 10 s; connect in the client meanwhile"))}">🔍</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlCopy(this.dataset.u)" title="${esc(L("کپی لینک vless://","Copy the vless:// link"))}">📋</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlQrShow(this.dataset.u)">QR</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="rlDl(this.dataset.u)">⬇</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="rlEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="rlDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>":"";
   if(j.run&&!rlPoll) rlPoll=setInterval(loadRl,3000);
   if(!j.run&&rlPoll){clearInterval(rlPoll); rlPoll=null}
 }
@@ -6180,11 +6260,11 @@ async function rlCap(u){
 }
 function rlEdit(u){
   const a=(window._rlPeers||[]).find(x=>x.u===u); if(!a) return;
-  $("rlEu").value=u; $("rlETit").innerText=L("ویرایش اکانت Reality: ","Edit Reality account: ")+u; $("rlEex").value=a.tm==="tunnel"?"B":"A"; $("rlEq").value=a.q; $("rlEl").value=a.lim; $("rlEd").value=""; $("rlEnever").checked=false; $("rlErst").checked=false; $("rlEid").checked=false;
+  $("rlEu").value=u; $("rlETit").innerText=L("ویرایش اکانت Reality: ","Edit Reality account: ")+u; $("rlEex").value=a.tm==="tunnel"?"B":"A"; $("rlEen").value=a.en==="B"?"B":"A"; $("rlEq").value=a.q; $("rlEl").value=a.lim; $("rlEd").value=""; $("rlEnever").checked=false; $("rlErst").checked=false; $("rlEid").checked=false;
   $("rlEexp").innerText=L("انقضای فعلی: ","Current expiry: ")+a.exp+(a.exp!=="Never"?" ("+a.dl+L(" روز مانده"," days left")+")":""); $("rlEdit").classList.remove("hid")
 }
 async function rlSave(){
-  const r=await api("/api/reality/peer","POST",{edit:1,u:$("rlEu").value,q:$("rlEq").value,l:$("rlEl").value,d:$("rlEd").value||"0",rst:$("rlErst").checked,never:$("rlEnever").checked,newid:$("rlEid").checked,tm:$("rlEex").value==="B"?"tunnel":"direct"});
+  const r=await api("/api/reality/peer","POST",{edit:1,u:$("rlEu").value,q:$("rlEq").value,l:$("rlEl").value,d:$("rlEd").value||"0",rst:$("rlErst").checked,never:$("rlEnever").checked,newid:$("rlEid").checked,tm:$("rlEex").value==="B"?"tunnel":"direct",en:$("rlEen").value});
   if(!r.ok){alert(r.msg||"Error");return} $("rlEdit").classList.add("hid"); loadRl()
 }
 async function rlDel(u){ if(!confirm(L("حذف اکانت Reality ","Delete Reality account ")+u+"؟")) return; await api("/api/reality/peer/del","POST",{u}); $("rlCapOut").style.display="none"; $("rlQrBox").style.display="none"; loadRl() }

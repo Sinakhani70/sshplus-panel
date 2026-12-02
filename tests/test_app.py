@@ -1811,6 +1811,19 @@ class TunnelRouteTests(IpLimitsTogether):
             app.snell_tun_apply("sn1", "direct"); self.assertFalse(os.path.exists(p))
         finally: app.SNELL_SYSTEMD, app.tun_user_ensure = keep
 
+    def test_in_through_server_two_uses_its_address_and_forwards_the_ports(self):
+        tc = {"TUN_HOST": "198.51.100.9", "REV_MAP": "443:8443", "REV_SKIPPED": "444"}
+        with mock.patch.object(app, "tconf", return_value=tc):
+            self.assertEqual(app.in_ep("B", 443, "203.0.113.5"), ("198.51.100.9", 8443))
+            self.assertEqual(app.in_ep("B", 51821, "203.0.113.5", True), ("198.51.100.9", 51821))      # UDP: same number
+            self.assertEqual(app.in_ep("A", 443, "203.0.113.5"), ("203.0.113.5", 443))
+            self.assertTrue(app.in_skipped("B", 444)); self.assertFalse(app.in_skipped("A", 444))
+        c = app.rl_cfg(); c["peers"] = self.peers(); c["peers"][0]["en"] = "B"; c["port"] = 443; app.rl_save(c)
+        self.assertIn(443, app.rev_extra_tcp())
+        self.ok[0] = False
+        self.assertEqual(app.rl_peer_save({"u": "a", "edit": 1, "en": "B"})[0], 400)       # entry through server 2 needs the tunnel
+        self.assertIn("/etc/sshplus-exit.udp", app.REMOTE_SCRIPT); self.assertIn("-p udp", app.REMOTE_SCRIPT)
+
     def test_removing_the_tunnel_makes_the_accounts_direct(self):
         c = app.rl_cfg(); c["peers"] = self.peers(); c["on"] = True; app.rl_save(c)
         with mock.patch.object(app, "cmd", return_value=(0, "", "")), mock.patch.object(app, "snell_accts", return_value=[]):
