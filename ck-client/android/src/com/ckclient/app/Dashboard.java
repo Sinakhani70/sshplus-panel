@@ -132,7 +132,7 @@ final class Dashboard {
             final int idx = i;
             LinearLayout tile = new LinearLayout(a);
             tile.setOrientation(LinearLayout.VERTICAL);
-            tile.setBackground(Ui.rounded(a, Ui.CARD, Ui.BORDER, 14));
+            tile.setBackground(Ui.glass(a, 14));
             tile.setPadding(Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12));
             tile.addView(Ui.text(a, UNLOCK[i], 13, Ui.TEXT, true));
             unlockState[i] = Ui.text(a, a.getString(R.string.d_tap), 12, Ui.MUTED, true);
@@ -313,7 +313,7 @@ final class Dashboard {
 
     private ScrollView page() {
         ScrollView sv = new ScrollView(a);
-        sv.setBackgroundColor(Ui.BG);
+        sv.setBackground(Ui.pageBackground());
         sv.setFillViewport(true);
         LinearLayout root = new LinearLayout(a);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -327,7 +327,8 @@ final class Dashboard {
     private LinearLayout card(LinearLayout parent, String title, TextView action) {
         LinearLayout c = new LinearLayout(a);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(Ui.rounded(a, Ui.CARD, Ui.BORDER, 18));
+        c.setBackground(Ui.glass(a, 18));
+        c.setElevation(Ui.dp(a, 4));
         int p = Ui.dp(a, 16);
         c.setPadding(p, p, p, p);
         LinearLayout head = new LinearLayout(a);

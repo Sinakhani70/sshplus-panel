@@ -22,6 +22,7 @@ import (
 	"github.com/lxn/walk"
 
 	"ckclient/awg"
+	"ckclient/vless"
 	"github.com/lxn/win"
 	"golang.org/x/sys/windows"
 )
@@ -187,7 +188,7 @@ type gui struct {
 	cmb   *walk.ComboBox
 	lb    *walk.ListBox
 	pages []*walk.Composite
-	nav   []*flatButton
+	navw  *navBar
 	cur   int
 	dash  *dashboard
 	logs  *walk.TextEdit
@@ -304,19 +305,12 @@ func (g *gui) build() error {
 			walk.Rectangle{X: px(48), Y: 0, Width: px(86), Height: px(44)}, walk.TextLeft|walk.TextVCenter|walk.TextSingleLine)
 	})
 	brand.SetMinMaxSize(walk.Size{Height: 44}, walk.Size{Height: 44})
-	navFont := font(10, walk.FontBold)
-	for i, t := range []string{"\u2302   Home", "\u25a6   Dashboard", "\u21c4   Profiles", "\u2605   Unlock", "\u2630   Logs", "\u2699   Settings"} {
-		i := i
-		fb := newFlatButton(side, t, cBG, cMuted, navFont, func() { g.showPage(i) })
-		fb.left = true
-		fb.SetMinMaxSize(walk.Size{Height: 40}, walk.Size{Height: 40})
-		g.nav = append(g.nav, fb)
-	}
+	g.navw = newNavBar(side, g, []string{"\u2302   Home", "\u25a6   Dashboard", "\u21c4   Profiles", "\u2605   Unlock", "\u2630   Logs", "\u2699   Settings"}, func(i int) { g.showPage(i) })
 	walk.NewVSpacer(side)
 
 	// ---- Home: status card, connect button, quick profile switch
 	g.hero, _ = walk.NewCustomWidgetPixels(pageHome, 0, g.paintHero)
-	g.hero.SetMinMaxSize(walk.Size{Width: 440, Height: 250}, walk.Size{Width: 440, Height: 250})
+	g.hero.SetMinMaxSize(walk.Size{Width: 380, Height: 250}, walk.Size{Height: 250})
 	g.conn = newFlatButton(pageHome, "Connect", cPrim, cPrimDk, font(12, walk.FontBold), g.toggle)
 	g.conn.SetMinMaxSize(walk.Size{Height: 50}, walk.Size{Height: 50})
 	hl, _ := walk.NewLabel(pageHome)
@@ -337,12 +331,12 @@ func (g *gui) build() error {
 	g.dash = newDashboard(g)
 	dsh := g.dash
 	dsh.trafficW, _ = walk.NewCustomWidgetPixels(pageDash, 0, dsh.paintTraffic)
-	dsh.trafficW.SetMinMaxSize(walk.Size{Width: 440, Height: 212}, walk.Size{Width: 440, Height: 212})
+	dsh.trafficW.SetMinMaxSize(walk.Size{Width: 380, Height: 212}, walk.Size{Height: 212})
 	dsh.ipW, _ = walk.NewCustomWidgetPixels(pageDash, 0, dsh.paintIP)
-	dsh.ipW.SetMinMaxSize(walk.Size{Width: 440, Height: 156}, walk.Size{Width: 440, Height: 156})
+	dsh.ipW.SetMinMaxSize(walk.Size{Width: 380, Height: 156}, walk.Size{Height: 156})
 	dsh.ipW.MouseDown().Attach(dsh.ipMouse)
 	dsh.siteW, _ = walk.NewCustomWidgetPixels(pageDash, 0, dsh.paintSites)
-	dsh.siteW.SetMinMaxSize(walk.Size{Width: 440, Height: 118}, walk.Size{Width: 440, Height: 118})
+	dsh.siteW.SetMinMaxSize(walk.Size{Width: 380, Height: 118}, walk.Size{Height: 118})
 	walk.NewVSpacer(pageDash) // content stays compact at the top
 	dsh.siteW.MouseDown().Attach(dsh.siteMouse)
 
@@ -354,7 +348,7 @@ func (g *gui) build() error {
 	ua := newFlatButton(pageUnlock, "Test all", cPrim, cPrimDk, font(9, walk.FontBold), dsh.testAllUnlock)
 	ua.SetMinMaxSize(walk.Size{Height: 32}, walk.Size{Height: 32})
 	dsh.unlockW, _ = walk.NewCustomWidgetPixels(pageUnlock, 0, dsh.paintUnlock)
-	dsh.unlockW.SetMinMaxSize(walk.Size{Width: 440, Height: 300}, walk.Size{Width: 440, Height: 300})
+	dsh.unlockW.SetMinMaxSize(walk.Size{Width: 380, Height: 300}, walk.Size{Height: 300})
 	walk.NewVSpacer(pageUnlock)
 	dsh.unlockW.MouseDown().Attach(dsh.unlockMouse)
 
@@ -437,11 +431,11 @@ func (g *gui) build() error {
 	walk.NewVSpacer(pageSettings)
 	g.showPage(0)
 
-	mw.SetMinMaxSize(walk.Size{Width: 646, Height: 580}, walk.Size{Width: 646, Height: 580})
+	mw.SetMinMaxSize(walk.Size{Width: 640, Height: 560}, walk.Size{})
 	mw.SetSize(walk.Size{Width: 646, Height: 580})
 	hw := mw.Handle()
 	st := win.GetWindowLong(hw, win.GWL_STYLE)
-	win.SetWindowLong(hw, win.GWL_STYLE, st&^win.WS_MAXIMIZEBOX&^win.WS_THICKFRAME)
+	win.SetWindowLong(hw, win.GWL_STYLE, st|win.WS_MAXIMIZEBOX|win.WS_THICKFRAME)
 	darkTitleBar(mw)
 
 	// close = hide to tray while connected, otherwise quit
@@ -513,12 +507,8 @@ func (g *gui) showPage(i int) {
 	for k, p := range g.pages {
 		p.SetVisible(k == i)
 	}
-	for k, b := range g.nav {
-		if k == i {
-			b.set(b.text, cCard, cPrim)
-		} else {
-			b.set(b.text, cBG, cMuted)
-		}
+	if g.navw != nil {
+		g.navw.setSel(i)
 	}
 }
 
@@ -583,6 +573,11 @@ func (g *gui) importText(text string) {
 // profileTag is the short protocol label shown next to a profile's name.
 func profileTag(p *Profile) string {
 	switch {
+	case p.isVLESS():
+		if l, err := vless.ParseLink(p.Link); err == nil {
+			return l.Tag()
+		}
+		return "VLESS"
 	case p.isAWG():
 		if c, err := awg.Parse(p.Conf); err == nil {
 			return "AmneziaWG " + c.Version()
@@ -692,9 +687,7 @@ func (g *gui) paintHero(c *walk.Canvas, _ walk.Rectangle) error {
 
 	// status card
 	card := walk.Rectangle{X: px(16), Y: px(84), Width: r.Width - px(32), Height: px(152)}
-	c.FillRoundedRectanglePixels(brush(cBorder), card, walk.Size{Width: px(16), Height: px(16)})
-	inner := walk.Rectangle{X: card.X + 1, Y: card.Y + 1, Width: card.Width - 2, Height: card.Height - 2}
-	c.FillRoundedRectanglePixels(brush(cCard), inner, walk.Size{Width: px(15), Height: px(15)})
+	drawGlass(c, card, px(16))
 
 	col := cMuted
 	switch g.snap.State {
@@ -768,6 +761,10 @@ func (g *gui) paintHero(c *walk.Canvas, _ walk.Rectangle) error {
 // ---------------------------------------------------------------- profile editor
 
 func (g *gui) edit(p *Profile) {
+	if p != nil && p.isVLESS() {
+		walk.MsgBox(g.mw, appName, "VLESS accounts come from their link. To change one, delete it and import the new vless:// link (Import from the clipboard).", walk.MsgBoxIconInformation)
+		return
+	}
 	if p != nil && p.isAWG() {
 		walk.MsgBox(g.mw, appName, "AmneziaWG profiles come from the panel's .conf file. To change one, delete it and import the new file (Profiles > File... or Import from the clipboard).", walk.MsgBoxIconInformation)
 		return

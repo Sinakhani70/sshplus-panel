@@ -32,6 +32,9 @@ final class Profile {
     /** AmneziaWG: "password" holds the whole .conf text (it contains the private key; Store encrypts it). */
     boolean isAwg() { return "awg".equals(type); }
 
+    /** VLESS: "password" holds the vless:// link (it contains the account id; Store encrypts it). */
+    boolean isVless() { return "vless".equals(type); }
+
     JSONObject toJson(boolean withPassword) throws JSONException {
         JSONObject o = new JSONObject();
         o.put("name", name);
@@ -43,7 +46,7 @@ final class Profile {
         o.put("port", port);
         o.put("user", user);
         // for a Snell profile the secret is the PSK
-        if (withPassword) o.put(isSnell() ? "psk" : (isAwg() ? "conf" : "password"), password);
+        if (withPassword) o.put(isSnell() ? "psk" : (isAwg() ? "conf" : (isVless() ? "link" : "password")), password);
         o.put("address", address);
         o.put("mtu", mtu);
         o.put("transport", transport);
@@ -76,6 +79,7 @@ final class Profile {
         p.password = o.optString("password", "");
         if (p.isSnell()) p.password = o.optString("psk", p.password);
         if (p.isAwg()) p.password = o.optString("conf", p.password);
+        if (p.isVless()) p.password = o.optString("link", p.password);
         p.address = o.optString("address", "");
         p.mtu = o.optInt("mtu", 0);
         p.transport = o.optString("transport", "direct");
