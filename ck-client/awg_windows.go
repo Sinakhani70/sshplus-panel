@@ -54,24 +54,37 @@ func (o *awgOutbound) Connected() bool {
 	return err == nil && !hs.IsZero() && time.Since(hs) < 3*time.Minute
 }
 
-// measure times a TCP connect to the tunnel's DNS server (through the tunnel) every few seconds.
+// measure times a TCP connect through the tunnel every few seconds: the tunnel's DNS server first,
+// then a few well-known hosts (the server's network often blocks one of them); the first that
+// answers is kept. A refused connection counts: the far end was reached.
 func (o *awgOutbound) measure() {
-	t := time.NewTicker(3 * time.Second)
-	defer t.Stop()
+	targets := []string{net.JoinHostPort(o.dns, "53"), "1.1.1.1:80", "8.8.8.8:53", "9.9.9.9:53", "8.8.8.8:443"}
+	cur := 0
+	try := func(t string) int64 {
+		start := time.Now()
+		c, err := net.DialTimeout("tcp", t, 2500*time.Millisecond)
+		if err == nil {
+			c.Close()
+		} else if !strings.Contains(err.Error(), "refused") && !strings.Contains(err.Error(), "actively refused") {
+			return -1
+		}
+		return max(time.Since(start).Milliseconds(), 1)
+	}
+	tick := time.NewTicker(3 * time.Second)
+	defer tick.Stop()
 	for {
 		select {
 		case <-o.stop:
 			return
-		case <-t.C:
-			start := time.Now()
-			c, err := net.DialTimeout("tcp", net.JoinHostPort(o.dns, "53"), 4*time.Second)
-			o.mu.Lock()
-			if err != nil {
-				o.ping = -1
-			} else {
-				o.ping = max(time.Since(start).Milliseconds(), 1)
-				c.Close()
+		case <-tick.C:
+			ms := try(targets[cur])
+			for i := 1; ms < 0 && i < len(targets); i++ {
+				if m := try(targets[(cur+i)%len(targets)]); m >= 0 {
+					cur, ms = (cur+i)%len(targets), m
+				}
 			}
+			o.mu.Lock()
+			o.ping = ms
 			o.mu.Unlock()
 		}
 	}

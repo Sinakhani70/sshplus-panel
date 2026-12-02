@@ -272,25 +272,45 @@ func (o *awgOut) counters() (up, down, pingMs int64, link bool) {
 	return tx, rx, o.ping.Load(), !hs.IsZero() && time.Since(hs) < 3*time.Minute
 }
 
-// measure: the time of a TCP connect to the tunnel's DNS server, through the tunnel.
+// measure: the time of a TCP connect through the tunnel. The tunnel's DNS server is tried first,
+// then a few well-known hosts (a server's network often blocks one of them, for example 1.1.1.1:53
+// or :443); the first one that answers is kept until it stops answering. A refused connection is
+// an answer too: the far end was reached.
 func (o *awgOut) measure() {
-	t := time.NewTicker(3 * time.Second)
-	defer t.Stop()
+	targets := []netip.AddrPort{
+		netip.AddrPortFrom(o.own.dns, 53),
+		netip.MustParseAddrPort("1.1.1.1:80"),
+		netip.MustParseAddrPort("8.8.8.8:53"),
+		netip.MustParseAddrPort("9.9.9.9:53"),
+		netip.MustParseAddrPort("8.8.8.8:443"),
+	}
+	cur := 0
+	try := func(t netip.AddrPort) int64 {
+		start := time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
+		defer cancel()
+		c, err := o.own.dialIP(ctx, t.Addr(), t.Port())
+		if err == nil {
+			c.Close()
+		} else if !strings.Contains(err.Error(), "refused") {
+			return -1
+		}
+		return max(time.Since(start).Milliseconds(), 1)
+	}
+	tick := time.NewTicker(3 * time.Second)
+	defer tick.Stop()
 	for {
 		select {
 		case <-o.done:
 			return
-		case <-t.C:
-			start := time.Now()
-			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			c, err := o.own.dialIP(ctx, o.own.dns, 53)
-			cancel()
-			if err != nil {
-				o.ping.Store(-1)
-				continue
+		case <-tick.C:
+			ms := try(targets[cur])
+			for i := 1; ms < 0 && i < len(targets); i++ {
+				if m := try(targets[(cur+i)%len(targets)]); m >= 0 {
+					cur, ms = (cur+i)%len(targets), m
+				}
 			}
-			o.ping.Store(max(time.Since(start).Milliseconds(), 1))
-			c.Close()
+			o.ping.Store(ms)
 		}
 	}
 }
