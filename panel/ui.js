@@ -419,6 +419,7 @@ function ntypeSw(){
   $("nkeyBox").classList.toggle("hid",!sn);
   NSSH_IDS.forEach(i=>{const b=$(i).closest("div"); if(b) b.classList.toggle("hid",other)});
   $("nHint").style.display=$("nCx").style.display=other?"none":"";
+  { const nb=$("nl").closest("div"); if(nb) nb.classList.toggle("hid",aw) }              // AmneziaWG: 1 key = 1 device, there is no IP limit
   if(sn) loadSnellKeys()
 }
 async function loadSnellKeys(){

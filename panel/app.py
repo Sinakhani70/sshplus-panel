@@ -674,9 +674,27 @@ def snell_ips_by_port(text=None):
 
 def snell_client_ips(port): return snell_ips_by_port().get(port,[])
 
+def ip_sort_key(i):
+  try: v=ipaddress.ip_address(i); return (v.version,int(v))
+  except ValueError: return (9,0)
+
 def snell_limit_victims(ips,seen,lim):
-  # keep the `lim` addresses seen first, return the rest (newest first-sighting) to be cut
-  order=sorted(ips,key=lambda i:(seen.get(i,1<<62),i)); return order[max(1,lim):]
+  # keep the `lim` addresses seen first, return the rest (newest first-sighting) to be cut; a tie (addresses first seen in the same pass) is broken by the
+  # numeric address, so the choice is stable
+  order=sorted(ips,key=lambda i:(seen.get(i,1<<62),ip_sort_key(i))); return order[max(1,lim):]
+
+SNELL_SEEN_F="/run/sshplus-ipseen-snell.json"; RL_SEEN_F="/run/sshplus-ipseen-reality.json"
+def ipseen_load(path):
+  # first-seen times of client addresses survive a restart of the panel (they live in /run: gone at reboot, when every connection is new anyway);
+  # without them every connected address would be "new" after a restart and the cut address could be an old, working device
+  try:
+    d=json.load(open(path))
+    return {str(n):{str(i):float(t) for i,t in m.items()} for n,m in d.items() if isinstance(m,dict)}
+  except (OSError,ValueError,AttributeError,TypeError): return {}
+
+def ipseen_save(path,d):
+  try: wjson(path,{n:m for n,m in d.items() if m})
+  except OSError: pass
 
 def snell_acct_tick(a,c,info,table,now=None):
   """one pass for one account (info = snell_unit_info row, table = snell_ips_by_port): count bytes, stop/start the process, enforce the device limit.
@@ -704,6 +722,7 @@ def snell_loop_once():
   if not os.path.exists(SNELL_BIN): return
   accts=snell_accts()
   if not accts: return
+  if not SNELL_LIM.get("loaded"): SNELL_SEEN.update(ipseen_load(SNELL_SEEN_F)); SNELL_LIM["loaded"]=True
   c=snell_cfg(); info=snell_unit_info(accts); table=snell_ips_by_port(); deltas={}
   for a in accts:
     d=snell_acct_tick(a,c,info.get(a["name"],{}),table)
@@ -713,6 +732,7 @@ def snell_loop_once():
       cur=snell_accts()
       for x in cur: x["used"]+=deltas.get(x["name"],0)
       snell_accts_save(cur)
+  ipseen_save(SNELL_SEEN_F,SNELL_SEEN)
 
 def snell_loop():
   while True:
@@ -1498,7 +1518,7 @@ def rl_connected(c,text=None):
 
 def rl_block(c,ip,email,now=None):
   now=time.time() if now is None else now
-  if ip in RL_BLOCKED: return
+  if ip in RL_BLOCKED or ":" in ip: return                      # Reality listens on IPv4 only; an IPv6 address would need ip6tables
   cmd(["iptables","-I","INPUT","-s",ip,"-p","tcp","--dport",str(c["port"]),"-m","comment","--comment","sshplus-rl","-j","DROP"])
   cmd(["ss","-K","state","established","sport","=",":%d"%c["port"],"dst",ip])
   RL_BLOCKED[ip]=(email,now+RL_BLOCK_SECS,c["port"])
@@ -1559,8 +1579,8 @@ def rl_loop_once():
   if not c["on"] or not os.path.exists(RL_BIN) or not c["pbk"]: return
   rl_collect()
   with RL_LOCK: rl_restart_if_changed(rl_cfg())
-  if not RL_SEEN.get("_cleaned"): rl_unblock_all(); RL_SEEN["_cleaned"]=1               # rules of an earlier run
-  rl_limit_tick(rl_cfg())
+  if not RL_SEEN.get("_cleaned"): rl_unblock_all(); RL_IPSEEN.update(ipseen_load(RL_SEEN_F)); RL_SEEN["_cleaned"]=1               # rules of an earlier run; first-seen times
+  rl_limit_tick(rl_cfg()); ipseen_save(RL_SEEN_F,RL_IPSEEN)
 
 def rl_loop():
   while True:

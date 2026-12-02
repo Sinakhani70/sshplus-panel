@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.9.25 — review of the simultaneous-IP limits (SSH, Snell, Reality, AmneziaWG)
+Checked together with a test that runs all of them against the same simulated connection table (one client address connected to three services at once).
+### No interference found
+- Every service acts only on its own port: SSH cuts Dropbear/sshd processes, Snell kills sockets of its account's port (`ss -K ... sport = :PORT`), Reality blocks `--dport <its port>` (iptables rule tagged `sshplus-rl`) — a client address that is on all three is limited per service, never across.
+### Problems found and fixed
+- **After a restart of the panel the cut address could be an old, working device** (Snell and Reality remember "first seen" only in memory, so every connected address looked new and the tie went to the text order of the address). The times are now kept in `/run` (`sshplus-ipseen-*.json`, gone at reboot, when every connection is new anyway) and read back at start.
+- **Tie-break by text** (`198.51.100.10` < `198.51.100.9`): now numeric, IPv4 before IPv6.
+- **Reality + IPv6**: an IPv6 address could be recorded as "blocked" although `iptables` (IPv4) cannot block it; Reality listens on IPv4 only, so these are skipped.
+- **AmneziaWG**: the new-user form showed the "simultaneous IP" field for it although AmneziaWG has no IP limit (1 key = 1 device) and ignored the value: the field is now hidden for that type.
+### Known limits (unchanged)
+- Addresses behind one NAT count as one; an address that two Reality accounts used goes to the last one; Snell's `ss -K` and Reality's iptables rules were not run against the real services.
+
 ## v1.9.24 — Reality: simultaneous IP limit per account
 ### Added
 - **"Simultaneous IPs (0 = unlimited)"** in the Reality account edit dialog (and from the new-user form): the panel reads Xray's access log (which account used which address) and the kernel's connection table (which addresses are connected) every 10 s; an account over its limit loses its **newest** extra addresses: sockets killed with `ss -K` and the address blocked for 5 minutes by an iptables rule tagged `sshplus-rl` (removed after the time, when Reality is turned off, and at panel start). The accounts table shows `connected/limit` and blocked addresses.
