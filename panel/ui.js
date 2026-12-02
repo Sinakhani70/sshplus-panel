@@ -839,9 +839,10 @@ async function tunRemove(){
 }
 if(LANG==="en") setLang("en",true); else{document.documentElement.lang="fa";document.documentElement.dir="rtl";document.querySelectorAll(".langBtn").forEach(b=>b.textContent="EN")}
 if(tok){$("lBox").classList.add("hid");load(1);loadTpl().catch(()=>{})}
-setInterval(()=>{if(tok&&$("lBox").classList.contains("hid"))load(0)},4000);
+const LIVE_MS=5000;                                    // every tab that shows live numbers (users, Snell, AmneziaWG, Reality) redraws every 5 s
+setInterval(()=>{if(tok&&$("lBox").classList.contains("hid"))load(0)},LIVE_MS);
 // the Snell / AmneziaWG / Reality tabs refresh themselves while they are open (tables and status only: the form fields are left alone)
-setInterval(()=>{if(tok&&$("lBox").classList.contains("hid")&&!document.hidden){ if(!$("secN").classList.contains("hid")) loadSnell(true); else if(!$("secW").classList.contains("hid")) loadAwg(true); else if(!$("secR").classList.contains("hid")) loadRl(true) }},4000);
+setInterval(()=>{if(tok&&$("lBox").classList.contains("hid")&&!document.hidden){ if(!$("secN").classList.contains("hid")) loadSnell(true); else if(!$("secW").classList.contains("hid")) loadAwg(true); else if(!$("secR").classList.contains("hid")) loadRl(true) }},LIVE_MS);
 setInterval(()=>{if(tok&&$("lBox").classList.contains("hid")&&!$("secT").classList.contains("hid"))loadTun()},2000);
 setInterval(()=>{if(tok&&$("lBox").classList.contains("hid")&&!$("secH").classList.contains("hid"))loadHist()},60000);
 setInterval(()=>{if(tok&&$("lBox").classList.contains("hid")&&!$("secH").classList.contains("hid"))loadUdp()},3000);

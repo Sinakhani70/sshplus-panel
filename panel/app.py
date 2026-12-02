@@ -558,6 +558,7 @@ def _snell_regen_impl():
 # Snell itself has no accounts; the panel counts the bytes of each process (systemd IP accounting) and stops it when the account is over.
 SNELL_DIR="/etc/SSHPlus/snell"; SNELL_UNIT="sshplus-snell@"
 SNELL_PORTS=range(21000,22000)
+USAGE_TICK=5                                          # seconds between two reads of the volume counters (Snell, AmneziaWG, Reality); the tabs redraw every 5 s as well
 SNELL_USED={}; SNELL_LASTC={}; SNELL_SEEN={}; SNELL_LIM={"kill_ok":None}
 SNELL_NAME_RE=re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,23}\Z")
 
@@ -738,7 +739,7 @@ def snell_loop():
   while True:
     try: snell_loop_once()
     except Exception: pass
-    time.sleep(10)
+    time.sleep(USAGE_TICK)
 
 def snell_acct_row(a,host,table=None):
   ips=(snell_ips_by_port() if table is None else table).get(a["port"],[])
@@ -1317,7 +1318,7 @@ def awg_loop():
   while True:
     try: awg_loop_once()
     except Exception: pass
-    time.sleep(10)
+    time.sleep(USAGE_TICK)
 
 def awg_capture(name,secs=10):
   # records the UDP packets to the AmneziaWG port (headers only) while the client connects, and reads the peer's state from `awg show dump`
@@ -1586,7 +1587,7 @@ def rl_loop():
   while True:
     try: rl_loop_once()
     except Exception: pass
-    time.sleep(10)
+    time.sleep(USAGE_TICK)
 
 def rl_state():
   c=rl_cfg(); now=int(time.time())

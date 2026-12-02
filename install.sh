@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-#  SSH Plus Panel v1.9.26  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
+#  SSH Plus Panel v1.9.27  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
 #                            + Tunnel (SSH tun to an exit server, one-click)
 #                            + SSH over TLS (stunnel, domain + Let's Encrypt from the panel)
 #  Target: Ubuntu 22.04 / 24.04 (fresh server), run as root.
@@ -15,7 +15,7 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="1.9.26"
+VERSION="1.9.27"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
@@ -1455,6 +1455,7 @@ def _snell_regen_impl():
 # Snell itself has no accounts; the panel counts the bytes of each process (systemd IP accounting) and stops it when the account is over.
 SNELL_DIR="/etc/SSHPlus/snell"; SNELL_UNIT="sshplus-snell@"
 SNELL_PORTS=range(21000,22000)
+USAGE_TICK=5                                          # seconds between two reads of the volume counters (Snell, AmneziaWG, Reality); the tabs redraw every 5 s as well
 SNELL_USED={}; SNELL_LASTC={}; SNELL_SEEN={}; SNELL_LIM={"kill_ok":None}
 SNELL_NAME_RE=re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,23}\Z")
 
@@ -1635,7 +1636,7 @@ def snell_loop():
   while True:
     try: snell_loop_once()
     except Exception: pass
-    time.sleep(10)
+    time.sleep(USAGE_TICK)
 
 def snell_acct_row(a,host,table=None):
   ips=(snell_ips_by_port() if table is None else table).get(a["port"],[])
@@ -2214,7 +2215,7 @@ def awg_loop():
   while True:
     try: awg_loop_once()
     except Exception: pass
-    time.sleep(10)
+    time.sleep(USAGE_TICK)
 
 def awg_capture(name,secs=10):
   # records the UDP packets to the AmneziaWG port (headers only) while the client connects, and reads the peer's state from `awg show dump`
@@ -2483,7 +2484,7 @@ def rl_loop():
   while True:
     try: rl_loop_once()
     except Exception: pass
-    time.sleep(10)
+    time.sleep(USAGE_TICK)
 
 def rl_state():
   c=rl_cfg(); now=int(time.time())
@@ -6325,9 +6326,10 @@ async function tunRemove(){
 }
 if(LANG==="en") setLang("en",true); else{document.documentElement.lang="fa";document.documentElement.dir="rtl";document.querySelectorAll(".langBtn").forEach(b=>b.textContent="EN")}
 if(tok){$("lBox").classList.add("hid");load(1);loadTpl().catch(()=>{})}
-setInterval(()=>{if(tok&&$("lBox").classList.contains("hid"))load(0)},4000);
+const LIVE_MS=5000;                                    // every tab that shows live numbers (users, Snell, AmneziaWG, Reality) redraws every 5 s
+setInterval(()=>{if(tok&&$("lBox").classList.contains("hid"))load(0)},LIVE_MS);
 // the Snell / AmneziaWG / Reality tabs refresh themselves while they are open (tables and status only: the form fields are left alone)
-setInterval(()=>{if(tok&&$("lBox").classList.contains("hid")&&!document.hidden){ if(!$("secN").classList.contains("hid")) loadSnell(true); else if(!$("secW").classList.contains("hid")) loadAwg(true); else if(!$("secR").classList.contains("hid")) loadRl(true) }},4000);
+setInterval(()=>{if(tok&&$("lBox").classList.contains("hid")&&!document.hidden){ if(!$("secN").classList.contains("hid")) loadSnell(true); else if(!$("secW").classList.contains("hid")) loadAwg(true); else if(!$("secR").classList.contains("hid")) loadRl(true) }},LIVE_MS);
 setInterval(()=>{if(tok&&$("lBox").classList.contains("hid")&&!$("secT").classList.contains("hid"))loadTun()},2000);
 setInterval(()=>{if(tok&&$("lBox").classList.contains("hid")&&!$("secH").classList.contains("hid"))loadHist()},60000);
 setInterval(()=>{if(tok&&$("lBox").classList.contains("hid")&&!$("secH").classList.contains("hid"))loadUdp()},3000);

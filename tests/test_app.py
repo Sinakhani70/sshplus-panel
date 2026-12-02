@@ -1729,6 +1729,14 @@ class IpLimitsTogether(unittest.TestCase):
         self.assertIn('if(!live){ if(document.activeElement!==$("snellPort"))', ui)                                                # the light refresh leaves the form fields alone
         self.assertIn('if(!live){ if(document.activeElement!==$("rlPort"))', ui); self.assertIn('if(!live){ if(document.activeElement!==$("awgPort"))', ui)
 
+    def test_volume_counters_are_read_and_redrawn_every_5_seconds(self):
+        self.assertEqual(app.USAGE_TICK, 5)
+        src = open(os.path.join(ROOT, "panel", "app.py"), encoding="utf-8").read()
+        for fn in ("snell_loop", "awg_loop", "rl_loop"):
+            body = src.split("def %s():" % fn)[1].split("\n\n")[0]; self.assertIn("time.sleep(USAGE_TICK)", body, fn)
+        ui = open(os.path.join(ROOT, "panel", "ui.js"), encoding="utf-8").read()
+        self.assertIn("const LIVE_MS=5000;", ui); self.assertEqual(ui.count("LIVE_MS)"), 2)                                          # users tab and the three live tabs
+
     def test_tie_is_broken_by_the_numeric_address(self):
         self.assertEqual(app.snell_limit_victims(["198.51.100.10", "198.51.100.9"], {}, 1), ["198.51.100.10"])     # 9 < 10 numerically (not as text)
         self.assertEqual(app.snell_limit_victims(["10.0.0.5", "2001:db8::1"], {}, 1), ["2001:db8::1"])              # IPv4 before IPv6

@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.9.27 — volume counters every 5 seconds
+- The volume counters of **Snell, AmneziaWG and Reality** are read every **5 s** (was 10 s; one constant, `USAGE_TICK`), and the Users tab and the three live tabs redraw every **5 s** (was 4 s; one constant, `LIVE_MS`). The SSH accounts' counters were already read every 3 s by the monitor loop and are only redrawn at the new 5 s rhythm.
+- Cost per pass: Snell one `systemctl show` + one `ss`; AmneziaWG one `awg show dump`; Reality one `xray api statsquery` + one `ss` (+ a log read when a limit is set).
+
 ## v1.9.26 — live view of the connected addresses
 - **Snell and Reality tables now list the connected client addresses** (not only the `n/limit` count); AmneziaWG already shows each account's endpoint and handshake age.
 - **The Snell, AmneziaWG and Reality tabs refresh themselves every 4 s while they are open** (like the Users tab always did), only when the browser tab is visible. The light refresh updates tables and status and leaves the port / version / obfs / SNI fields alone, so a choice being made is not reset.
