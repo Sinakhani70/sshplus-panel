@@ -28,9 +28,13 @@ type profile struct {
 	DNS          []string `json:"dns,omitempty"`
 	PingTarget   string   `json:"pingTarget,omitempty"`
 	HostKey      string   `json:"hostKey,omitempty"`
+	Conf         string   `json:"conf,omitempty"`    // awg: the .conf text (holds the private key)
+	Address      string   `json:"address,omitempty"` // awg: the tunnel address from the .conf (for the app's VPN interface)
+	MTU          int      `json:"mtu,omitempty"`     // awg
 }
 
 func (p *profile) isSnell() bool { return p.Type == "snell" }
+func (p *profile) isAWG() bool   { return p.Type == "awg" }
 
 func (p *profile) applyDefaults() {
 	if p.Type == "" {

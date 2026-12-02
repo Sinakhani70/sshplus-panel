@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"ckclient/awg"
 	"ckclient/snell"
 )
 
@@ -51,6 +53,32 @@ func ParseLinks(text string) (string, error) {
 	return string(b), nil
 }
 
+// AWGProfile builds a profile from a .conf file's text.
+func awgProfile(conf string) (*profile, error) {
+	c, err := awg.Parse(conf)
+	if err != nil {
+		return nil, fmt.Errorf("AmneziaWG configuration: %w", err)
+	}
+	_, port, _ := net.SplitHostPort(c.Endpoint)
+	pn, _ := strconv.Atoi(port)
+	name := c.Name
+	if name == "" {
+		name = "AWG-" + c.Host()
+	}
+	p := &profile{Type: "awg", Name: name, Host: c.Host(), Port: pn, Conf: conf, MTU: c.MTU}
+	for _, a := range c.Addresses {
+		if a.Addr().Is4() {
+			p.Address = a.String()
+			break
+		}
+	}
+	for _, d := range c.DNS {
+		p.DNS = append(p.DNS, d.String())
+	}
+	p.applyDefaults()
+	return p, nil
+}
+
 func snellProfile(sp snell.Proxy) *profile {
 	p := &profile{Type: "snell", Name: sp.Name, Host: sp.Host, Port: sp.Port, PSK: sp.PSK, Obfs: sp.Obfs, ObfsHost: sp.ObfsHost, SnellVersion: sp.Version}
 	p.applyDefaults()
@@ -62,6 +90,13 @@ func snellProfile(sp snell.Proxy) *profile {
 func parseLinks(text string) ([]*profile, error) {
 	text = strings.TrimSpace(text)
 	var out []*profile
+	if awg.LooksLikeConf(text) { // an AmneziaWG / WireGuard .conf file
+		p, err := awgProfile(text)
+		if err != nil {
+			return nil, err
+		}
+		return []*profile{p}, nil
+	}
 	if sps, err := snell.Parse(text); err == nil {
 		for _, sp := range sps {
 			out = append(out, snellProfile(sp))

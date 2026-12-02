@@ -49,6 +49,7 @@ type Engine struct {
 
 	out   outbound
 	dev   *memDev
+	atun  *awgTun // AmneziaWG: the device is the packet path
 	ep    *iobased.Endpoint
 	stack *stack.Stack
 
@@ -65,7 +66,11 @@ func NewEngine(profileJSON string, sink PacketSink, ev EventHandler) (*Engine, e
 	if err != nil {
 		return nil, fmt.Errorf("bad profile: %w", err)
 	}
-	if p.isSnell() {
+	if p.isAWG() {
+		if p.Conf == "" {
+			return nil, errors.New("an AmneziaWG profile needs its configuration")
+		}
+	} else if p.isSnell() {
 		if p.Host == "" || p.PSK == "" {
 			return nil, errors.New("a Snell profile needs a server and a PSK")
 		}
@@ -102,6 +107,9 @@ func (e *Engine) Start() error {
 	e.started = true
 	e.mu.Unlock()
 
+	if e.p.isAWG() {
+		return e.startAWG()
+	}
 	if e.p.isSnell() {
 		so := newSnellOut(e.p, e.logf)
 		e.logf("connecting to the Snell server %s:%d (obfs %q)", e.p.Host, e.p.Port, e.p.Obfs)
@@ -159,6 +167,13 @@ func (e *Engine) Start() error {
 
 // InputPacket hands one IP packet read from the device to the engine.
 func (e *Engine) InputPacket(packet []byte) {
+	if t := e.atun; t != nil {
+		select {
+		case t.in <- append([]byte(nil), packet...):
+		default:
+		}
+		return
+	}
 	d := e.dev
 	if d == nil || len(packet) == 0 {
 		return
@@ -178,6 +193,9 @@ func (e *Engine) Stop() {
 	}
 	e.stopped = true
 	e.mu.Unlock()
+	if e.atun != nil {
+		e.atun.Close()
+	}
 	if e.dev != nil {
 		e.dev.close()
 	}
