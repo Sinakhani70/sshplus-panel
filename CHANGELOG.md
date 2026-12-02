@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.9.21 — AmneziaWG prerequisite: kernel version and install commands in full
+- The prerequisite box in the AmneziaWG tab (and `docs/AMNEZIAWG.md`) now gives the **kernel version needed (6.7+)**, how to read the current one (`uname -r`, with an example), which kernel each Ubuntu release usually offers (22.04 HWE: 6.8, 24.04: 6.8, 20.04: stays at 5.15; from memory, with the `apt-cache policy` check before installing), the ordered **install commands** (check, install kernel + headers, DKMS check that must show the module for the new kernel, reboot, post-boot check), and the warning that the panel never restarts the server.
+
 ## v1.9.20 — AmneziaWG: kernel prerequisite stated up front
 - The AmneziaWG tab now opens with a highlighted **prerequisite box**: the 3.1 profile needs kernel 6.7 or newer, how to check it, the manual upgrade commands for Ubuntu 22.04 (kernel + headers, DKMS check, reboot), the warning that the restart cuts every service for 1-3 minutes and needs host-console access, and that the panel never restarts the server itself. Same text at the top of `docs/AMNEZIAWG.md`.
 
