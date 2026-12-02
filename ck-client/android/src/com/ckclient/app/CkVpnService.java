@@ -211,8 +211,14 @@ public class CkVpnService extends VpnService {
     private Builder configure(Profile p, boolean ipv6, int prefix4) {
         Builder b = new Builder();
         b.setSession("CK Client");
-        b.setMtu(1200);
-        b.addAddress("10.77.0.2", prefix4);
+        if (p.isAwg() && p.address.matches("[0-9.]+/[0-9]+")) { // AmneziaWG: the address of the .conf
+            b.setMtu(p.mtu >= 576 ? p.mtu : 1280);
+            b.addAddress(p.address.substring(0, p.address.indexOf('/')), Integer.parseInt(p.address.substring(p.address.indexOf('/') + 1)));
+            ipv6 = false;
+        } else {
+            b.setMtu(1200);
+            b.addAddress("10.77.0.2", prefix4);
+        }
         b.addRoute("0.0.0.0", 0);
         if (ipv6) { // IPv6 into the tunnel too, so it cannot leak around it
             b.addAddress("fd77:77::2", 128);

@@ -17,6 +17,7 @@ require (
 )
 
 require (
+	github.com/amnezia-vpn/amneziawg-go v0.2.20-0.20260724121833-457d920a1a7d // indirect
 	github.com/google/btree v1.1.3 // indirect
 	github.com/kr/text v0.2.0 // indirect
 	github.com/metacubex/chacha v0.1.5 // indirect

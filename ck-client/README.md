@@ -67,3 +67,17 @@ Version 6 is **not** supported yet (a new protocol with modes and traffic profil
 ## License
 
 CK Client is licensed under the **GNU GPL v3** (see [LICENSE](LICENSE)). Snell v4/v5 uses the record layer of the [mihomo](https://github.com/MetaCubeX/mihomo) core (GPL-3.0), embedded as a library, so the combined work is GPL-3.0. The rest of the repository (the panel) is a separate project.
+
+## AmneziaWG (2.0 and 3.1)
+
+The panel's **AmneziaWG** tab hands out a `.conf` file per account. CK Client imports it like a link (**Profiles → File...**, or copy the file's text and use **Import**) and runs it with the `amneziawg-go` engine:
+
+| Profile | Recognised by | Keys passed to the engine |
+|---|---|---|
+| 1.x | no S3/S4, single H1-H4 | `Jc Jmin Jmax S1 S2 H1-H4` |
+| 2.0 | `S3`/`S4` or ranges in `H1-H4` | + `S3 S4`, `H1-H4` ranges, `I1-I5` |
+| 3.1 | `HeaderProtectionKey` / `ContentPaddingAddition` | + `header_protection_key`, `content_padding_addition` |
+
+Windows: VPN mode (own adapter and routes, server pinned to the real gateway, DNS forced through the tunnel). Android: the same engine behind the VPN service. On Android the dashboard tests (IP information, website tests, unlock, ping) run through a small user-space stack of the engine on the tunnel address (source ports 61000-65000; the engine process itself is outside the VPN). `RandomTrailers`, `DisableCookies`, `J1-J3` and `Itime` are ignored (the engine does not implement them; the panel never writes them).
+
+Verified: two real engines over loopback UDP (our parser on the client side) complete a handshake and carry TCP with 1.x, 2.0 and 3.1 parameters; the Android packet path is tested with a user-space server. **Not verified:** a real panel server (kernel module `amneziawg`), the Windows adapter/routes, and the Android VPN interface.

@@ -22,10 +22,15 @@ final class Profile {
     String dns = "1.1.1.1,8.8.8.8";
     String pingTarget = "1.1.1.1:443";
     String hostKey = "";
+    String address = "";         // awg: tunnel address from the .conf, e.g. 10.77.0.2/32
+    int mtu = 0;                 // awg
 
     boolean isTls() { return "tls".equals(transport); }
 
     boolean isSnell() { return "snell".equals(type); }
+
+    /** AmneziaWG: "password" holds the whole .conf text (it contains the private key; Store encrypts it). */
+    boolean isAwg() { return "awg".equals(type); }
 
     JSONObject toJson(boolean withPassword) throws JSONException {
         JSONObject o = new JSONObject();
@@ -38,7 +43,9 @@ final class Profile {
         o.put("port", port);
         o.put("user", user);
         // for a Snell profile the secret is the PSK
-        if (withPassword) o.put(isSnell() ? "psk" : "password", password);
+        if (withPassword) o.put(isSnell() ? "psk" : (isAwg() ? "conf" : "password"), password);
+        o.put("address", address);
+        o.put("mtu", mtu);
         o.put("transport", transport);
         o.put("sni", sni);
         o.put("udpgwEnabled", udpgwEnabled);
@@ -68,6 +75,9 @@ final class Profile {
         p.user = o.optString("user", "");
         p.password = o.optString("password", "");
         if (p.isSnell()) p.password = o.optString("psk", p.password);
+        if (p.isAwg()) p.password = o.optString("conf", p.password);
+        p.address = o.optString("address", "");
+        p.mtu = o.optInt("mtu", 0);
         p.transport = o.optString("transport", "direct");
         p.sni = o.optString("sni", "");
         p.udpgwEnabled = o.optBoolean("udpgwEnabled", true);

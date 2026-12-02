@@ -61,6 +61,16 @@ func (a *App) connect(name string) error {
 	if ip := resolveIP(p.Host); ip != "" {
 		p.dialAddr = ip
 	}
+	if p.isAWG() { // AmneziaWG has its own adapter and packet path (no user-space stack, no SOCKS mode)
+		t, stop, err := startAWG(p, a.logf)
+		if err != nil {
+			return err
+		}
+		a.mu.Lock()
+		a.tunnel, a.stopVPN = t, stop
+		a.mu.Unlock()
+		return nil
+	}
 	var t Outbound
 	if p.isSnell() {
 		a.logf("connecting to the Snell server %s:%d (obfs %q, mode %s)", p.Host, p.Port, p.Obfs, p.Mode)
