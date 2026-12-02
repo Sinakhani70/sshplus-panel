@@ -40,6 +40,7 @@ func newProfilesView(parent walk.Container, g *gui) *profilesView {
 	body.SetLayout(bl)
 
 	v.list, _ = walk.NewCustomWidgetPixels(body, 0, v.paintList)
+	v.list.SetPaintMode(walk.PaintBuffered) // no white erase flash, double buffered
 	v.list.SetMinMaxSize(walk.Size{Width: 200, Height: 200}, walk.Size{Width: 270})
 	v.list.MouseDown().Attach(func(x, y int, b walk.MouseButton) {
 		if b != walk.LeftButton {
@@ -66,6 +67,7 @@ func newProfilesView(parent walk.Container, g *gui) *profilesView {
 	rl.SetSpacing(10)
 	right.SetLayout(rl)
 	v.detail, _ = walk.NewCustomWidgetPixels(right, 0, v.paintDetail)
+	v.detail.SetPaintMode(walk.PaintBuffered) // no white erase flash, double buffered
 	v.detail.SetMinMaxSize(walk.Size{Width: 220, Height: 200}, walk.Size{})
 	v.right = right
 	return v

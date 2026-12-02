@@ -137,6 +137,7 @@ const navGap = 6    // DIP
 func newNavBar(parent walk.Container, g *gui, items []string, onSel func(int)) *navBar {
 	n := &navBar{g: g, items: items, hover: -1, onSel: onSel}
 	n.CustomWidget, _ = walk.NewCustomWidgetPixels(parent, 0, n.paint)
+	n.CustomWidget.SetPaintMode(walk.PaintBuffered) // no white erase flash, double buffered
 	h := len(items)*(navItemH+navGap) + 4
 	n.SetMinMaxSize(walk.Size{Width: 0, Height: h}, walk.Size{Width: 0, Height: h})
 	n.y = -1

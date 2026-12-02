@@ -132,6 +132,7 @@ type flatButton struct {
 func newFlatButton(parent walk.Container, text string, bg, fg walk.Color, fnt *walk.Font, onClick func()) *flatButton {
 	b := &flatButton{text: text, bg: bg, fg: fg, enabled: true, onClick: onClick, fnt: fnt}
 	cw, _ := walk.NewCustomWidgetPixels(parent, 0, b.paint)
+	cw.SetPaintMode(walk.PaintBuffered) // no white erase flash, double buffered
 	b.CustomWidget = cw
 	cw.SetCursor(walk.CursorHand())
 	cw.MouseDown().Attach(func(x, y int, btn walk.MouseButton) {
@@ -324,12 +325,14 @@ func (g *gui) build() error {
 		return c.DrawTextPixels(appName, font(11, walk.FontBold), cText,
 			walk.Rectangle{X: px(48), Y: 0, Width: px(86), Height: px(44)}, walk.TextLeft|walk.TextVCenter|walk.TextSingleLine)
 	})
+	brand.SetPaintMode(walk.PaintBuffered)
 	brand.SetMinMaxSize(walk.Size{Height: 44}, walk.Size{Height: 44})
 	g.navw = newNavBar(side, g, []string{"\u2302   Home", "\u25a6   Dashboard", "\u21c4   Profiles", "\u2605   Unlock", "\u2630   Logs", "\u2699   Settings"}, func(i int) { g.showPage(i) })
 	walk.NewVSpacer(side)
 
 	// ---- Home: status card, connect button, quick profile switch
 	g.hero, _ = walk.NewCustomWidgetPixels(pageHome, 0, g.paintHero)
+	g.hero.SetPaintMode(walk.PaintBuffered) // no white erase flash, double buffered
 	g.hero.SetMinMaxSize(walk.Size{Width: 380, Height: 250}, walk.Size{Height: 250})
 	g.conn = newFlatButton(pageHome, "Connect", cPrim, cPrimDk, font(12, walk.FontBold), g.toggle)
 	g.conn.SetMinMaxSize(walk.Size{Height: 50}, walk.Size{Height: 50})
@@ -351,11 +354,14 @@ func (g *gui) build() error {
 	g.dash = newDashboard(g)
 	dsh := g.dash
 	dsh.trafficW, _ = walk.NewCustomWidgetPixels(pageDash, 0, dsh.paintTraffic)
+	dsh.trafficW.SetPaintMode(walk.PaintBuffered) // no white erase flash, double buffered
 	dsh.trafficW.SetMinMaxSize(walk.Size{Width: 380, Height: 212}, walk.Size{Height: 212})
 	dsh.ipW, _ = walk.NewCustomWidgetPixels(pageDash, 0, dsh.paintIP)
+	dsh.ipW.SetPaintMode(walk.PaintBuffered) // no white erase flash, double buffered
 	dsh.ipW.SetMinMaxSize(walk.Size{Width: 380, Height: 156}, walk.Size{Height: 156})
 	dsh.ipW.MouseDown().Attach(dsh.ipMouse)
 	dsh.siteW, _ = walk.NewCustomWidgetPixels(pageDash, 0, dsh.paintSites)
+	dsh.siteW.SetPaintMode(walk.PaintBuffered) // no white erase flash, double buffered
 	dsh.siteW.SetMinMaxSize(walk.Size{Width: 380, Height: 118}, walk.Size{Height: 118})
 	walk.NewVSpacer(pageDash) // content stays compact at the top
 	dsh.siteW.MouseDown().Attach(dsh.siteMouse)
@@ -368,6 +374,7 @@ func (g *gui) build() error {
 	ua := newFlatButton(pageUnlock, "Test all", cPrim, cPrimDk, font(9, walk.FontBold), dsh.testAllUnlock)
 	ua.SetMinMaxSize(walk.Size{Height: 32}, walk.Size{Height: 32})
 	dsh.unlockW, _ = walk.NewCustomWidgetPixels(pageUnlock, 0, dsh.paintUnlock)
+	dsh.unlockW.SetPaintMode(walk.PaintBuffered) // no white erase flash, double buffered
 	dsh.unlockW.SetMinMaxSize(walk.Size{Width: 380, Height: 300}, walk.Size{Height: 300})
 	walk.NewVSpacer(pageUnlock)
 	dsh.unlockW.MouseDown().Attach(dsh.unlockMouse)
