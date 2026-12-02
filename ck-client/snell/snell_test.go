@@ -401,3 +401,33 @@ func TestStartFallsBackWhenServerCannotReachProbeTarget(t *testing.T) {
 		t.Fatal("wrong PSK must fail")
 	}
 }
+
+func TestStartContinuesWhenServerAnswersNoProbeTarget(t *testing.T) {
+	// accepted but silent for every probe target (the server's network reaches none of them):
+	// the secret is right, so the connection must come up, without a latency measurement
+	old := probeTimeout
+	probeTimeout = 400 * time.Millisecond
+	defer func() { probeTimeout = old }()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go ServeVersion(c, "0123456789abcdef", 5, func(string) string {
+				time.Sleep(3 * time.Second)
+				return ln.Addr().String()
+			})
+		}
+	}()
+	c := NewClient(Config{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, PSK: "0123456789abcdef", Version: 5}, "off", t.Logf)
+	if err := c.Start(); err != nil {
+		t.Fatalf("a silent-but-accepting server must still count as working: %v", err)
+	}
+	c.Stop()
+}
