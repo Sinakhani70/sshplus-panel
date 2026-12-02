@@ -186,7 +186,7 @@ type gui struct {
 	hero  *walk.CustomWidget
 	conn  *flatButton
 	cmb   *walk.ComboBox
-	lb    *walk.ListBox
+	cover *cover
 	pages []*walk.Composite
 	navw  *navBar
 	cur   int
@@ -321,8 +321,8 @@ func (g *gui) build() error {
 	g.cmb.SetFont(font(10, 0))
 	darkControl(g.cmb, "DarkMode_CFD")
 	g.cmb.CurrentIndexChanged().Attach(func() {
-		if i := g.cmb.CurrentIndex(); i >= 0 && g.lb != nil && g.lb.CurrentIndex() != i {
-			g.lb.SetCurrentIndex(i)
+		if i := g.cmb.CurrentIndex(); i >= 0 && g.cover != nil {
+			g.cover.setSel(i, true)
 		}
 	})
 	walk.NewVSpacer(pageHome)
@@ -352,39 +352,57 @@ func (g *gui) build() error {
 	walk.NewVSpacer(pageUnlock)
 	dsh.unlockW.MouseDown().Attach(dsh.unlockMouse)
 
-	// ---- Profiles: list (SSH / Snell tags) + actions
-	g.lb, _ = walk.NewListBox(pageProfiles)
-	g.lb.SetFont(font(10, 0))
-	g.lb.SetBackground(brush(cInput))
-	darkControl(g.lb, "DarkMode_Explorer")
-	g.lb.CurrentIndexChanged().Attach(func() {
-		if i := g.lb.CurrentIndex(); i >= 0 && g.cmb.CurrentIndex() != i {
-			g.cmb.SetCurrentIndex(i)
-		}
-	})
-	g.lb.ItemActivated().Attach(func() { g.edit(g.selected()) })
-	row, _ := walk.NewComposite(pageProfiles)
-	row.SetBackground(brush(cBG))
-	rl := walk.NewHBoxLayout()
-	rl.SetMargins(walk.Margins{})
-	rl.SetSpacing(8)
-	row.SetLayout(rl)
+	// ---- Profiles: cover-flow of the profiles, toolbar above, actions below
 	small := font(9, walk.FontBold)
-	for _, b := range []struct {
+	toolbar := func(parent walk.Container, spacerFirst bool, items []struct {
 		t  string
 		bg walk.Color
 		fg walk.Color
+		w  int
 		fn func()
-	}{
-		{"Import", cCard, cPrim, g.importClipboard},
-		{"File...", cCard, cPrim, g.importFile},
-		{"New", cCard, cText, func() { g.edit(nil) }},
-		{"Edit", cCard, cText, func() { g.edit(g.selected()) }},
-		{"Delete", cCard, cErr, g.deleteSelected},
-	} {
-		fb := newFlatButton(row, b.t, b.bg, b.fg, small, b.fn)
-		fb.SetMinMaxSize(walk.Size{Width: 64, Height: 30}, walk.Size{Width: 64, Height: 30})
+	}) {
+		row, _ := walk.NewComposite(parent)
+		row.SetBackground(brush(cBG))
+		rl := walk.NewHBoxLayout()
+		rl.SetMargins(walk.Margins{})
+		rl.SetSpacing(8)
+		row.SetLayout(rl)
+		row.SetMinMaxSize(walk.Size{Height: 36}, walk.Size{Height: 36})
+		if spacerFirst {
+			walk.NewHSpacer(row)
+		}
+		for _, b := range items {
+			fb := newFlatButton(row, b.t, b.bg, b.fg, small, b.fn)
+			fb.SetMinMaxSize(walk.Size{Width: b.w, Height: 32}, walk.Size{Width: b.w, Height: 32})
+		}
+		walk.NewHSpacer(row)
 	}
+	type btn = struct {
+		t  string
+		bg walk.Color
+		fg walk.Color
+		w  int
+		fn func()
+	}
+	step := func(d int) func() {
+		return func() {
+			if i := g.cmb.CurrentIndex() + d; i >= 0 && i < len(g.profiles) {
+				g.cmb.SetCurrentIndex(i)
+			}
+		}
+	}
+	toolbar(pageProfiles, false, []btn{
+		{"Import", cPrim, cPrimDk, 84, g.importClipboard},
+		{"File...", cCard, cPrim, 76, g.importFile},
+		{"New", cCard, cText, 64, func() { g.edit(nil) }},
+	})
+	g.cover = newCover(pageProfiles, g)
+	toolbar(pageProfiles, true, []btn{
+		{"\u25c0", cCard, cText, 48, step(-1)},
+		{"Edit", cCard, cText, 72, func() { g.edit(g.selected()) }},
+		{"Delete", cCard, cErr, 72, g.deleteSelected},
+		{"\u25b6", cCard, cText, 48, step(1)},
+	})
 	g.reloadProfiles("")
 
 	// ---- Logs
@@ -480,6 +498,9 @@ func (g *gui) selected() *Profile {
 }
 
 func (g *gui) reloadProfiles(sel string) {
+	if g.cover != nil {
+		defer g.cover.Invalidate()
+	}
 	g.profiles = g.app.store.List()
 	names := make([]string, len(g.profiles))
 	idx := 0
@@ -490,13 +511,10 @@ func (g *gui) reloadProfiles(sel string) {
 		}
 	}
 	g.cmb.SetModel(names)
-	if g.lb != nil {
-		g.lb.SetModel(names)
-	}
 	if len(names) > 0 {
 		g.cmb.SetCurrentIndex(idx)
-		if g.lb != nil {
-			g.lb.SetCurrentIndex(idx)
+		if g.cover != nil {
+			g.cover.setSel(idx, false)
 		}
 	}
 }
@@ -639,6 +657,9 @@ func (g *gui) refresh() {
 	}
 	g.conn.enabled = s.State != "connecting"
 	g.hero.Invalidate()
+	if g.cur == 2 && g.cover != nil {
+		g.cover.Invalidate()
+	}
 	g.dash.tick(s)
 	if len(s.Logs) != g.logCount {
 		g.logCount = len(s.Logs)
