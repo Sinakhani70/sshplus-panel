@@ -1,0 +1,29 @@
+diff --git a/src-tauri/packages/windows/installer.nsi b/src-tauri/packages/windows/installer.nsi
+index d408800..3c434b7 100644
+--- a/src-tauri/packages/windows/installer.nsi
++++ b/src-tauri/packages/windows/installer.nsi
+@@ -1134,6 +1134,13 @@ Section Install
+     !insertmacro NSIS_HOOK_POSTINSTALL
+   !endif
+ 
++  ; CK Client: SSH sidecar (SSH accounts become local SOCKS5 nodes for mihomo), started with Windows
++  IfFileExists "$INSTDIR\resources\ckssh.exe" 0 ck_no_sidecar
++    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "CKSSH" '"$INSTDIR\resources\ckssh.exe" serve'
++    nsExec::Exec 'taskkill /F /IM ckssh.exe'
++    Exec '"$INSTDIR\resources\ckssh.exe" serve'
++  ck_no_sidecar:
++
+   ; Auto close this page for passive mode
+   ${If} $PassiveMode = 1
+     SetAutoClose true
+@@ -1184,6 +1191,10 @@ Section Uninstall
+     !insertmacro NSIS_HOOK_PREUNINSTALL
+   !endif
+ 
++  ; CK Client: stop and unregister the SSH sidecar
++  nsExec::Exec 'taskkill /F /IM ckssh.exe'
++  DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "CKSSH"
++
+   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+   !insertmacro CheckAllVergeProcesses
+   !insertmacro RemoveVergeService

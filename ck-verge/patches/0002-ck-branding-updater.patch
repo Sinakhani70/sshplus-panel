@@ -1,0 +1,76 @@
+diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
+index 6807524..c6bf6f9 100755
+--- a/src-tauri/tauri.conf.json
++++ b/src-tauri/tauri.conf.json
+@@ -3,7 +3,7 @@
+   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+   "bundle": {
+     "active": true,
+-    "longDescription": "Clash Verge Rev",
++    "longDescription": "CK Client (Clash Verge Rev based): Clash/mihomo + SSH + Snell for CK.VPN",
+     "icon": [
+       "icons/32x32.png",
+       "icons/128x128.png",
+@@ -13,12 +13,12 @@
+       "icons/Assets.car"
+     ],
+     "resources": ["resources"],
+-    "publisher": "Clash Verge Rev",
++    "publisher": "CK.VPN",
+     "externalBin": ["sidecar/verge-mihomo", "sidecar/verge-mihomo-alpha"],
+     "copyright": "GNU General Public License v3.0",
+     "category": "DeveloperTool",
+-    "shortDescription": "Clash Verge Rev",
+-    "createUpdaterArtifacts": true
++    "shortDescription": "CK Client",
++    "createUpdaterArtifacts": false
+   },
+   "build": {
+     "beforeBuildCommand": "pnpm run web:build",
+@@ -33,9 +33,7 @@
+     "updater": {
+       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQyOEMyRjBCQkVGOUJEREYKUldUZnZmbStDeStNMHU5Mmo1N24xQXZwSVRYbXA2NUpzZE5oVzlqeS9Bc0t6RVV4MmtwVjBZaHgK",
+       "endpoints": [
+-        "https://github.com/clash-verge-rev/clash-verge-rev/releases/download/updater/update.json",
+-        "https://update.hwdns.net/https://github.com/clash-verge-rev/clash-verge-rev/releases/download/updater/update-proxy.json",
+-        "https://gh-proxy.org/https://github.com/clash-verge-rev/clash-verge-rev/releases/download/updater/update-proxy.json"
++        "https://github.com/Sinakhani70/sshplus-panel/releases/download/ck-verge-updater/update.json"
+       ],
+       "windows": {
+         "installMode": "passive"
+diff --git a/src/pages/_theme.tsx b/src/pages/_theme.tsx
+index add7097..bfd5588 100644
+--- a/src/pages/_theme.tsx
++++ b/src/pages/_theme.tsx
+@@ -3,11 +3,11 @@ const OS = getSystem()
+ 
+ // default theme setting
+ export const defaultTheme = {
+-  primary_color: '#007AFF',
+-  secondary_color: '#FC9B76',
++  primary_color: '#0891b2',
++  secondary_color: '#6366f1',
+   primary_text: '#000000',
+   secondary_text: '#3C3C4399',
+-  info_color: '#007AFF',
++  info_color: '#0891b2',
+   error_color: '#FF3B30',
+   warning_color: '#FF9500',
+   success_color: '#06943D',
+@@ -20,12 +20,12 @@ export const defaultTheme = {
+ // dark mode
+ export const defaultDarkTheme = {
+   ...defaultTheme,
+-  primary_color: '#0A84FF',
+-  secondary_color: '#FF9F0A',
++  primary_color: '#06b6d4',
++  secondary_color: '#6366f1',
+   primary_text: '#FFFFFF',
+-  background_color: '#2E303D',
++  background_color: '#0b1120',
+   secondary_text: '#EBEBF599',
+-  info_color: '#0A84FF',
++  info_color: '#06b6d4',
+   error_color: '#FF453A',
+   warning_color: '#FF9F0A',
+   success_color: '#30D158',

@@ -338,3 +338,128 @@ func TestAllVersionsUDP(t *testing.T) {
 		u.Close()
 	}
 }
+
+func TestShapedPaddingIsNotUniform(t *testing.T) {
+	ones := func(b []byte) float64 {
+		o := 0
+		for _, x := range b {
+			for ; x != 0; x &= x - 1 {
+				o++
+			}
+		}
+		return float64(o) / float64(8*len(b))
+	}
+	lo, hi := make([]byte, 40), make([]byte, 40)
+	for i := range hi {
+		hi[i] = 0xff
+	}
+	for i := 0; i < 50; i++ {
+		if r := ones(shapedPadding(300, lo)); r < 0.55 || r > 0.7 {
+			t.Fatalf("after a 0-heavy payload padding has %.3f ones", r)
+		}
+		if r := ones(shapedPadding(300, hi)); r < 0.2 || r > 0.35 {
+			t.Fatalf("after a 1-heavy payload padding has %.3f ones", r)
+		}
+	}
+}
+
+func TestStartFallsBackWhenServerCannotReachProbeTarget(t *testing.T) {
+	// The server answers a request only after connecting to its destination; a destination it cannot
+	// reach looks like a dead server. Start must then probe the server's own address.
+	old := probeTimeout
+	probeTimeout = 400 * time.Millisecond
+	defer func() { probeTimeout = old }()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go ServeVersion(c, "0123456789abcdef", 5, func(hp string) string {
+				if hp == "1.1.1.1:443" {
+					time.Sleep(3 * time.Second) // "unreachable": no answer
+				}
+				return ln.Addr().String()
+			})
+		}
+	}()
+	c := NewClient(Config{Host: "127.0.0.1", Port: port, PSK: "0123456789abcdef", Version: 5}, "off", t.Logf)
+	if err := c.Start(); err != nil {
+		t.Fatalf("a server that cannot reach the probe target must still count as working: %v", err)
+	}
+	c.Stop()
+
+	// a wrong PSK must still fail
+	bad := NewClient(Config{Host: "127.0.0.1", Port: port, PSK: "wrongwrongwrong1", Version: 5}, "off", t.Logf)
+	if err := bad.Start(); err == nil {
+		t.Fatal("wrong PSK must fail")
+	}
+}
+
+func TestStartContinuesWhenServerAnswersNoProbeTarget(t *testing.T) {
+	// accepted but silent for every probe target (the server's network reaches none of them):
+	// the secret is right, so the connection must come up, without a latency measurement
+	old := probeTimeout
+	probeTimeout = 400 * time.Millisecond
+	defer func() { probeTimeout = old }()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go ServeVersion(c, "0123456789abcdef", 5, func(string) string {
+				time.Sleep(3 * time.Second)
+				return ln.Addr().String()
+			})
+		}
+	}()
+	c := NewClient(Config{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, PSK: "0123456789abcdef", Version: 5}, "off", t.Logf)
+	if err := c.Start(); err != nil {
+		t.Fatalf("a silent-but-accepting server must still count as working: %v", err)
+	}
+	c.Stop()
+}
+
+func TestPingIsTheRoundTripToTheServerNotTheTargetConnectTime(t *testing.T) {
+	// the server needs 1.5 s to reach its target; the displayed ping must stay a network round trip
+	old := probeTimeout
+	probeTimeout = 3 * time.Second
+	defer func() { probeTimeout = old }()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go ServeVersion(c, "0123456789abcdef", 5, func(string) string {
+				time.Sleep(1500 * time.Millisecond)
+				return ln.Addr().String()
+			})
+		}
+	}()
+	c := NewClient(Config{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, PSK: "0123456789abcdef", Version: 5}, "off", t.Logf)
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+	if ms := c.PingMs(); ms < 0 || ms > 200 {
+		t.Fatalf("ping %d ms: must be the TCP round trip to the server, not the %d ms the server needs for its target", ms, 1500)
+	}
+}

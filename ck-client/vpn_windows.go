@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -256,28 +257,29 @@ func removeNRPT() {
 func selfTest(t Outbound, logf func(string, ...any)) {
 	defer recoverLog()
 	time.Sleep(2 * time.Second)
+	// plain-HTTP "what is my IP" service (api.ipify.org answers with just the address; Cloudflare's
+	// trace page redirects HTTP to HTTPS, which is why it is not used)
+	ipRe := regexp.MustCompile(`(?m)^\s*((?:\d{1,3}\.){3}\d{1,3})\s*$`)
 	trace := func(c net.Conn) string {
 		defer c.Close()
-		c.SetDeadline(time.Now().Add(8 * time.Second))
-		fmt.Fprint(c, "GET /cdn-cgi/trace HTTP/1.1\r\nHost: 1.1.1.1\r\nConnection: close\r\n\r\n")
+		c.SetDeadline(time.Now().Add(10 * time.Second))
+		fmt.Fprint(c, "GET / HTTP/1.1\r\nHost: api.ipify.org\r\nConnection: close\r\n\r\n")
 		b, _ := io.ReadAll(c)
-		for _, l := range strings.Split(string(b), "\n") {
-			if strings.HasPrefix(l, "ip=") {
-				return strings.TrimSpace(strings.TrimPrefix(l, "ip="))
-			}
+		if m := ipRe.FindSubmatch(b); m != nil {
+			return string(m[1])
 		}
 		first, _, _ := strings.Cut(string(b), "\n")
 		logf("self-test: no IP in the reply (got %d bytes, first line: %q)", len(b), strings.TrimSpace(first))
 		return ""
 	}
 	var viaSSH, viaOS string
-	if c, err := t.DialTCP("1.1.1.1:80"); err != nil {
+	if c, err := t.DialTCP("api.ipify.org:80"); err != nil {
 		logf("self-test: server refused to forward TCP (%v) - check AllowTcpForwarding on the server", err)
 	} else {
 		viaSSH = trace(c)
 		logf("self-test: exit IP through the SSH tunnel: %s", viaSSH)
 	}
-	if c, err := net.DialTimeout("tcp", "1.1.1.1:80", 8*time.Second); err != nil {
+	if c, err := net.DialTimeout("tcp", "api.ipify.org:80", 10*time.Second); err != nil {
 		logf("self-test: normal Windows connection failed: %v", err)
 	} else {
 		viaOS = trace(c)
