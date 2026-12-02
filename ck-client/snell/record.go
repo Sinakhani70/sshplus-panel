@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"math/big"
+	"math/bits"
 	"net"
 	"sync"
 	"time"
@@ -256,8 +257,7 @@ func (c *recConn) writeRecord(payload []byte, padLen int) error {
 	}
 	out = append(out, hc...)
 	if padLen > 0 {
-		pad := make([]byte, padLen)
-		rand.Read(pad)
+		pad := shapedPadding(padLen, pc)
 		swapEvery2(pad, pc)
 		out = append(out, pad...)
 	}
@@ -312,4 +312,61 @@ func (c *recConn) writePacket(b []byte) error {
 		}
 	}
 	return c.writeRecord(b, c.firstPad(len(b)))
+}
+
+// shapedPadding returns n padding bytes whose share of 1-bits is deliberately NOT 50 %.
+//
+// Observed behaviour of the reference client (measured over 400 first flights, not copied from
+// its source): the padding is not uniform random. When the payload ciphertext has fewer 1-bits
+// than about 52 % the padding is made 1-heavy (about 64 % ones), otherwise 0-heavy (about 29 %
+// ones), so the flight as a whole does not look like uniformly random bytes. The 52 % threshold
+// and the two targets carry a little jitter. Without a payload there is nothing to compare
+// with, so the padding is 1-heavy.
+func shapedPadding(n int, payloadCT []byte) []byte {
+	pad := make([]byte, n)
+	if _, err := rand.Read(pad); err != nil || n == 0 {
+		return pad
+	}
+	ratio := 0.0
+	if len(payloadCT) > 0 {
+		ones := 0
+		for _, b := range payloadCT {
+			ones += bits.OnesCount8(b)
+		}
+		ratio = float64(ones) / float64(8*len(payloadCT))
+	}
+	jit := func(span float64) float64 { return (float64(randInt(2001))/1000 - 1) * span }
+	var target float64
+	if ratio < 0.52+jit(0.01) {
+		target = 0.638 + jit(0.013)
+	} else {
+		target = 0.29 + jit(0.03)
+	}
+	// Hit the target exactly: count the 1-bits, then flip exactly the number of bits needed,
+	// chosen uniformly among the bits of the opposite polarity (selection sampling).
+	nbits := 8 * n
+	have := 0
+	for _, x := range pad {
+		have += bits.OnesCount8(x)
+	}
+	want := int(target*float64(nbits) + 0.5)
+	set := want > have
+	k, cand := want-have, nbits-have // flip 0 -> 1
+	if !set {
+		k, cand = have-want, have // flip 1 -> 0
+	}
+	for i := 0; i < n && k > 0; i++ {
+		for bit := uint(0); bit < 8 && k > 0; bit++ {
+			m := byte(1) << bit
+			if (pad[i]&m != 0) == set {
+				continue
+			}
+			if randInt(cand) < k {
+				pad[i] ^= m
+				k--
+			}
+			cand--
+		}
+	}
+	return pad
 }

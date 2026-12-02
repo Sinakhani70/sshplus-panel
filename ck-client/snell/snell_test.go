@@ -338,3 +338,27 @@ func TestAllVersionsUDP(t *testing.T) {
 		u.Close()
 	}
 }
+
+func TestShapedPaddingIsNotUniform(t *testing.T) {
+	ones := func(b []byte) float64 {
+		o := 0
+		for _, x := range b {
+			for ; x != 0; x &= x - 1 {
+				o++
+			}
+		}
+		return float64(o) / float64(8*len(b))
+	}
+	lo, hi := make([]byte, 40), make([]byte, 40)
+	for i := range hi {
+		hi[i] = 0xff
+	}
+	for i := 0; i < 50; i++ {
+		if r := ones(shapedPadding(300, lo)); r < 0.55 || r > 0.7 {
+			t.Fatalf("after a 0-heavy payload padding has %.3f ones", r)
+		}
+		if r := ones(shapedPadding(300, hi)); r < 0.2 || r > 0.35 {
+			t.Fatalf("after a 1-heavy payload padding has %.3f ones", r)
+		}
+	}
+}
