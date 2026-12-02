@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-#  SSH Plus Panel v1.9.13  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
+#  SSH Plus Panel v1.9.14  -  OpenSSH + Dropbear (6 ports) + BadVPN UDPGW + BBR
 #                            + Tunnel (SSH tun to an exit server, one-click)
 #                            + SSH over TLS (stunnel, domain + Let's Encrypt from the panel)
 #  Target: Ubuntu 22.04 / 24.04 (fresh server), run as root.
@@ -15,7 +15,7 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="1.9.13"
+VERSION="1.9.14"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
@@ -1256,10 +1256,10 @@ def snell_state(host=""):
   c=snell_cfg(); h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else ""
   with SNELLL: job=json.loads(json.dumps(SNELLS))
   tbl=snell_ips_by_port(); up=cmd(["systemctl","is-active","sshplus-snell"])[0]==0
-  return {"installed":os.path.exists(SNELL_BIN),"on":c["on"],"up":up,"port":c["port"],"obfs":c["obfs"],"ver":c["ver"],"psk":c["psk"],"fw":fw_kind(),"job":job,"bins":{v:snell_exact_bin(v) for v in SNELL_VERS},
+  return {"fp":snell_psk_fp(c["psk"]),"installed":os.path.exists(SNELL_BIN),"on":c["on"],"up":up,"port":c["port"],"obfs":c["obfs"],"ver":c["ver"],"psk":c["psk"],"fw":fw_kind(),"job":job,"bins":{v:snell_exact_bin(v) for v in SNELL_VERS},
           "line":snell_client_line(c,h or pub_ip()[0] or "SERVER_IP") if c["psk"] else "",
           "accts":[snell_acct_row(a,h or pub_ip()[0] or "SERVER_IP",tbl) for a in snell_accts()],
-          "keys":[{"id":k["id"],"port":k["port"],"obfs":k["obfs"],"ver":k["ver"],"exact":snell_exact_bin(k["ver"]),"acct":next((a["name"] for a in snell_accts() if a["key"]==k["id"]),"")} for k in snell_keys()],"kill_ok":SNELL_LIM["kill_ok"]}
+          "keys":[{"id":k["id"],"port":k["port"],"obfs":k["obfs"],"ver":k["ver"],"fp":snell_psk_fp(k["psk"]),"exact":snell_exact_bin(k["ver"]),"acct":next((a["name"] for a in snell_accts() if a["key"]==k["id"]),"")} for k in snell_keys()],"kill_ok":SNELL_LIM["kill_ok"]}
 
 SNELL_ALL=(("5","v5.0.1"),("4","v4.1.1"),("3","v3.0.1"))      # "install all": v5 (default server), v4, and open-snell for v1-v3 side by side (v6 needs a typed release, so it is not in here)
 
@@ -1534,7 +1534,7 @@ def snell_acct_row(a,host,table=None):
   ips=(snell_ips_by_port() if table is None else table).get(a["port"],[])
   left=max(0,a["exp"]-int(time.time()//86400)) if a["exp"] else 0
   return {"u":a["name"],"port":a["port"],"q":a["q"],"ugb":fmt_traffic(a["used"]),"exp":(datetime(1970,1,1)+timedelta(days=a["exp"])).strftime("%Y-%m-%d") if a["exp"] else "Never",
-          "dl":left,"lim":a["lim"],"ips":ips,"over":snell_acct_over(a),"key":a["key"],"line":snell_client_line(dict(snell_cfg(),port=a["port"],psk=a["psk"],obfs=a["obfs"],ver=a["ver"]),host).replace("CK-Snell","CK-"+a["name"],1)}
+          "dl":left,"lim":a["lim"],"ips":ips,"over":snell_acct_over(a),"key":a["key"],"fp":snell_psk_fp(a["psk"]),"line":snell_client_line(dict(snell_cfg(),port=a["port"],psk=a["psk"],obfs=a["obfs"],ver=a["ver"]),host).replace("CK-Snell","CK-"+a["name"],1)}
 
 SNELL_OBFS_HOST="www.apple.com"
 SNELL_FORMATS={"clash":("yaml","Clash / Mihomo"),"stash":("yaml","Stash"),"surge":("conf","Surge / Shadowrocket"),"loon":("conf","Loon"),"line":("txt","Surge line"),"text":("txt","Plain details"),"json":("json","JSON")}
@@ -1543,6 +1543,11 @@ def snell_view(a,host,ver=None):
   # one account as the values every format is built from; ver = protocol version the client file should speak (3, 4 or 5)
   h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else "SERVER_IP"
   return {"name":a["name"],"label":"CK-"+a["name"],"host":h,"port":a["port"],"psk":a["psk"],"ver":ver if ver in SNELL_VERS else a["ver"],"obfs":a["obfs"]}
+
+def snell_psk_fp(psk):
+  # first 8 hex digits of sha256(psk): lets the admin compare a client's PSK with the server's without showing either one
+  # (same formula as the CK Client log line: printf %s "$PSK" | sha256sum | cut -c1-8)
+  return hashlib.sha256(str(psk).encode()).hexdigest()[:8] if psk else ""
 
 SNELL_V6_MIN_PSK=12                                                  # mihomo (snell v6): the PSK must be 12..255 bytes
 
@@ -1670,7 +1675,7 @@ def snell_capture_api(d):
   c,r=snell_capture(port,d.get("secs",10))
   if c==200 and a:
     top=max([x["c2s"] for x in r.get("rows",[])]+[0]); g=snell_client_generation(top,snell_obfs_for(a["ver"],a["obfs"]))
-    r["client_gen"]=g; r["key_gen"]=snell_ver_class(a["ver"]); r["gen_mismatch"]=bool(g and g!=r["key_gen"])
+    r["fp"]=snell_psk_fp(a["psk"]); r["client_gen"]=g; r["key_gen"]=snell_ver_class(a["ver"]); r["gen_mismatch"]=bool(g and g!=r["key_gen"])
     r["log"]=snell_server_log(a["name"])
     if snell_psk_mismatch(r["log"]): r["verdict"]="psk"                                  # open-snell logs "message authentication failed" when the PSK (or the obfs) is wrong
   return c,r
@@ -4804,10 +4809,10 @@ async function loadSnell(){
   if($("snellVer").value!=="all") $("snellVer").value=d.ver; $("snellObfs").value=d.obfs; snellRelSw();
   $("snellBins").innerHTML=Object.keys(d.bins||{}).map(v=>`<span style="margin-inline-end:.5rem">${d.bins[v]?"✅":"▫️"} v${esc(v)}</span>`).join("")+`<span style="color:var(--mu)">${esc(L("(نسخه‌های ۱ تا ۳ با یک سرور open-snell اجرا می‌شوند)","(versions 1-3 run on one open-snell server)"))}</span>`;
   $("snellAccts").innerHTML=(d.accts||[]).length?`<table style="width:100%;font-size:.76rem;border-collapse:collapse"><tr style="color:var(--mu)"><td>${esc(L("نام","Name"))}</td><td>${esc(L("مصرف","Used"))}</td><td>${esc(L("انقضا","Expiry"))}</td><td>IP</td><td></td></tr>`
-    +d.accts.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}<br><span style="color:var(--mu)">${a.port}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.ips.length}/${a.lim}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellCap(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت Connect بزن","Listens for 10 s; press Connect in the client meanwhile"))}">🔍</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellLine(this.dataset.u)">${esc(L("خط","Line"))}</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellDl(this.dataset.u)" title="${esc(L("دانلود با فرمت و نسخهٔ انتخاب‌شده بالا","Download with the format and version chosen above"))}">⬇</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="snellEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="snellDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>"
+    +d.accts.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}<br><span style="color:var(--mu)">${a.port} · fp ${esc(a.fp)}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.ips.length}/${a.lim}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellCap(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت Connect بزن","Listens for 10 s; press Connect in the client meanwhile"))}">🔍</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellLine(this.dataset.u)">${esc(L("خط","Line"))}</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="snellDl(this.dataset.u)" title="${esc(L("دانلود با فرمت و نسخهٔ انتخاب‌شده بالا","Download with the format and version chosen above"))}">⬇</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="snellEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="snellDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>"
     +(d.kill_ok===false?`<div style="color:var(--wn);font-size:.74rem;margin-top:.3rem">${esc(L("این کرنل قطع اتصال انتخابی (ss -K) را پشتیبانی نمی‌کند؛ محدودیت IP اعمال نمی‌شود.","This kernel does not support targeted socket kill (ss -K): the IP limit is not enforced."))}</div>`:""):"";
   window._snellAccts=d.accts||[];
-  $("snellKeys").innerHTML=(d.keys||[]).length?`<table style="width:100%;border-collapse:collapse">`+(d.keys).map(k=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(k.id)}</b></td><td>${k.port}</td><td>v${esc(k.ver)}${k.obfs!=="off"?" · "+esc(k.obfs):""}${k.exact?"":` <span title="${esc(L("باینری این نسخه نصب نیست؛ سرور پیش‌فرض (v5) اجرا می‌شود. نسخهٔ همین کلید را از بالا نصب کن.","The binary of this version is not installed; the default server (v5) runs it. Install this version above."))}">⚠️</span>`}</td><td>${k.acct?"👤 "+esc(k.acct):esc(L("آزاد","free"))}</td><td>${k.acct?"":`<button class="btn btn-s btn-d" data-id="${esc(k.id)}" onclick="snellKeyDel(this.dataset.id)">✕</button>`}</td></tr>`).join("")+"</table>":"";
+  $("snellKeys").innerHTML=(d.keys||[]).length?`<table style="width:100%;border-collapse:collapse">`+(d.keys).map(k=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(k.id)}</b></td><td>${k.port} <span style="color:var(--mu)">fp ${esc(k.fp)}</span></td><td>v${esc(k.ver)}${k.obfs!=="off"?" · "+esc(k.obfs):""}${k.exact?"":` <span title="${esc(L("باینری این نسخه نصب نیست؛ سرور پیش‌فرض (v5) اجرا می‌شود. نسخهٔ همین کلید را از بالا نصب کن.","The binary of this version is not installed; the default server (v5) runs it. Install this version above."))}">⚠️</span>`}</td><td>${k.acct?"👤 "+esc(k.acct):esc(L("آزاد","free"))}</td><td>${k.acct?"":`<button class="btn btn-s btn-d" data-id="${esc(k.id)}" onclick="snellKeyDel(this.dataset.id)">✕</button>`}</td></tr>`).join("")+"</table>":"";
   const e=$("snellLine"); e.style.display=d.on&&d.line?"block":"none"; e.innerText=d.line||""; $("snellRegen").style.display=d.on?"inline":"none";
   if(j.run&&!snellPoll) snellPoll=setInterval(loadSnell,3000);
   if(!j.run&&snellPoll){clearInterval(snellPoll); snellPoll=null}
@@ -4848,7 +4853,7 @@ async function snellCap(u){
     psk:L("سرور لاگ کرد «Decryption failed / message authentication failed»: اتصال رسید و obfs خوانده شد ولی رمزگشایی نشد. یا PSK کلاینت با سرور فرق دارد، یا لایهٔ رمزنگاری کلاینت برای این نسخه با سرور نمی‌خواند (اگر نسخهٔ دیگری از همین پنل با همین کلاینت کار می‌کند، مشکل از پیاده‌سازی کلاینت است).","The server logged “Decryption failed / message authentication failed”: the connection arrived and was read but could not be decrypted. Either the client's PSK differs from the server's, or the client's cipher layer for this version does not match the server (if another version from this panel works with the same client, the client implementation is the suspect)."),
     answered:L("سرور جواب داد: handshake رد نشده؛ مشکل جای دیگری است (مسیر برگشت، کلاینت).","The server answered: the handshake was not rejected; the problem is elsewhere (return path, client).")}[r.verdict];
   const G=r.gen_mismatch?L("⚠️ اندازهٔ بسته‌های کلاینت نشان می‌دهد نسخهٔ "+r.client_gen+" صحبت می‌کند ولی کلید این اکانت "+r.key_gen+" است (نسخهٔ کلاینت و کلید را یکی کن). این حدس از اندازهٔ بسته‌هاست.","⚠️ The client's packet sizes look like "+r.client_gen+" but this account's key is "+r.key_gen+" (make client and key the same version). A guess from packet sizes.")+"\n":"";
-  e.innerText=V+"\n"+G+(r.log&&r.log.length?"server log: "+r.log.join(" | ")+"\n":"")+(r.rows||[]).map(x=>`${x.ip}:${x.port}  → ${x.c2s} B (${x.pk_c2s} pk)  ← ${x.s2c} B (${x.pk_s2c} pk)${x.syn?" SYN":""}${x.fin_srv?" server-FIN":""}${x.rst_srv?" server-RST":""}`).join("\n")
+  e.innerText=V+"\n"+G+(r.fp?"PSK fingerprint (panel): "+r.fp+" — "+L("باید با اثرانگشت PSK در لاگ کلاینت یکی باشد؛ اگر فرق دارد، پروفایل کلاینت کهنه است (کلید عوض شده).","must equal the PSK fingerprint in the client log; if it differs the client profile is stale (the key was changed).")+"\n":"")+(r.log&&r.log.length?"server log: "+r.log.join(" | ")+"\n":"")+(r.rows||[]).map(x=>`${x.ip}:${x.port}  → ${x.c2s} B (${x.pk_c2s} pk)  ← ${x.s2c} B (${x.pk_s2c} pk)${x.syn?" SYN":""}${x.fin_srv?" server-FIN":""}${x.rst_srv?" server-RST":""}`).join("\n")
 }
 async function snellDl(u){
   const fmt=$("snFmt").value, ver=$("snFver").value;
