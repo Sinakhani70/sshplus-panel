@@ -66,6 +66,18 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <div style="font-size:.7rem;color:var(--mu);margin-top:.5rem;line-height:1.7">اگر برنامه‌ی تانل لینک را نپذیرفت، یکی از حالت‌های دیگر را امتحان کن. برنامه‌هایی که گواهی self-signed را رد می‌کنند به گواهی معتبر نیاز دارند، یا لینک اشتراک را روی HTTP ساده فعال کن (تنظیمات ← HTTPS).</div>
 </div></div>
 
+<div id="awEdit" class="modal hid"><div class="card" style="width:100%;max-width:420px">
+  <h3 id="awETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت AmneziaWG</h3>
+  <input type="hidden" id="awEu">
+  <label>حجم (GB | 0=نامحدود)</label><input id="awEq" type="number" step="0.5" min="0">
+  <label>تمدید: اعتبار از امروز (روز) — خالی/۰ = بدون تغییر</label><input id="awEd" type="number" min="0" placeholder="0">
+  <div id="awEexp" style="font-size:.76rem;color:var(--mu);margin:-.2rem 0 .5rem"></div>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.4rem"><input type="checkbox" id="awEnever" style="width:auto;margin:0"> بدون انقضا</label>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.4rem;color:var(--wn)"><input type="checkbox" id="awErst" style="width:auto;margin:0"> صفر کردن ترافیک مصرفی</label>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.8rem;color:var(--wn)"><input type="checkbox" id="awEkey" style="width:auto;margin:0"> کلید جدید برای دستگاه (کانفیگ باید دوباره وارد شود)</label>
+  <div style="display:flex;gap:.5rem"><button class="btn" style="flex:1" onclick="awgSave()">ذخیره</button><button class="btn btn-e" onclick="$('awEdit').classList.add('hid')">بستن</button></div>
+</div></div>
+
 <div id="snEdit" class="modal hid"><div class="card" style="width:100%;max-width:420px">
   <h3 id="snETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت Snell</h3>
   <input type="hidden" id="snEu">
@@ -118,6 +130,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <button id="bTabL" class="tab-btn" onclick="swTab('l')">🔒 TLS و دامنه</button>
   <button id="bTabH" class="tab-btn" onclick="swTab('h')">📈 آمار</button>
   <button id="bTabN" class="tab-btn" onclick="swTab('n')">🐚 Snell</button>
+  <button id="bTabW" class="tab-btn" onclick="swTab('w')">🛡️ AmneziaWG</button>
   <button id="bTabS" class="tab-btn" onclick="swTab('s')">⚙️ تنظیمات سرور</button>
 </div>
 
@@ -140,7 +153,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
       <button class="btn btn-s btn-e" onclick="delTpl()">🗑️</button>
     </div>
     <div class="row">
-      <div><label>نوع اکانت</label><select id="ntype" onchange="ntypeSw()"><option value="ssh">SSH</option><option value="snell">🐚 Snell</option></select></div>
+      <div><label>نوع اکانت</label><select id="ntype" onchange="ntypeSw()"><option value="ssh">SSH</option><option value="snell">🐚 Snell</option><option value="awg">🛡️ AmneziaWG</option></select></div>
       <div id="nkeyBox" class="hid"><label>کلید Snell (آزاد)</label><select id="nkey"></select></div>
       <div><label>نام کاربری (انگلیسی)</label><input id="nu" placeholder="user1" autocapitalize="none"></div>
       <div><label>رمز عبور</label><input id="npw" placeholder="123456" autocapitalize="none"></div>
@@ -349,12 +362,13 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
       <div style="font-size:.74rem;color:var(--mu);line-height:1.8;margin:.3rem 0">هر کلید یک پورت و یک PSK جدا دارد و فقط به یک اکانت داده می‌شود (Snell کاربر ندارد؛ حجم و زمان هر اکانت از همین کلید شمرده می‌شود). اول کلید بساز، بعد هنگام ساخت کاربر یکی از کلیدهای آزاد را انتخاب کن.</div>
       <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.4rem">
         <input id="skPort" type="number" min="1024" max="65535" style="width:6.5rem" placeholder="Port (auto)">
-        <select id="skObfs" style="width:5.5rem"><option value="off">obfs off</option><option value="http">http</option><option value="tls">tls</option></select>
+        <select id="skObfs" style="width:5.5rem" onchange="skVerSw()"><option value="off">obfs off</option><option value="http">http</option><option value="tls">tls</option></select>
         <select id="skMode" style="width:6.5rem" class="hid" title="v6 mode"><option value="default">mode default</option><option value="unshaped">mode unshaped</option></select>
         <select id="skVer" style="width:6.5rem" onchange="skVerSw()"><option value="1">v1 (open-snell)</option><option value="2">v2 (open-snell)</option><option value="3">v3 (open-snell)</option><option value="4">v4</option><option value="5" selected>v5</option><option value="6">v6 (official 6.0.0)</option></select>
         <input id="skCount" type="number" min="1" max="20" value="1" style="width:4rem" title="count">
         <button class="btn btn-s" onclick="snellKeyAdd()">ساخت کلید</button>
       </div>
+      <div id="skWarn" style="font-size:.74rem;color:var(--wn);line-height:1.8;margin-bottom:.4rem"></div>
       <div id="snellKeys" style="font-size:.78rem"></div>
     </div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
@@ -363,6 +377,33 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
     <pre id="snellCapOut" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;margin:.4rem 0"></pre>
     <div id="snellAccts" style="margin:.6rem 0;overflow-x:auto"></div>
     <a href="#" id="snellRegen" style="display:none;font-size:.74rem" onclick="snellRegen();return false">کلید جدید (PSK)</a>
+  </div>
+</div>
+
+<div id="secW" class="hid">
+  <div class="card" id="awgCard">
+    <h3 style="margin-bottom:.6rem;color:var(--pr)">🛡️ AmneziaWG 3.1 (VPN کامل روی UDP)</h3>
+    <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">WireGuard با ترافیک مبهم‌شده. همهٔ ترافیک گوشی (UDP، پینگ بازی و ICMP) را می‌برد. هر اکانت یک کلید و یک آدرس خودش را دارد و حجم و تاریخ انقضایش شمرده می‌شود؛ هر کلید فقط برای یک دستگاه است (برای دستگاه دوم یک اکانت دیگر بساز). کلاینت باید AmneziaWG با پشتیبانی همین نسخه باشد (۳.۱ یا ۲.۰). نصب فقط با فشردن دکمه انجام می‌شود و به SSH، Dropbear و Snell دست نمی‌زند.</div>
+    <div id="awgPre" style="border:1px solid var(--wn);border-radius:10px;padding:.7rem;margin-bottom:.7rem;font-size:.78rem;line-height:1.9">
+      <b style="color:var(--wn);display:block">⚠️ پیش‌نیاز مهم: کرنل ۶.۷ یا بالاتر (برای پروفایل ۳.۱)</b>
+      <div>پروفایل ۳.۱ به کرنل لینوکس ۶.۷ یا بالاتر نیاز دارد. کرنل سرور را با دستور uname -r ببین. اگر کمتر است، یا کرنل را دستی ارتقا بده و سرور را خودت و آگاهانه ری‌استارت کن (پنل هرگز ری‌استارت نمی‌کند)، یا پروفایل ۲.۰ را انتخاب کن. ری‌استارت، SSH و Dropbear و Snell و پنل را ۱ تا ۳ دقیقه قطع می‌کند؛ قبلش به کنسول پنل هاست دسترسی داشته باش. دستورها برای اوبونتو ۲۲.۰۴:</div>
+      <pre style="direction:ltr;text-align:left;user-select:all;white-space:pre-wrap;margin:.4rem 0;font-size:.72rem">apt-get update &amp;&amp; apt-get install -y linux-generic-hwe-22.04 linux-headers-generic-hwe-22.04
+NEW=$(ls /boot/vmlinuz-* | sed 's#/boot/vmlinuz-##' | sort -V | tail -1); dkms autoinstall -k "$NEW"; dkms status | grep -i amnezia
+reboot</pre>
+    </div>
+    <div id="awgStatus" style="font-size:.8rem;line-height:1.9;margin-bottom:.5rem"></div>
+    <div id="awgJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.5rem">
+      <button class="btn btn-s" id="awgInst" onclick="awgInstall()">نصب AmneziaWG</button>
+      <select id="awgProf" style="width:6rem"><option value="3.1">3.1</option><option value="2.0">2.0</option></select>
+      <input id="awgPort" type="number" min="1024" max="65535" style="width:6.5rem" placeholder="UDP (auto)">
+      <button class="btn btn-s" id="awgTog" onclick="awgToggle()">فعال‌سازی</button>
+    </div>
+    <div id="awgParams" style="font-size:.74rem;direction:ltr;text-align:left;color:var(--mu);margin-bottom:.5rem;word-break:break-all"></div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
+      <select id="awgFmt" style="width:auto"><option value="conf">AmneziaWG / WireGuard (.conf)</option><option value="text">Plain details (.txt)</option><option value="json">JSON</option></select></div>
+    <pre id="awgCapOut" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;margin:.4rem 0"></pre>
+    <div id="awgPeers" style="margin:.6rem 0;overflow-x:auto"></div>
   </div>
 </div>
 

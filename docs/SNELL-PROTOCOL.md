@@ -28,6 +28,16 @@ Everything below that is not in those sources is marked *not verified*.
 - Server key `mode`: `default` (traffic shaping + AES), `unshaped` (AES only), `unsafe-raw` (no encryption; not offered by the panel). Server and client mode must match; mihomo's client has a `mode` field for it.
 - The panel writes `mode = ...` only when it is not `default`, and leaves the old `ipv6 = false` line out for v6 (not verified whether v6 still reads it).
 
+## Field results (Surge's official servers v4.1.1 / v5.0.1, reference client mihomo, panel keys)
+| combination | result |
+|---|---|
+| v3 (open-snell) + tls | works |
+| v4 / v5, obfs off | works |
+| v5 + http | works |
+| v4 + tls, v5 + tls | **fails** (server logs `Decryption failed`, closes) |
+| v5 + tls with an extra `obfs-host` line in the server config | fails too (the server starts with the line and it changes nothing) |
+So obfs tls is refused for v4/v5 keys by the panel. Why Surge's server rejects it is unknown (no documentation was readable here).
+
 ## Not verified
 - Surge's official server could not be run in the build sandbox, so none of the v4/v5 behaviour was tested against it; v5.0.1 should accept a v4 client if mihomo's "v5 == v4" is right.
 - Whether Surge's official v6 server exists as a download, and its configuration keys (ClientID / per-user mode, `mode`).

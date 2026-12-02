@@ -1,0 +1,11 @@
+[Unit]
+Description=SSH Plus AmneziaWG server (obfuscated WireGuard for end users)
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/start-awg.sh
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
