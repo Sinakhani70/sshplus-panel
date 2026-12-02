@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.9.18 — documentation: tls on v4/v5 closed as a server limitation
+- Tested the idea that Surge's v5 server needs an `obfs-host` line for tls: the server starts with it, nothing changes, the reference client still cannot connect. `docs/SNELL-PROTOCOL.md` now lists the field results of every obfs/version combination; the panel keeps refusing v4/v5 + tls (use http, off, or v3 for tls).
+
 ## v1.9.17 — obfs tls is refused for Snell v4/v5
 ### Field result (Clash Verge Rev / mihomo, against Surge's official servers)
 - v3 + tls: works. v5 + **http**: works. v4 + **tls** and v5 + **tls**: fail (no connection) even with the reference client; v4/v5 with obfs off work. So tls obfuscation does not work with Surge's v4/v5 servers in practice (empirical; I did not find it documented, and the Surge notes could not be read here).
