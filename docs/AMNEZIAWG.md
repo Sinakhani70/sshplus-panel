@@ -3,13 +3,21 @@
 Obfuscated WireGuard over UDP, own interface `awg0`, subnet `10.77.0.0/24`. Opt-in: nothing is installed or opened until the buttons in the **AmneziaWG** tab are pressed.
 
 ## ⚠️ Prerequisite (important): kernel 6.7 or newer for the 3.1 profile
-The 3.1 profile needs Linux **6.7+** (check with `uname -r`); the panel refuses it on an older kernel. Either upgrade the kernel **by hand and restart the server yourself, knowingly** (the panel never restarts the server) or use the 2.0 profile, which runs on the module that is already installed. A restart cuts SSH, Dropbear, Snell and the panel for 1-3 minutes: have your host's console at hand first (the old kernel stays in GRUB as a way back). Ubuntu 22.04:
+**Kernel version needed: 6.7 or newer.** Check the current one with `uname -r` (for example `5.15.0-204-generic` is kernel 5.15: not enough). The panel refuses the 3.1 profile on an older kernel.
+
+Versions you get from Ubuntu (from memory, not verified: look at `apt-cache policy linux-generic-hwe-22.04` before installing): 22.04 with the HWE package usually gets 6.8; 24.04's default kernel is 6.8 and needs no upgrade; 20.04 has nothing above 5.15 (use the 2.0 profile).
+
+If the kernel is older, either upgrade it **by hand and restart the server yourself, knowingly** (the panel never restarts the server), or use the 2.0 profile, which runs on the module that is already installed. A restart cuts SSH, Dropbear, Snell and the panel for 1-3 minutes: have your host's console at hand first (the old kernel stays in GRUB as a way back).
+
+Kernel install commands for Ubuntu 22.04, in order:
 ```bash
+uname -r; lsb_release -rs; apt-cache policy linux-generic-hwe-22.04 | head -3
 apt-get update && apt-get install -y linux-generic-hwe-22.04 linux-headers-generic-hwe-22.04
-NEW=$(ls /boot/vmlinuz-* | sed 's#/boot/vmlinuz-##' | sort -V | tail -1); dkms autoinstall -k "$NEW"; dkms status | grep -i amnezia   # must show the module for $NEW
+NEW=$(ls /boot/vmlinuz-* | sed 's#/boot/vmlinuz-##' | sort -V | tail -1); echo "newest kernel: $NEW"; dkms autoinstall -k "$NEW"; dkms status | grep -i amnezia   # must show the module for $NEW; if not, do not restart
 reboot
+uname -r; modinfo amneziawg | head -3        # after the restart: 6.7 or newer, and the module is found
 ```
-Ubuntu 20.04 has no kernel above 5.15 to offer (use 2.0); 24.04 already ships a newer one. These commands were not run by me.
+Then: AmneziaWG tab, profile 3.1, Enable. These commands were not run by me.
 
 ## What the panel does
 - **Install**: `ppa:amnezia/ppa`, packages `amneziawg-dkms` + `amneziawg-tools` (`amneziawg` + tools if the first name does not exist), kernel headers for DKMS; every step is listed.

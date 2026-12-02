@@ -386,10 +386,16 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
     <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">WireGuard با ترافیک مبهم‌شده. همهٔ ترافیک گوشی (UDP، پینگ بازی و ICMP) را می‌برد. هر اکانت یک کلید و یک آدرس خودش را دارد و حجم و تاریخ انقضایش شمرده می‌شود؛ هر کلید فقط برای یک دستگاه است (برای دستگاه دوم یک اکانت دیگر بساز). کلاینت باید AmneziaWG با پشتیبانی همین نسخه باشد (۳.۱ یا ۲.۰). نصب فقط با فشردن دکمه انجام می‌شود و به SSH، Dropbear و Snell دست نمی‌زند.</div>
     <div id="awgPre" style="border:1px solid var(--wn);border-radius:10px;padding:.7rem;margin-bottom:.7rem;font-size:.78rem;line-height:1.9">
       <b style="color:var(--wn);display:block">⚠️ پیش‌نیاز مهم: کرنل ۶.۷ یا بالاتر (برای پروفایل ۳.۱)</b>
-      <div>پروفایل ۳.۱ به کرنل لینوکس ۶.۷ یا بالاتر نیاز دارد. کرنل سرور را با دستور uname -r ببین. اگر کمتر است، یا کرنل را دستی ارتقا بده و سرور را خودت و آگاهانه ری‌استارت کن (پنل هرگز ری‌استارت نمی‌کند)، یا پروفایل ۲.۰ را انتخاب کن. ری‌استارت، SSH و Dropbear و Snell و پنل را ۱ تا ۳ دقیقه قطع می‌کند؛ قبلش به کنسول پنل هاست دسترسی داشته باش. دستورها برای اوبونتو ۲۲.۰۴:</div>
-      <pre style="direction:ltr;text-align:left;user-select:all;white-space:pre-wrap;margin:.4rem 0;font-size:.72rem">apt-get update &amp;&amp; apt-get install -y linux-generic-hwe-22.04 linux-headers-generic-hwe-22.04
-NEW=$(ls /boot/vmlinuz-* | sed 's#/boot/vmlinuz-##' | sort -V | tail -1); dkms autoinstall -k "$NEW"; dkms status | grep -i amnezia
-reboot</pre>
+      <div>نسخهٔ کرنل لازم: ۶.۷ یا بالاتر. با دستور uname -r نسخهٔ فعلی کرنل سرور را ببین (مثلاً 5.15.0-204-generic یعنی کرنل ۵.۱۵ و کافی نیست).</div>
+      <div>نسخه‌هایی که از اوبونتو می‌گیری (از حافظه؛ قبل از نصب با apt-cache policy ببین): اوبونتو ۲۲.۰۴ با بستهٔ HWE معمولاً کرنل ۶.۸؛ اوبونتو ۲۴.۰۴ کرنل پیش‌فرضش ۶.۸ است و نیازی به ارتقا ندارد؛ اوبونتو ۲۰.۰۴ بالاتر از ۵.۱۵ ندارد (پروفایل ۲.۰ را بگیر).</div>
+      <div>اگر کرنل کمتر است، یا کرنل را دستی ارتقا بده و سرور را خودت و آگاهانه ری‌استارت کن (پنل هرگز ری‌استارت نمی‌کند)، یا پروفایل ۲.۰ را انتخاب کن. ری‌استارت، SSH و Dropbear و Snell و پنل را ۱ تا ۳ دقیقه قطع می‌کند؛ قبلش به کنسول پنل هاست دسترسی داشته باش (کرنل قبلی در GRUB می‌ماند و راه برگشت است).</div>
+      <div>دستورهای نصب کرنل برای اوبونتو ۲۲.۰۴ (به ترتیب):</div>
+      <pre style="direction:ltr;text-align:left;user-select:all;white-space:pre-wrap;margin:.4rem 0;font-size:.72rem">uname -r; lsb_release -rs; apt-cache policy linux-generic-hwe-22.04 | head -3
+apt-get update &amp;&amp; apt-get install -y linux-generic-hwe-22.04 linux-headers-generic-hwe-22.04
+NEW=$(ls /boot/vmlinuz-* | sed 's#/boot/vmlinuz-##' | sort -V | tail -1); echo "newest kernel: $NEW"; dkms autoinstall -k "$NEW"; dkms status | grep -i amnezia
+reboot
+uname -r; modinfo amneziawg | head -3</pre>
+      <div>بعد از ری‌استارت: uname -r باید ۶.۷ یا بالاتر باشد؛ سپس همین تب، پروفایل ۳.۱، «فعال‌سازی». دستور dkms status قبل از ری‌استارت باید ماژول amneziawg را برای کرنل جدید نشان بدهد؛ اگر نشان نداد ری‌استارت نکن.</div>
     </div>
     <div id="awgStatus" style="font-size:.8rem;line-height:1.9;margin-bottom:.5rem"></div>
     <div id="awgJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
