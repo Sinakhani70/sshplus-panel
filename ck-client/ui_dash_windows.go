@@ -67,10 +67,10 @@ func newDashboard(g *gui) *dashboard {
 func (d *dashboard) px(v int) int { return v * d.g.mw.DPI() / 96 }
 
 // card draws the rounded card background and its title.
-func (d *dashboard) card(c *walk.Canvas, w *walk.CustomWidget, title string) walk.Rectangle {
+func (d *dashboard) card(c *walk.Canvas, w *walk.CustomWidget, title string, tint int) walk.Rectangle {
 	r := w.ClientBoundsPixels()
-	c.FillRectanglePixels(brush(cBG), r)
-	drawGlass(c, r, d.px(14))
+	backdropFill(c, w, r)
+	drawGlassTint(c, r, d.px(14), tint)
 	c.DrawTextPixels(title, font(11, walk.FontBold), cText,
 		walk.Rectangle{X: d.px(14), Y: d.px(8), Width: r.Width - d.px(28), Height: d.px(24)}, walk.TextLeft|walk.TextVCenter|walk.TextSingleLine)
 	return r
@@ -130,7 +130,7 @@ func (d *dashboard) tick(s Snapshot) {
 }
 
 func (d *dashboard) paintTraffic(c *walk.Canvas, _ walk.Rectangle) error {
-	r := d.card(c, d.trafficW, "Traffic Stats")
+	r := d.card(c, d.trafficW, "Traffic Stats", 0x06b6d4)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	w := r.Width
@@ -237,7 +237,7 @@ func (d *dashboard) refreshIP() {
 }
 
 func (d *dashboard) paintIP(c *walk.Canvas, _ walk.Rectangle) error {
-	r := d.card(c, d.ipW, "IP Information")
+	r := d.card(c, d.ipW, "IP Information", 0x8b5cf6)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	c.DrawTextPixels("Refresh", font(9, walk.FontBold), cPrim,
@@ -336,7 +336,7 @@ func (d *dashboard) testSite(host string) {
 }
 
 func (d *dashboard) paintSites(c *walk.Canvas, _ walk.Rectangle) error {
-	r := d.card(c, d.siteW, "Website Tests")
+	r := d.card(c, d.siteW, "Website Tests", 0xec4899)
 	c.DrawTextPixels("Test all", font(9, walk.FontBold), cPrim,
 		walk.Rectangle{X: r.Width - d.px(90), Y: d.px(8), Width: d.px(76), Height: d.px(24)}, walk.TextRight|walk.TextVCenter|walk.TextSingleLine)
 	d.mu.Lock()
@@ -428,7 +428,7 @@ func (d *dashboard) unlockRow(h int) int {
 
 func (d *dashboard) paintUnlock(c *walk.Canvas, _ walk.Rectangle) error {
 	r := d.unlockW.ClientBoundsPixels()
-	c.FillRectanglePixels(brush(cBG), r)
+	backdropFill(c, d.unlockW, r)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	tw := (r.Width - d.px(8)) / 2
@@ -437,7 +437,7 @@ func (d *dashboard) paintUnlock(c *walk.Canvas, _ walk.Rectangle) error {
 		rh := d.unlockRow(r.Height)
 		y := (i / 2) * (rh + d.px(8))
 		box := walk.Rectangle{X: x, Y: y, Width: tw, Height: rh}
-		drawGlass(c, box, d.px(12))
+		drawGlassTint(c, box, d.px(12), []int{0x06b6d4, 0x8b5cf6, 0xec4899}[i%3])
 		c.DrawTextPixels(s.Name, font(10, walk.FontBold), cText, walk.Rectangle{X: x + d.px(12), Y: y + rh/2 - d.px(22), Width: tw - d.px(24), Height: d.px(20)}, walk.TextLeft|walk.TextVCenter|walk.TextSingleLine)
 		label, col, note := "Tap to test", cMuted, ""
 		if d.ubusy[s.Name] {
