@@ -28,6 +28,7 @@ type profile struct {
 	DNS          []string `json:"dns,omitempty"`
 	PingTarget   string   `json:"pingTarget,omitempty"`
 	HostKey      string   `json:"hostKey,omitempty"`
+	Link         string   `json:"link,omitempty"`    // vless: the vless:// share link (holds the account id)
 	Conf         string   `json:"conf,omitempty"`    // awg: the .conf text (holds the private key)
 	Address      string   `json:"address,omitempty"` // awg: the tunnel address from the .conf (for the app's VPN interface)
 	MTU          int      `json:"mtu,omitempty"`     // awg
@@ -35,6 +36,7 @@ type profile struct {
 
 func (p *profile) isSnell() bool { return p.Type == "snell" }
 func (p *profile) isAWG() bool   { return p.Type == "awg" }
+func (p *profile) isVLESS() bool { return p.Type == "vless" }
 
 func (p *profile) applyDefaults() {
 	if p.Type == "" {

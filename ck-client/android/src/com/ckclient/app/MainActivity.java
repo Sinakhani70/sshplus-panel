@@ -345,7 +345,9 @@ public class MainActivity extends Activity {
         spinner.setEnabled(!active);
 
         Profile p = selected();
-        if (p != null && p.isAwg()) {
+        if (p != null && p.isVless()) {
+            udpgwInfo.setText("VLESS  ·  " + p.host + ":" + p.port);
+        } else if (p != null && p.isAwg()) {
             udpgwInfo.setText("AmneziaWG  ·  " + p.host + ":" + p.port);
         } else if (p != null && p.isSnell()) {
             udpgwInfo.setText("Snell v" + snellVer(p) + "  ·  obfs " + (p.obfs.length() == 0 ? "off" : p.obfs) + "  ·  UDP " + getString(snellVer(p) >= 3 ? R.string.on : R.string.off));
@@ -415,6 +417,7 @@ public class MainActivity extends Activity {
     }
 
     private static String tag(Profile p) {
+        if (p.isVless()) return "VLESS";
         if (p.isAwg()) return "AmneziaWG";
         if (p.isSnell()) return "Snell v" + snellVer(p) + (p.obfs.length() > 0 ? " " + p.obfs : "");
         return p.isTls() ? "SSH + TLS" : "SSH";
@@ -433,8 +436,8 @@ public class MainActivity extends Activity {
     }
 
     private void editProfile(final Profile original) {
-        if (original != null && original.isAwg()) {
-            Toast.makeText(this, R.string.awg_import_only, Toast.LENGTH_LONG).show();
+        if (original != null && (original.isAwg() || original.isVless())) {
+            Toast.makeText(this, original.isVless() ? R.string.vless_import_only : R.string.awg_import_only, Toast.LENGTH_LONG).show();
             return;
         }
         final Profile p = original == null ? new Profile() : original;
@@ -811,7 +814,7 @@ public class MainActivity extends Activity {
 
     private void confirmImport(final List<Profile> found) {
         StringBuilder sb = new StringBuilder();
-        for (Profile p : found) sb.append("• ").append(p.name).append("  (").append(p.host).append(':').append(p.port).append(p.isAwg() ? ", AmneziaWG" : p.isSnell() ? ", Snell" : (p.isTls() ? ", TLS" : "")).append(")\n");
+        for (Profile p : found) sb.append("• ").append(p.name).append("  (").append(p.host).append(':').append(p.port).append(p.isVless() ? ", VLESS" : p.isAwg() ? ", AmneziaWG" : p.isSnell() ? ", Snell" : (p.isTls() ? ", TLS" : "")).append(")\n");
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(R.string.import_title)
                 .setMessage(getString(R.string.import_n, found.size(), sb.toString().trim()))

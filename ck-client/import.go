@@ -15,6 +15,7 @@ import (
 
 	"ckclient/awg"
 	"ckclient/snell"
+	"ckclient/vless"
 )
 
 // Import of what the CK.VPN panel copies to the clipboard:
@@ -91,13 +92,26 @@ func ParseLinks(text string) ([]*Profile, error) {
 			out = append(out, snellProfile(sp))
 		}
 	}
-	if !strings.Contains(text, "ssh://") && len(out) == 0 {
-		if dec, ok := decodeB64(text); ok && strings.Contains(dec, "ssh://") {
+	if !strings.Contains(text, "ssh://") && !strings.Contains(text, "vless://") && len(out) == 0 {
+		if dec, ok := decodeB64(text); ok && (strings.Contains(dec, "ssh://") || strings.Contains(dec, "vless://")) {
 			text = dec
 		}
 	}
 	var firstErr error
 	for _, line := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' || r == ' ' || r == '\t' }) {
+		if vless.IsLink(line) {
+			l, err := vless.ParseLink(line)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			p := &Profile{Type: "vless", Name: l.Name, Host: l.Server, Port: l.Port, Link: line, Mode: "vpn"}
+			p.applyDefaults()
+			out = append(out, p)
+			continue
+		}
 		if !strings.HasPrefix(line, "ssh://") {
 			continue
 		}
@@ -114,7 +128,7 @@ func ParseLinks(text string) ([]*Profile, error) {
 		if firstErr != nil {
 			return nil, firstErr
 		}
-		return nil, errors.New("no ssh:// link, Snell line or Snell YAML found - copy the account link (or the Snell line) from the panel, or open a .yaml file")
+		return nil, errors.New("no ssh:// or vless:// link, Snell line or Snell YAML found - copy the account link (or the Snell line) from the panel, or open a .yaml file")
 	}
 	return out, nil
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/lxn/walk"
 
 	"ckclient/awg"
+	"ckclient/vless"
 	"github.com/lxn/win"
 	"golang.org/x/sys/windows"
 )
@@ -583,6 +584,11 @@ func (g *gui) importText(text string) {
 // profileTag is the short protocol label shown next to a profile's name.
 func profileTag(p *Profile) string {
 	switch {
+	case p.isVLESS():
+		if l, err := vless.ParseLink(p.Link); err == nil {
+			return l.Tag()
+		}
+		return "VLESS"
 	case p.isAWG():
 		if c, err := awg.Parse(p.Conf); err == nil {
 			return "AmneziaWG " + c.Version()
@@ -768,6 +774,10 @@ func (g *gui) paintHero(c *walk.Canvas, _ walk.Rectangle) error {
 // ---------------------------------------------------------------- profile editor
 
 func (g *gui) edit(p *Profile) {
+	if p != nil && p.isVLESS() {
+		walk.MsgBox(g.mw, appName, "VLESS accounts come from their link. To change one, delete it and import the new vless:// link (Import from the clipboard).", walk.MsgBoxIconInformation)
+		return
+	}
 	if p != nil && p.isAWG() {
 		walk.MsgBox(g.mw, appName, "AmneziaWG profiles come from the panel's .conf file. To change one, delete it and import the new file (Profiles > File... or Import from the clipboard).", walk.MsgBoxIconInformation)
 		return

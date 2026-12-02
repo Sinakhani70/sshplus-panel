@@ -66,7 +66,11 @@ func NewEngine(profileJSON string, sink PacketSink, ev EventHandler) (*Engine, e
 	if err != nil {
 		return nil, fmt.Errorf("bad profile: %w", err)
 	}
-	if p.isAWG() {
+	if p.isVLESS() {
+		if p.Link == "" {
+			return nil, errors.New("a VLESS profile needs its link")
+		}
+	} else if p.isAWG() {
 		if p.Conf == "" {
 			return nil, errors.New("an AmneziaWG profile needs its configuration")
 		}
@@ -110,7 +114,18 @@ func (e *Engine) Start() error {
 	if e.p.isAWG() {
 		return e.startAWG()
 	}
-	if e.p.isSnell() {
+	if e.p.isVLESS() {
+		vo, err := newVlessOut(e.p)
+		if err != nil {
+			return err
+		}
+		e.logf("connecting to the VLESS server %s", vo.addr)
+		if err := vo.start(); err != nil {
+			return err
+		}
+		e.out = vo
+		e.logf("VLESS server reachable")
+	} else if e.p.isSnell() {
 		so := newSnellOut(e.p, e.logf)
 		e.logf("connecting to the Snell server %s:%d (obfs %q)", e.p.Host, e.p.Port, e.p.Obfs)
 		if err := so.start(); err != nil {
