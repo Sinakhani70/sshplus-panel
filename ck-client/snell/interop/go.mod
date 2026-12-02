@@ -9,6 +9,7 @@ go 1.26.3
 require (
 	ckclient v0.0.0
 	github.com/metacubex/mihomo v1.19.35-0.20261130104208-faf5a5e0a2d7
+	golang.org/x/crypto v0.59.0
 )
 
 require (
@@ -16,7 +17,6 @@ require (
 	github.com/metacubex/sing v0.5.9 // indirect
 	github.com/xjasonlyu/tun2socks/v2 v2.7.0 // indirect
 	gitlab.com/go-extension/aes-ccm v0.0.0-20230221065045-e58665ef23c7 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )

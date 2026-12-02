@@ -40,7 +40,17 @@ func normVersion(v int) int {
 	return v
 }
 
+// newStream is the client side. For v4/v5 it runs mihomo's reference record layer (see mihomo.go);
+// newServerStream (used by the in-process test server) keeps our own implementation, so the
+// client and server tests exercise two independent implementations against each other.
 func newStream(raw net.Conn, psk []byte, version int) stream {
+	if normVersion(version) >= 4 {
+		return newMihomoStream(raw, psk)
+	}
+	return newServerStream(raw, psk, version)
+}
+
+func newServerStream(raw net.Conn, psk []byte, version int) stream {
 	switch normVersion(version) {
 	case 1:
 		return &aeadStream{Conn: shadowaead.NewConn(raw, snellCipher{psk: psk, keySize: 32, mk: chacha20poly1305.New})}
