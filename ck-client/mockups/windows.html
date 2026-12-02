@@ -1,0 +1,53 @@
+<!doctype html><meta charset=utf-8><style>
+:root{--bg:#0b1120;--card:#111827;--bd:#1f2937;--p:#06b6d4;--ok:#10b981;--er:#ef4444;--mu:#94a3b8;--tx:#e5e7eb}
+*{box-sizing:border-box}body{margin:0;background:#05080f;color:var(--tx);font:14px/1.4 Segoe UI,Inter,Arial;padding:28px;width:2000px}
+h2{margin:0 0 10px;font-size:16px;color:var(--mu);font-weight:600}
+.row{display:flex;gap:28px;align-items:flex-start;margin-bottom:34px}
+.win{background:var(--bg);border:1px solid var(--bd);border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
+.title{height:30px;background:#0a0f1c;border-bottom:1px solid var(--bd);display:flex;align-items:center;padding:0 10px;font-size:12px;color:var(--mu);gap:8px}
+.logo{width:16px;height:16px;border-radius:4px;background:linear-gradient(135deg,#06b6d4,#6366f1)}
+.body{display:flex;flex:1}.side{width:150px;background:#0a0f1c;border-right:1px solid var(--bd);padding:10px 8px}
+.side div{padding:9px 12px;border-radius:8px;color:var(--mu);margin-bottom:3px}.side .on{background:#0e2a35;color:var(--p);font-weight:600}
+.main{flex:1;padding:16px;overflow:hidden}.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px;margin-bottom:12px}
+.btn{display:inline-block;padding:8px 14px;border-radius:9px;background:var(--card);border:1px solid var(--bd);margin-right:6px}
+.pri{background:var(--p);color:#001018;font-weight:700;border:0}.dis{background:var(--er);color:#fff;font-weight:700;border:0;text-align:center;padding:12px;border-radius:12px;margin-bottom:12px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--ok);margin-right:8px}
+.st{display:flex;gap:26px;margin-top:8px}.st small{color:var(--mu);display:block;font-size:11px}.st b{font-size:18px}
+.log{font:11px Consolas,monospace;color:var(--mu);background:#070b14;border-radius:10px;padding:10px;border:1px solid var(--bd)}
+.tag{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--bd);color:var(--mu);margin-left:6px}.ssh{color:#67e8f9;border-color:#155e75}.sn{color:#a5b4fc;border-color:#3730a3}
+.item{display:flex;align-items:center;justify-content:space-between;padding:11px 12px;border:1px solid var(--bd);border-radius:12px;background:var(--card);margin-bottom:8px}
+.item.sel{border-color:var(--p);box-shadow:0 0 0 1px var(--p) inset}.ms{color:var(--ok);font-weight:600}
+.sw{width:38px;height:20px;border-radius:99px;background:var(--p);position:relative;display:inline-block}.sw:after{content:"";position:absolute;right:3px;top:3px;width:14px;height:14px;border-radius:50%;background:#fff}.sw.off{background:#374151}.sw.off:after{right:auto;left:3px}
+.cap{color:var(--mu);font-size:12px;margin-top:6px}.tabs span{padding:6px 14px;border-radius:8px;color:var(--mu);margin-right:4px}.tabs .on{background:#0e2a35;color:var(--p)}
+.set{display:flex;justify-content:space-between;padding:11px 0;border-bottom:1px solid var(--bd)}
+</style>
+<h2>BEFORE — current Windows window (one 456×640 window, everything stacked)</h2>
+<div class=row>
+<div class=win style="width:456px;height:640px"><div class=title><i class=logo></i>CK Client</div><div class=main>
+<div class=card><span class=dot></span><b style="font-size:18px">Connected</b><div class=cap>CK-sina-5 · 00:12:44</div><div class=st><div><small>UPLOAD</small><b>2.4 MB</b></div><div><small>DOWNLOAD</small><b>31.7 MB</b></div><div><small>PING</small><b style="color:var(--ok)">84 ms</b></div></div></div>
+<div class=dis>Disconnect</div><div class=cap>PROFILE</div><div class=card style="padding:10px">CK-sina-5 ▾</div>
+<div><span class="btn pri">Import</span><span class=btn>File…</span><span class=btn>New</span><span class=btn>Edit</span><span class=btn style="color:var(--er)">Delete</span></div>
+<div class=card style="margin-top:12px;padding:10px">UDPGW 127.0.0.1:7300 ON</div><div class=log>10:02:11 connecting…<br>10:02:13 SSH connected<br>10:02:13 udpgw reachable</div></div></div>
+<div style="color:var(--mu);width:420px;line-height:1.6"><b style="color:var(--tx)">Today</b><br>• One screen: status, profile picker, 5 buttons, log<br>• Editor = modal dialog (SSH or Snell fields by type)<br>• Tray menu: Connect / Disconnect / Show / Exit<br>• Settings (proxy/VPN mode, DNS, language) live inside the editor and the tray<br>• No traffic/connection list, no per-profile latency, no separate SSH / Snell views</div></div>
+
+<h2>AFTER (proposal) — Clash Verge-style navigation, same CK colours/logo, SSH untouched</h2>
+<div class=row>
+<div class=win style="width:620px;height:520px"><div class=title><i class=logo></i>CK Client</div><div class=body><div class=side><div class=on>⌂ Home</div><div>⇄ Profiles</div><div>◎ Connections</div><div>☰ Logs</div><div>⚙ Settings</div><div style="margin-top:130px;font-size:11px">v1.3.0</div></div><div class=main>
+<div class=card><span class=dot></span><b style="font-size:18px">Connected</b> <span class="tag ssh">SSH</span><div class=cap>CK-sina-5 · 00:12:44 · UDPGW on</div><div class=st><div><small>UPLOAD</small><b>2.4 MB</b></div><div><small>DOWNLOAD</small><b>31.7 MB</b></div><div><small>PING</small><b style="color:var(--ok)">84 ms</b></div></div></div>
+<div class=dis>Disconnect</div><div class=card><b>Mode</b><div class=cap>VPN (all apps) · Proxy (SOCKS5 127.0.0.1:1080)</div><div style="margin-top:8px"><span class="btn pri">VPN</span><span class=btn>Proxy</span></div></div></div></div></div>
+<div class=win style="width:620px;height:520px"><div class=title><i class=logo></i>CK Client — Profiles</div><div class=body><div class=side><div>⌂ Home</div><div class=on>⇄ Profiles</div><div>◎ Connections</div><div>☰ Logs</div><div>⚙ Settings</div></div><div class=main>
+<div class=tabs style="margin-bottom:10px"><span class=on>All</span><span>SSH</span><span>Snell</span> <span style="float:right"><span class="btn pri">Import</span><span class=btn>File…</span><span class=btn>+</span></span></div>
+<div class="item sel"><div>CK-sina-5 <span class="tag ssh">SSH</span><span class="tag">TLS</span></div><span class=ms>84 ms</span></div>
+<div class=item><div>CK-sina-10443 <span class="tag ssh">SSH</span></div><span class=ms>112 ms</span></div>
+<div class=item><div>CK-sina-snell <span class="tag sn">Snell v5</span><span class="tag">obfs off</span></div><span class=ms>97 ms</span></div>
+<div class=item><div>CK-sina-snell-v4 <span class="tag sn">Snell v4</span></div><span class=ms>timeout</span></div>
+<div class=cap>Click = select · right click = Edit / Delete / Test latency / Copy link</div></div></div></div>
+</div>
+<div class=row>
+<div class=win style="width:620px;height:520px"><div class=title><i class=logo></i>CK Client — Connections</div><div class=body><div class=side><div>⌂ Home</div><div>⇄ Profiles</div><div class=on>◎ Connections</div><div>☰ Logs</div><div>⚙ Settings</div></div><div class=main>
+<div class=card style="padding:8px 12px">↑ 18 KB/s &nbsp; ↓ 240 KB/s &nbsp;·&nbsp; 23 active <span class=btn style="float:right;padding:2px 10px;margin:0">Close all</span></div>
+<div class=item><div>youtube.com:443<div class=cap>TCP · 00:41 · ↓ 3.1 MB</div></div>✕</div><div class=item><div>8.8.8.8:53<div class=cap>UDP via UDPGW · 00:03</div></div>✕</div><div class=item><div>api.telegram.org:443<div class=cap>TCP · 02:10 · ↓ 120 KB</div></div>✕</div></div></div></div>
+<div class=win style="width:620px;height:520px"><div class=title><i class=logo></i>CK Client — Settings</div><div class=body><div class=side><div>⌂ Home</div><div>⇄ Profiles</div><div>◎ Connections</div><div>☰ Logs</div><div class=on>⚙ Settings</div></div><div class=main>
+<div class=set><span>Start with Windows</span><i class=sw></i></div><div class=set><span>Auto-reconnect</span><i class=sw></i></div><div class=set><span>Force DNS through tunnel</span><i class=sw></i></div><div class=set><span>Use UDPGW (UDP / DNS / games)</span><i class=sw></i></div><div class=set><span>Kill switch</span><i class="sw off"></i></div><div class=set><span>Language</span><span>English ▾</span></div><div class=set><span>Check for update</span><span class=btn pri>Check</span></div></div></div></div>
+</div>
+<div style="color:var(--mu);font-size:13px;width:1300px;line-height:1.7"><b style="color:var(--tx)">Under the hood (proposal):</b> one Go process. SSH keeps its own engine (unchanged). Snell runs on the mihomo core embedded in-process (no second process, no extra service → no extra battery). Profiles list shows SSH and Snell separately via tags/tabs. Logs page = the current log with filter + copy.</div>

@@ -63,3 +63,7 @@ Version 6 is **not** supported yet (a new protocol with modes and traffic profil
 - Windows may still send DNS queries to other adapters in parallel (smart multi-homed resolution); if DNS leaks matter, disable it in group policy or use proxy mode with DoH.
 - Only IPv4 server routing is set up around the SSH host; IPv6 traffic is sent into the tunnel and falls back to IPv4 if the server has no IPv6.
 - Verified on Linux (unit + in-process SSH end-to-end tests for SSH, SOCKS5 and UDPGW framing). The Windows-specific parts (window, Wintun adapter, routes, tray) are compiled but **must be tried on a real Windows machine**.
+
+## License
+
+CK Client is licensed under the **GNU GPL v3** (see [LICENSE](LICENSE)). Snell v4/v5 uses the record layer of the [mihomo](https://github.com/MetaCubeX/mihomo) core (GPL-3.0), embedded as a library, so the combined work is GPL-3.0. The rest of the repository (the panel) is a separate project.

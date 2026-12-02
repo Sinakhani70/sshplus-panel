@@ -18,7 +18,7 @@ func Serve(raw net.Conn, psk string, remap func(hostport string) string) {
 // ServeVersion is Serve for a given protocol generation (1-5).
 func ServeVersion(raw net.Conn, psk string, version int, remap func(hostport string) string) {
 	defer raw.Close()
-	rc := newStream(raw, []byte(psk), version)
+	rc := newServerStream(raw, []byte(psk), version)
 	var hdr [3]byte
 	if _, err := io.ReadFull(rc, hdr[:]); err != nil || hdr[0] != protoVersion {
 		return
