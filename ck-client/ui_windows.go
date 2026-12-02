@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -172,13 +173,16 @@ func (b *flatButton) paint(c *walk.Canvas, _ walk.Rectangle) error {
 // ---------------------------------------------------------------- main window
 
 type gui struct {
-	app  *App
-	mw   *walk.MainWindow
-	hero *walk.CustomWidget
-	conn *flatButton
-	cmb  *walk.ComboBox
-	logs *walk.TextEdit
-	ni   *walk.NotifyIcon
+	app   *App
+	mw    *walk.MainWindow
+	hero  *walk.CustomWidget
+	conn  *flatButton
+	cmb   *walk.ComboBox
+	lb    *walk.ListBox
+	pages []*walk.Composite
+	nav   []*flatButton
+	logs  *walk.TextEdit
+	ni    *walk.NotifyIcon
 
 	logo     *walk.Bitmap
 	snap     Snapshot
@@ -245,26 +249,80 @@ func (g *gui) build() error {
 		}
 	}
 
-	// ---- hero (logo, status card)
-	g.hero, _ = walk.NewCustomWidgetPixels(mw, 0, g.paintHero)
+	// ---- layout: sidebar (navigation) + pages, in the style of Clash Verge
+	shell, _ := walk.NewComposite(mw)
+	shell.SetBackground(brush(cBG))
+	sl := walk.NewHBoxLayout()
+	sl.SetMargins(walk.Margins{})
+	sl.SetSpacing(0)
+	shell.SetLayout(sl)
+
+	side, _ := walk.NewComposite(shell)
+	side.SetBackground(brush(cBG))
+	sdl := walk.NewVBoxLayout()
+	sdl.SetMargins(walk.Margins{HNear: 10, VNear: 14, HFar: 6, VFar: 10})
+	sdl.SetSpacing(6)
+	side.SetLayout(sdl)
+	side.SetMinMaxSize(walk.Size{Width: 150}, walk.Size{Width: 150})
+
+	content, _ := walk.NewComposite(shell)
+	content.SetBackground(brush(cBG))
+	cl := walk.NewVBoxLayout()
+	cl.SetMargins(walk.Margins{})
+	cl.SetSpacing(0)
+	content.SetLayout(cl)
+
+	newPage := func() *walk.Composite {
+		p, _ := walk.NewComposite(content)
+		p.SetBackground(brush(cBG))
+		pl := walk.NewVBoxLayout()
+		pl.SetMargins(walk.Margins{HNear: 8, VNear: 0, HFar: 16, VFar: 14})
+		pl.SetSpacing(10)
+		p.SetLayout(pl)
+		g.pages = append(g.pages, p)
+		return p
+	}
+	pageHome, pageProfiles, pageLogs, pageSettings := newPage(), newPage(), newPage(), newPage()
+	navFont := font(10, walk.FontBold)
+	for i, t := range []string{"Home", "Profiles", "Logs", "Settings"} {
+		i := i
+		fb := newFlatButton(side, t, cBG, cMuted, navFont, func() { g.showPage(i) })
+		fb.SetMinMaxSize(walk.Size{Height: 38}, walk.Size{Height: 38})
+		g.nav = append(g.nav, fb)
+	}
+	walk.NewVSpacer(side)
+
+	// ---- Home: status card, connect button, quick profile switch
+	g.hero, _ = walk.NewCustomWidgetPixels(pageHome, 0, g.paintHero)
 	g.hero.SetMinMaxSize(walk.Size{Width: 440, Height: 250}, walk.Size{Width: 440, Height: 250})
-
-	body, _ := walk.NewComposite(mw)
-	body.SetBackground(brush(cBG))
-	bl := walk.NewVBoxLayout()
-	bl.SetMargins(walk.Margins{HNear: 16, VNear: 0, HFar: 16, VFar: 14})
-	bl.SetSpacing(10)
-	body.SetLayout(bl)
-
-	// connect button
-	g.conn = newFlatButton(body, "Connect", cPrim, cPrimDk, font(12, walk.FontBold), g.toggle)
+	g.conn = newFlatButton(pageHome, "Connect", cPrim, cPrimDk, font(12, walk.FontBold), g.toggle)
 	g.conn.SetMinMaxSize(walk.Size{Height: 50}, walk.Size{Height: 50})
-
-	// profile selector, then the buttons
-	g.cmb, _ = walk.NewComboBox(body)
+	hl, _ := walk.NewLabel(pageHome)
+	hl.SetText("Profile")
+	hl.SetTextColor(cMuted)
+	hl.SetFont(font(9, walk.FontBold))
+	g.cmb, _ = walk.NewComboBox(pageHome)
 	g.cmb.SetFont(font(10, 0))
 	darkControl(g.cmb, "DarkMode_CFD")
-	row, _ := walk.NewComposite(body)
+	g.cmb.CurrentIndexChanged().Attach(func() {
+		if i := g.cmb.CurrentIndex(); i >= 0 && g.lb != nil && g.lb.CurrentIndex() != i {
+			g.lb.SetCurrentIndex(i)
+		}
+	})
+	walk.NewVSpacer(pageHome)
+
+	// ---- Profiles: list (SSH / Snell tags) + actions
+	g.lb, _ = walk.NewListBox(pageProfiles)
+	g.lb.SetFont(font(10, 0))
+	g.lb.SetBackground(brush(cInput))
+	darkControl(g.lb, "DarkMode_Explorer")
+	g.lb.CurrentIndexChanged().Attach(func() {
+		if i := g.lb.CurrentIndex(); i >= 0 && g.cmb.CurrentIndex() != i {
+			g.cmb.SetCurrentIndex(i)
+		}
+	})
+	g.lb.ItemActivated().Attach(func() { g.edit(g.selected()) })
+	row, _ := walk.NewComposite(pageProfiles)
 	row.SetBackground(brush(cBG))
 	rl := walk.NewHBoxLayout()
 	rl.SetMargins(walk.Margins{})
@@ -284,25 +342,56 @@ func (g *gui) build() error {
 		{"Delete", cCard, cErr, g.deleteSelected},
 	} {
 		fb := newFlatButton(row, b.t, b.bg, b.fg, small, b.fn)
-		fb.SetMinMaxSize(walk.Size{Width: 76, Height: 30}, walk.Size{Width: 76, Height: 30})
+		fb.SetMinMaxSize(walk.Size{Width: 64, Height: 30}, walk.Size{Width: 64, Height: 30})
 	}
 	g.reloadProfiles("")
 
-	// log
-	hdr, _ := walk.NewLabel(body)
-	hdr.SetText("Log")
-	hdr.SetTextColor(cMuted)
-	hdr.SetFont(font(9, walk.FontBold))
-	g.logs, _ = walk.NewTextEdit(body)
+	// ---- Logs
+	g.logs, _ = walk.NewTextEdit(pageLogs)
 	g.logs.SetReadOnly(true)
 	g.logs.SetBackground(brush(cInput))
 	g.logs.SetTextColor(cMuted)
 	g.logs.SetFont(font(8, 0))
-	g.logs.SetMinMaxSize(walk.Size{Height: 120}, walk.Size{})
 	darkControl(g.logs, "DarkMode_Explorer")
+	lrow, _ := walk.NewComposite(pageLogs)
+	lrow.SetBackground(brush(cBG))
+	lrl := walk.NewHBoxLayout()
+	lrl.SetMargins(walk.Margins{})
+	lrl.SetSpacing(8)
+	lrow.SetLayout(lrl)
+	cp := newFlatButton(lrow, "Copy log", cCard, cPrim, small, func() { _ = walk.Clipboard().SetText(g.logs.Text()) })
+	cp.SetMinMaxSize(walk.Size{Width: 90, Height: 30}, walk.Size{Width: 90, Height: 30})
 
-	mw.SetMinMaxSize(walk.Size{Width: 456, Height: 640}, walk.Size{Width: 456, Height: 640})
-	mw.SetSize(walk.Size{Width: 456, Height: 640})
+	// ---- Settings / About
+	for _, line := range []struct {
+		t    string
+		bold bool
+	}{
+		{appName, true},
+		{"SSH + UDPGW and Snell v1-v5 tunnel client", false},
+		{"Snell v4/v5 uses the mihomo core (GPL-3.0); CK Client is GPL-3.0.", false},
+		{"Settings per profile (mode, DNS, UDPGW, TLS) are in the profile editor: Profiles > Edit.", false},
+		{"Data folder: " + configDir(), false},
+	} {
+		l, _ := walk.NewLabel(pageSettings)
+		l.SetText(line.t)
+		l.SetTextColor(cText)
+		if line.bold {
+			l.SetFont(font(13, walk.FontBold))
+		} else {
+			l.SetTextColor(cMuted)
+			l.SetFont(font(9, 0))
+		}
+	}
+	of := newFlatButton(pageSettings, "Open data folder", cCard, cPrim, small, func() {
+		_ = exec.Command("explorer", configDir()).Start()
+	})
+	of.SetMinMaxSize(walk.Size{Width: 140, Height: 30}, walk.Size{Width: 140, Height: 30})
+	walk.NewVSpacer(pageSettings)
+	g.showPage(0)
+
+	mw.SetMinMaxSize(walk.Size{Width: 646, Height: 640}, walk.Size{Width: 646, Height: 640})
+	mw.SetSize(walk.Size{Width: 646, Height: 640})
 	hw := mw.Handle()
 	st := win.GetWindowLong(hw, win.GWL_STYLE)
 	win.SetWindowLong(hw, win.GWL_STYLE, st&^win.WS_MAXIMIZEBOX&^win.WS_THICKFRAME)
@@ -360,8 +449,28 @@ func (g *gui) reloadProfiles(sel string) {
 		}
 	}
 	g.cmb.SetModel(names)
+	if g.lb != nil {
+		g.lb.SetModel(names)
+	}
 	if len(names) > 0 {
 		g.cmb.SetCurrentIndex(idx)
+		if g.lb != nil {
+			g.lb.SetCurrentIndex(idx)
+		}
+	}
+}
+
+// showPage switches the visible page and highlights its navigation entry.
+func (g *gui) showPage(i int) {
+	for k, p := range g.pages {
+		p.SetVisible(k == i)
+	}
+	for k, b := range g.nav {
+		if k == i {
+			b.set(b.text, cCard, cPrim)
+		} else {
+			b.set(b.text, cBG, cMuted)
+		}
 	}
 }
 
