@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ckclient/snell"
 )
 
 // Import of what the CK.VPN panel copies to the clipboard:
@@ -38,14 +40,27 @@ func ImportFromText(text string) ([]*Profile, error) {
 }
 
 // ParseLinks parses ssh:// links (plain text, or a base64 blob containing them).
+func snellProfile(sp snell.Proxy) *Profile {
+	p := &Profile{Type: "snell", Name: sp.Name, Host: sp.Host, Port: sp.Port, PSK: sp.PSK, Obfs: sp.Obfs, ObfsHost: sp.ObfsHost, SnellVersion: sp.Version}
+	p.applyDefaults()
+	return p
+}
+
+// ParseLinks understands ssh:// links (plain text or base64) and Surge-style Snell lines
+// ("CK-Snell = snell, host, port, psk=..., version=5, obfs=tls").
 func ParseLinks(text string) ([]*Profile, error) {
 	text = strings.TrimSpace(text)
-	if !strings.Contains(text, "ssh://") {
+	var out []*Profile
+	if sps, err := snell.Parse(text); err == nil {
+		for _, sp := range sps {
+			out = append(out, snellProfile(sp))
+		}
+	}
+	if !strings.Contains(text, "ssh://") && len(out) == 0 {
 		if dec, ok := decodeB64(text); ok && strings.Contains(dec, "ssh://") {
 			text = dec
 		}
 	}
-	var out []*Profile
 	var firstErr error
 	for _, line := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' || r == ' ' || r == '\t' }) {
 		if !strings.HasPrefix(line, "ssh://") {
@@ -64,7 +79,7 @@ func ParseLinks(text string) ([]*Profile, error) {
 		if firstErr != nil {
 			return nil, firstErr
 		}
-		return nil, errors.New("no ssh:// link found - copy the account link from the panel (🔗 / SSH link)")
+		return nil, errors.New("no ssh:// link, Snell line or Snell YAML found - copy the account link (or the Snell line) from the panel, or open a .yaml file")
 	}
 	return out, nil
 }
@@ -169,6 +184,7 @@ func storeImported(st *Store, profs []*Profile) ([]string, error) {
 		if old := st.Get(p.Name); old != nil && old.Host == p.Host && old.Port == p.Port && old.User == p.User {
 			old.Password, old.PrivateKey = p.Password, ""
 			old.Transport, old.SNI = p.Transport, p.SNI
+			old.PSK, old.Obfs, old.ObfsHost, old.SnellVersion = p.PSK, p.Obfs, p.ObfsHost, p.SnellVersion
 			if err := st.Put(old); err != nil {
 				return names, err
 			}

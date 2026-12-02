@@ -254,10 +254,14 @@ func (t *Tunnel) connect() (*ssh.Client, error) {
 		ClientVersion:   "SSH-2.0-CKClient",
 	}
 	addr := net.JoinHostPort(p.Host, strconv.Itoa(p.Port))
+	dial := addr
+	if p.dialAddr != "" {
+		dial = net.JoinHostPort(p.dialAddr, strconv.Itoa(p.Port))
+	}
 	d := net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
 	var raw net.Conn
 	var err error
-	raw, err = d.DialContext(t.ctx, "tcp", addr)
+	raw, err = d.DialContext(t.ctx, "tcp", dial)
 	if err != nil {
 		return nil, err
 	}

@@ -18,9 +18,8 @@ const vpnMTU = 1200 // keeps UDP payloads under badvpn's default --udp-mtu 1200
 // vpnHandler receives every TCP/UDP flow the OS routes into the TUN adapter
 // and forwards it through the SSH tunnel (UDP via udpgw).
 type vpnHandler struct {
-	t     *Tunnel
-	useGW bool
-	logf  func(string, ...any)
+	t    Outbound
+	logf func(string, ...any)
 
 	okTCP, badTCP, udpN atomic.Int64
 }
@@ -69,8 +68,8 @@ func (h *vpnHandler) handleUDP(c adapter.UDPConn) {
 		idle = 10 * time.Second
 	}
 
-	if h.useGW {
-		if sess, err := h.t.gw.Open(dst); err == nil {
+	if h.t.UDPEnabled() {
+		if sess, err := h.t.OpenUDP(dst); err == nil {
 			defer sess.Close()
 			go func() { // server -> app
 				for {

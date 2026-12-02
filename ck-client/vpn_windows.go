@@ -110,7 +110,7 @@ func ensureWintun(logf func(string, ...any)) error {
 
 type route struct{ dest, mask, gw string }
 
-func startVPN(t *Tunnel, p *Profile, logf func(string, ...any)) (func(), error) {
+func startVPN(t Outbound, p *Profile, logf func(string, ...any)) (func(), error) {
 	if !isAdmin() {
 		return nil, errors.New("VPN mode needs Administrator rights")
 	}
@@ -140,7 +140,7 @@ func startVPN(t *Tunnel, p *Profile, logf func(string, ...any)) (func(), error) 
 	logf("adapter created, starting network stack...")
 	stack, err := core.CreateStack(&core.Config{
 		LinkEndpoint:     dev,
-		TransportHandler: &vpnHandler{t: t, useGW: p.UdpgwEnabled, logf: logf},
+		TransportHandler: &vpnHandler{t: t, logf: logf},
 	})
 	if err != nil {
 		dev.Close()
@@ -253,7 +253,7 @@ func removeNRPT() {
 
 // selfTest logs the exit IP seen through the SSH tunnel and the one seen by a
 // normal Windows connection; if they differ the OS routes are not effective.
-func selfTest(t *Tunnel, logf func(string, ...any)) {
+func selfTest(t Outbound, logf func(string, ...any)) {
 	defer recoverLog()
 	time.Sleep(2 * time.Second)
 	trace := func(c net.Conn) string {

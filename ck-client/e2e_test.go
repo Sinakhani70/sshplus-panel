@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"ckclient/snell"
 )
 
 // minimal SSH server: password auth + direct-tcpip forwarding (what sshd/dropbear do for -D)
@@ -201,5 +203,112 @@ func TestPingMeasurement(t *testing.T) {
 		if err != nil || ms < 1 || ms > 2000 {
 			t.Fatalf("target %q: ping %d err %v", target, ms, err)
 		}
+	}
+}
+
+func TestSnellOutboundThroughSocks(t *testing.T) {
+	echo, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer echo.Close()
+	go func() {
+		for {
+			c, err := echo.Accept()
+			if err != nil {
+				return
+			}
+			go func() { io.Copy(c, c); c.Close() }()
+		}
+	}()
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go snell.Serve(c, "0123456789abcdef", func(hp string) string {
+				if hp == "10.9.9.9:80" || hp == "1.1.1.1:443" {
+					return echo.Addr().String()
+				}
+				return hp
+			})
+		}
+	}()
+	p := &Profile{Name: "s", Type: "snell", Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, PSK: "0123456789abcdef"}
+	p.applyDefaults()
+	out := newSnellOutbound(p, t.Logf)
+	if err := out.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer out.Stop()
+	if !out.Connected() || out.UDPEnabled() != true {
+		t.Fatal("snell outbound should be up")
+	}
+
+	sp := 20000 + int(time.Now().UnixNano()%20000)
+	sk, err := StartSocks(out, sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sk.Close()
+
+	c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(sp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.Write([]byte{5, 1, 0})
+	r := make([]byte, 2)
+	io.ReadFull(c, r)
+	req := append([]byte{5, 1, 0, 1}, 10, 9, 9, 9)
+	req = binary.BigEndian.AppendUint16(req, 80)
+	c.Write(req)
+	rep := make([]byte, 10)
+	if _, err := io.ReadFull(c, rep); err != nil || rep[1] != 0 {
+		t.Fatalf("connect reply %v %v", rep, err)
+	}
+	c.Write([]byte("through snell"))
+	got := make([]byte, 13)
+	c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.ReadFull(c, got); err != nil || string(got) != "through snell" {
+		t.Fatalf("tcp: %q %v", got, err)
+	}
+
+	// UDP ASSOCIATE -> Snell UDP
+	uc, _ := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(sp))
+	defer uc.Close()
+	uc.Write([]byte{5, 1, 0})
+	io.ReadFull(uc, r)
+	uc.Write([]byte{5, 3, 0, 1, 0, 0, 0, 0, 0, 0})
+	ur := make([]byte, 10)
+	io.ReadFull(uc, ur)
+	relay := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: int(binary.BigEndian.Uint16(ur[8:10]))}
+	u, _ := net.DialUDP("udp", nil, relay)
+	defer u.Close()
+	u.Write(append([]byte{0, 0, 0, 1, 8, 8, 8, 8, 0, 53}, []byte("dnsq")...))
+	u.SetReadDeadline(time.Now().Add(3 * time.Second))
+	buf := make([]byte, 100)
+	n, err := u.Read(buf)
+	if err != nil || string(buf[10:n]) != "dnsq" {
+		t.Fatalf("udp: %q %v", buf[:n], err)
+	}
+}
+
+func TestSnellWrongPSKRejectedAtStart(t *testing.T) {
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go snell.Serve(c, "0123456789abcdef", nil)
+		}
+	}()
+	p := &Profile{Name: "s", Type: "snell", Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, PSK: "definitely-wrong"}
+	p.applyDefaults()
+	if err := newSnellOutbound(p, t.Logf).Start(); err == nil {
+		t.Fatal("expected an error for a wrong PSK")
 	}
 }

@@ -31,6 +31,7 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final int REQ_VPN = 1;
+    private static final int REQ_FILE = 2;
 
     private Store store;
     private final Handler ui = new Handler();
@@ -167,6 +168,9 @@ public class MainActivity extends Activity {
         btns.addView(smallButton(getString(R.string.btn_import), Ui.PRIMARY, Ui.ON_PRIMARY, new View.OnClickListener() {
             public void onClick(View v) { importFromClipboard(); }
         }), weight());
+        btns.addView(smallButton(getString(R.string.btn_file), Ui.CARD, Ui.PRIMARY, new View.OnClickListener() {
+            public void onClick(View v) { pickFile(); }
+        }), weight());
         btns.addView(smallButton(getString(R.string.btn_new), Ui.CARD, Ui.TEXT, new View.OnClickListener() {
             public void onClick(View v) { editProfile(null); }
         }), weight());
@@ -302,7 +306,9 @@ public class MainActivity extends Activity {
         spinner.setEnabled(!active);
 
         Profile p = selected();
-        if (p != null) {
+        if (p != null && p.isSnell()) {
+            udpgwInfo.setText("Snell v" + snellVer(p) + "  ·  obfs " + (p.obfs.length() == 0 ? "off" : p.obfs) + "  ·  UDP " + getString(snellVer(p) >= 3 ? R.string.on : R.string.off));
+        } else if (p != null) {
             udpgwInfo.setText(getString(R.string.udpgw) + "  " + p.udpgwAddr + "   " + getString(p.udpgwEnabled ? R.string.on : R.string.off));
         } else {
             udpgwInfo.setText(getString(R.string.udpgw) + "  127.0.0.1:7300");
@@ -334,7 +340,7 @@ public class MainActivity extends Activity {
         int sel = 0;
         String active = store.active();
         for (int i = 0; i < profiles.size(); i++) {
-            names.add(profiles.get(i).name);
+            names.add(profiles.get(i).name + "   ·   " + tag(profiles.get(i)));
             if (profiles.get(i).name.equals(active)) sel = i;
         }
         ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, names) {
@@ -362,6 +368,15 @@ public class MainActivity extends Activity {
         noProfile.setVisibility(names.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
+    private static int snellVer(Profile p) {
+        return (p.snellVersion >= 1 && p.snellVersion <= 5) ? p.snellVersion : 5;
+    }
+
+    private static String tag(Profile p) {
+        if (p.isSnell()) return "Snell v" + snellVer(p) + (p.obfs.length() > 0 ? " " + p.obfs : "");
+        return p.isTls() ? "SSH + TLS" : "SSH";
+    }
+
     private void deleteSelected() {
         final Profile p = selected();
         if (p == null) return;
@@ -381,22 +396,57 @@ public class MainActivity extends Activity {
         form.setOrientation(LinearLayout.VERTICAL);
         int pad = Ui.dp(this, 18);
         form.setPadding(pad, Ui.dp(this, 8), pad, 0);
+        final List<View> sshViews = new ArrayList<View>();
+        final List<View> snellViews = new ArrayList<View>();
 
         final EditText name = field(form, getString(R.string.f_name), p.name, false);
         name.setEnabled(isNew);
+        addLabel(form, getString(R.string.f_protocol));
+        final Spinner type = spinner(form, new String[]{"SSH + UDPGW", "Snell"}, p.isSnell() ? 1 : 0);
+
+        addSection(form, getString(R.string.sec_server));
         final EditText host = field(form, getString(R.string.f_host), p.host, false);
         final EditText port = field(form, getString(R.string.f_port), String.valueOf(p.port), false);
         port.setInputType(InputType.TYPE_CLASS_NUMBER);
-        final EditText user = field(form, getString(R.string.f_user), p.user, false);
-        boolean hasPw = !isNew && p.password.length() > 0;
-        final EditText pass = field(form, getString(hasPw ? R.string.f_pass_saved : R.string.f_pass), "", true);
+
+        // ---- SSH only
+        sshViews.add(addSection(form, getString(R.string.sec_ssh_login)));
+        final EditText user = field(form, getString(R.string.f_user), p.user, false, sshViews);
+        boolean hasPw = !isNew && p.password.length() > 0 && !p.isSnell();
+        final EditText pass = field(form, getString(hasPw ? R.string.f_pass_saved : R.string.f_pass), "", true, sshViews);
+        sshViews.add(addSection(form, getString(R.string.sec_ssh_conn)));
         final CheckBox tls = check(form, getString(R.string.f_tls), p.isTls());
-        final EditText sni = field(form, getString(R.string.f_sni), p.sni, false);
+        sshViews.add(tls);
+        final EditText sni = field(form, getString(R.string.f_sni), p.sni, false, sshViews);
         final CheckBox udp = check(form, getString(R.string.f_udpgw), p.udpgwEnabled);
-        final EditText udpAddr = field(form, getString(R.string.f_udpgw_addr), p.udpgwAddr, false);
+        sshViews.add(udp);
+        final EditText udpAddr = field(form, getString(R.string.f_udpgw_addr), p.udpgwAddr, false, sshViews);
+
+        // ---- Snell only (the same options as the Snell accounts of the CK.VPN panel)
+        snellViews.add(addSection(form, getString(R.string.sec_snell)));
+        boolean hasPsk = !isNew && p.isSnell() && p.password.length() > 0;
+        final EditText psk = field(form, getString(hasPsk ? R.string.f_psk_saved : R.string.f_psk), "", false, snellViews);
+        snellViews.add(addHint(form, getString(R.string.hint_psk)));
+        snellViews.add(addLabel(form, getString(R.string.f_snell_version)));
+        final int[] verList = {5, 4, 3, 2, 1}; // 5 = the CK.VPN panel's default (6 is not supported yet)
+        int verSel = 0;
+        for (int i = 0; i < verList.length; i++) if (verList[i] == p.snellVersion) verSel = i;
+        final Spinner ver = spinner(form, new String[]{"5", "4", "3", "2", "1"}, verSel);
+        snellViews.add(ver);
+        snellViews.add(addHint(form, getString(R.string.hint_version)));
+        String[] obfsItems = {"off", "http", "tls"};
+        int obfsSel = 0;
+        for (int i = 0; i < obfsItems.length; i++) if (obfsItems[i].equals(p.obfs)) obfsSel = i;
+        snellViews.add(addLabel(form, getString(R.string.f_obfs)));
+        final Spinner obfs = spinner(form, obfsItems, obfsSel);
+        snellViews.add(obfs);
+        final EditText obfsHost = field(form, getString(R.string.f_obfs_host), p.obfsHost, false, snellViews);
+
+        // ---- both
+        addSection(form, getString(R.string.sec_network));
         final EditText dns = field(form, getString(R.string.f_dns), p.dns, false);
         final EditText ping = field(form, getString(R.string.f_ping), p.pingTarget, false);
-        if (!isNew && p.hostKey.length() > 0) {
+        if (!isNew && p.hostKey.length() > 0 && !p.isSnell()) {
             TextView forget = Ui.text(this, getString(R.string.f_forget), 13, Ui.ERROR, true);
             forget.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4));
             forget.setOnClickListener(new View.OnClickListener() {
@@ -404,6 +454,19 @@ public class MainActivity extends Activity {
             });
             form.addView(forget);
         }
+        final Runnable applyType = new Runnable() {
+            public void run() {
+                boolean snell = type.getSelectedItemPosition() == 1;
+                for (View v : sshViews) v.setVisibility(snell ? View.GONE : View.VISIBLE);
+                for (View v : snellViews) v.setVisibility(snell ? View.VISIBLE : View.GONE);
+            }
+        };
+        applyType.run();
+        type.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) { applyType.run(); }
+            public void onNothingSelected(AdapterView<?> parent) { }
+        });
+
         ScrollView sc = new ScrollView(this);
         sc.addView(form);
 
@@ -417,25 +480,41 @@ public class MainActivity extends Activity {
             public void onShow(DialogInterface d) {
                 dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
                     public void onClick(View v) {
+                        boolean snell = type.getSelectedItemPosition() == 1;
                         String n = name.getText().toString().trim();
                         String h = host.getText().toString().trim();
                         String u = user.getText().toString().trim();
-                        if (n.length() == 0 || h.length() == 0 || u.length() == 0) { toast(R.string.err_required); return; }
+                        if (n.length() == 0 || h.length() == 0 || (!snell && u.length() == 0)) { toast(R.string.err_required); return; }
                         int prt;
                         try { prt = Integer.parseInt(port.getText().toString().trim()); } catch (Exception e) { prt = 0; }
                         if (prt < 1 || prt > 65535) { toast(R.string.err_port); return; }
                         if (isNew && store.get(n) != null) { toast(R.string.err_exists); return; }
-                        String pw = pass.getText().toString();
-                        if (pw.length() == 0 && p.password.length() == 0) { toast(R.string.err_secret); return; }
+                        String secret = (snell ? psk : pass).getText().toString().trim();
+                        // a stored secret is only reusable for the same protocol
+                        boolean haveOld = !isNew && p.password.length() > 0 && p.isSnell() == snell;
+                        if (secret.length() == 0 && !haveOld) { toast(snell ? R.string.err_psk : R.string.err_secret); return; }
                         String pt = ping.getText().toString().trim();
                         Profile np = isNew ? new Profile() : p;
-                        np.name = n; np.host = h; np.port = prt; np.user = u;
-                        if (pw.length() > 0) np.password = pw;
-                        np.transport = tls.isChecked() ? "tls" : "direct";
-                        np.sni = sni.getText().toString().trim();
-                        np.udpgwEnabled = udp.isChecked();
-                        String ua = udpAddr.getText().toString().trim();
-                        np.udpgwAddr = ua.length() == 0 ? "127.0.0.1:7300" : ua;
+                        np.name = n; np.host = h; np.port = prt;
+                        np.type = snell ? "snell" : "ssh";
+                        if (secret.length() > 0) np.password = secret; else if (!haveOld) np.password = "";
+                        if (snell) {
+                            np.user = "";
+                            String[] os = {"", "http", "tls"};
+                            np.obfs = os[Math.max(0, obfs.getSelectedItemPosition())];
+                            np.obfsHost = obfsHost.getText().toString().trim();
+                            np.snellVersion = verList[Math.max(0, ver.getSelectedItemPosition())];
+                            np.transport = "direct";
+                            np.sni = "";
+                            np.udpgwEnabled = true;
+                        } else {
+                            np.user = u;
+                            np.transport = tls.isChecked() ? "tls" : "direct";
+                            np.sni = sni.getText().toString().trim();
+                            np.udpgwEnabled = udp.isChecked();
+                            String ua = udpAddr.getText().toString().trim();
+                            np.udpgwAddr = ua.length() == 0 ? "127.0.0.1:7300" : ua;
+                        }
                         String dd = dns.getText().toString().trim();
                         np.dns = dd.length() == 0 ? "1.1.1.1,8.8.8.8" : dd.replace(" ", "");
                         np.pingTarget = pt.length() == 0 ? "1.1.1.1:443" : pt;
@@ -451,10 +530,62 @@ public class MainActivity extends Activity {
         dlg.show();
     }
 
-    private EditText field(LinearLayout parent, String hint, String value, boolean password) {
-        TextView lbl = Ui.text(this, hint, 12, Ui.MUTED, false);
+    private TextView addLabel(LinearLayout parent, String text) {
+        TextView lbl = Ui.text(this, text, 12, Ui.MUTED, false);
         lbl.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 2));
         parent.addView(lbl);
+        return lbl;
+    }
+
+    private TextView addSection(LinearLayout parent, String text) {
+        TextView t = Ui.text(this, text.toUpperCase(), 11, Ui.PRIMARY, true);
+        t.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 2));
+        parent.addView(t);
+        return t;
+    }
+
+    private TextView addHint(LinearLayout parent, String text) {
+        TextView t = Ui.text(this, text, 11, Ui.MUTED, false);
+        t.setPadding(0, Ui.dp(this, 2), 0, 0);
+        parent.addView(t);
+        return t;
+    }
+
+    private Spinner spinner(LinearLayout parent, String[] items, int sel) {
+        Spinner sp = new Spinner(this);
+        ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup p) {
+                TextView v = (TextView) super.getView(position, convertView, p);
+                v.setTextColor(Ui.TEXT);
+                return v;
+            }
+
+            @Override
+            public View getDropDownView(int position, View convertView, ViewGroup p) {
+                TextView v = (TextView) super.getDropDownView(position, convertView, p);
+                v.setTextColor(Ui.TEXT);
+                v.setBackgroundColor(Ui.CARD);
+                return v;
+            }
+        };
+        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        sp.setAdapter(ad);
+        sp.setSelection(sel);
+        parent.addView(sp);
+        return sp;
+    }
+
+    private EditText field(LinearLayout parent, String hint, String value, boolean password, List<View> group) {
+        TextView lbl = addLabel(parent, hint);
+        EditText e = field(parent, null, value, password);
+        group.add(lbl);
+        group.add(e);
+        return e;
+    }
+
+    private EditText field(LinearLayout parent, String hint, String value, boolean password) {
+        if (hint != null) addLabel(parent, hint);
         EditText e = new EditText(this);
         e.setText(value);
         e.setTextColor(Ui.TEXT);
@@ -505,6 +636,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_FILE) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) importUri(data.getData());
+            return;
+        }
         if (requestCode == REQ_VPN) {
             if (resultCode == RESULT_OK) startVpn(); else { pendingStart = null; toast(R.string.err_perm); }
         }
@@ -515,6 +650,14 @@ public class MainActivity extends Activity {
     private void handleIntent(Intent i) {
         if (i == null) return;
         String text = null;
+        if (Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null
+                && ("content".equals(i.getData().getScheme()) || "file".equals(i.getData().getScheme()))) {
+            android.net.Uri u = i.getData();   // a .yaml opened with CK Client
+            i.setAction(Intent.ACTION_MAIN);
+            i.setData(null);
+            importUri(u);
+            return;
+        }
         if (Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null) {
             text = i.getDataString();
         } else if (Intent.ACTION_SEND.equals(i.getAction())) {
@@ -525,6 +668,46 @@ public class MainActivity extends Activity {
             i.setData(null);
             runImport(text);
         }
+    }
+
+    /** A Snell .yaml (Clash/mihomo), a Surge config or a text file with links. */
+    private void pickFile() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        try {
+            startActivityForResult(i, REQ_FILE);
+        } catch (Exception e) {
+            Toast.makeText(this, String.valueOf(e.getMessage()), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void importUri(final android.net.Uri uri) {
+        new Thread(new Runnable() {
+            public void run() {
+                String text = null;
+                String err = null;
+                try {
+                    java.io.InputStream in = getContentResolver().openInputStream(uri);
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0 && bo.size() < (1 << 20)) bo.write(buf, 0, n);
+                    in.close();
+                    text = bo.toString("UTF-8");
+                } catch (Exception e) {
+                    err = e.getMessage();
+                }
+                final String t = text;
+                final String msg = err;
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        if (t == null) Toast.makeText(MainActivity.this, getString(R.string.file_err) + " " + msg, Toast.LENGTH_LONG).show();
+                        else runImport(t);
+                    }
+                });
+            }
+        }, "read-file").start();
     }
 
     private void importFromClipboard() {
@@ -581,7 +764,7 @@ public class MainActivity extends Activity {
 
     private void confirmImport(final List<Profile> found) {
         StringBuilder sb = new StringBuilder();
-        for (Profile p : found) sb.append("• ").append(p.name).append("  (").append(p.host).append(':').append(p.port).append(p.isTls() ? ", TLS" : "").append(")\n");
+        for (Profile p : found) sb.append("• ").append(p.name).append("  (").append(p.host).append(':').append(p.port).append(p.isSnell() ? ", Snell" : (p.isTls() ? ", TLS" : "")).append(")\n");
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(R.string.import_title)
                 .setMessage(getString(R.string.import_n, found.size(), sb.toString().trim()))
@@ -605,6 +788,10 @@ public class MainActivity extends Activity {
             Profile old = store.get(p.name);
             if (old != null && old.host.equals(p.host) && old.port == p.port && old.user.equals(p.user)) {
                 old.password = p.password;
+                old.type = p.type;
+                old.obfs = p.obfs;
+                old.obfsHost = p.obfsHost;
+                old.snellVersion = p.snellVersion;
                 old.transport = p.transport;
                 old.sni = p.sni;
                 store.put(old);

@@ -47,7 +47,7 @@ type Engine struct {
 	sink PacketSink
 	ev   EventHandler
 
-	tun   *tunnel
+	out   outbound
 	dev   *memDev
 	ep    *iobased.Endpoint
 	stack *stack.Stack
@@ -65,7 +65,11 @@ func NewEngine(profileJSON string, sink PacketSink, ev EventHandler) (*Engine, e
 	if err != nil {
 		return nil, fmt.Errorf("bad profile: %w", err)
 	}
-	if p.Host == "" || p.User == "" {
+	if p.isSnell() {
+		if p.Host == "" || p.PSK == "" {
+			return nil, errors.New("a Snell profile needs a server and a PSK")
+		}
+	} else if p.Host == "" || p.User == "" {
 		return nil, errors.New("profile needs a host and a username")
 	}
 	if sink == nil {
@@ -98,30 +102,41 @@ func (e *Engine) Start() error {
 	e.started = true
 	e.mu.Unlock()
 
-	var onPin func(string)
-	var onLink func(bool)
-	if e.ev != nil {
-		onPin, onLink = e.ev.OnHostKey, e.ev.OnLink
-	}
-	e.tun = newTunnel(e.p, e.logf, onPin, onLink)
-	e.logf("connecting to %s:%d as %s (%s)", e.p.Host, e.p.Port, e.p.User, e.p.Transport)
-	if err := e.tun.start(); err != nil {
-		return err
-	}
-	e.logf("SSH connected")
-	if e.p.UdpgwEnabled {
-		if c, err := e.tun.dialTCP(e.p.UdpgwAddr); err != nil {
-			e.logf("WARNING: udpgw %s not reachable on the server: %v (UDP will not work)", e.p.UdpgwAddr, err)
-		} else {
-			c.Close()
-			e.logf("udpgw reachable at %s", e.p.UdpgwAddr)
+	if e.p.isSnell() {
+		so := newSnellOut(e.p, e.logf)
+		e.logf("connecting to the Snell server %s:%d (obfs %q)", e.p.Host, e.p.Port, e.p.Obfs)
+		if err := so.start(); err != nil {
+			return err
+		}
+		e.out = so
+		e.logf("Snell server answered")
+	} else {
+		var onPin func(string)
+		var onLink func(bool)
+		if e.ev != nil {
+			onPin, onLink = e.ev.OnHostKey, e.ev.OnLink
+		}
+		t := newTunnel(e.p, e.logf, onPin, onLink)
+		e.logf("connecting to %s:%d as %s (%s)", e.p.Host, e.p.Port, e.p.User, e.p.Transport)
+		if err := t.start(); err != nil {
+			return err
+		}
+		e.out = t
+		e.logf("SSH connected")
+		if e.p.UdpgwEnabled {
+			if c, err := t.dialTCP(e.p.UdpgwAddr); err != nil {
+				e.logf("WARNING: udpgw %s not reachable on the server: %v (UDP will not work)", e.p.UdpgwAddr, err)
+			} else {
+				c.Close()
+				e.logf("udpgw reachable at %s", e.p.UdpgwAddr)
+			}
 		}
 	}
 
 	e.dev = &memDev{in: make(chan []byte, 1024), done: make(chan struct{}), sink: e.sink}
 	ep, err := iobased.New(e.dev, MTU, 0)
 	if err != nil {
-		e.tun.stop()
+		e.out.stop()
 		return err
 	}
 	e.ep = ep
@@ -134,7 +149,7 @@ func (e *Engine) Start() error {
 		},
 	})
 	if err != nil {
-		e.tun.stop()
+		e.out.stop()
 		return fmt.Errorf("create stack: %w", err)
 	}
 	e.stack = st
@@ -172,8 +187,8 @@ func (e *Engine) Stop() {
 	if e.ep != nil {
 		e.ep.Close()
 	}
-	if e.tun != nil {
-		e.tun.stop()
+	if e.out != nil {
+		e.out.stop()
 	}
 	e.logf("stopped")
 }
@@ -181,8 +196,8 @@ func (e *Engine) Stop() {
 // StatusJSON returns {"up":bytes,"down":bytes,"pingMs":n,"link":bool,"tcpOK":n,"tcpFail":n,"udp":n}.
 func (e *Engine) StatusJSON() string {
 	m := map[string]any{"up": 0, "down": 0, "pingMs": -1, "link": false}
-	if t := e.tun; t != nil {
-		m["up"], m["down"], m["pingMs"], m["link"] = t.up.Load(), t.down.Load(), t.ping.Load(), t.connected.Load()
+	if o := e.out; o != nil {
+		m["up"], m["down"], m["pingMs"], m["link"] = o.counters()
 	}
 	m["tcpOK"], m["tcpFail"], m["udp"] = tcpOK.Load(), tcpFail.Load(), udpFlows.Load()
 	b, _ := json.Marshal(m)
@@ -250,7 +265,7 @@ func (h *handler) HandleUDP(c adapter.UDPConn) { go h.udp(c) }
 func (h *handler) tcp(c adapter.TCPConn) {
 	id := c.ID()
 	dst := net.JoinHostPort(ipOf(id.LocalAddress).String(), strconv.Itoa(int(id.LocalPort)))
-	up, err := h.e.tun.dialTCP(dst)
+	up, err := h.e.out.dialTCP(dst)
 	if err != nil {
 		if n := tcpFail.Add(1); n <= 10 {
 			h.e.logf("TCP -> %s failed: %v", dst, err)
@@ -272,8 +287,8 @@ func (h *handler) udp(c adapter.UDPConn) {
 	if dst.Port() == 53 {
 		idle = 10 * time.Second
 	}
-	if h.e.p.UdpgwEnabled {
-		if sess, err := h.e.tun.gw.Open(dst); err == nil {
+	if h.e.out.udpEnabled() {
+		if sess, err := h.e.out.openUDP(dst); err == nil {
 			defer sess.Close()
 			go func() { // server -> app
 				for {
@@ -313,7 +328,7 @@ func (h *handler) dnsOverTCP(c adapter.UDPConn, dst netip.AddrPort, idle time.Du
 		}
 		q := append([]byte(nil), buf[:n]...)
 		go func() {
-			up, err := h.e.tun.dialTCP(net.JoinHostPort(dst.Addr().String(), "53"))
+			up, err := h.e.out.dialTCP(net.JoinHostPort(dst.Addr().String(), "53"))
 			if err != nil {
 				return
 			}

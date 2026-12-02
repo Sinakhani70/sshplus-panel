@@ -61,7 +61,7 @@ func (t *tunnel) start() error {
 	return nil
 }
 
-func (t *tunnel) stop() {
+func (t *tunnel) shutdown() {
 	t.cancel()
 	t.gw.Close()
 	t.mu.Lock()

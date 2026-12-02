@@ -10,6 +10,11 @@ import (
 // Profile is one saved server connection.
 type Profile struct {
 	Name         string   `json:"name"`
+	Type         string   `json:"type,omitempty"`     // "ssh" (default) or "snell"
+	PSK          string   `json:"psk,omitempty"`      // snell: pre-shared key
+	Obfs         string   `json:"obfs,omitempty"`     // snell: "", "http" or "tls"
+	ObfsHost     string   `json:"obfsHost,omitempty"` // snell: obfs host / SNI (default bing.com)
+	SnellVersion int      `json:"snellVersion,omitempty"`
 	Host         string   `json:"host"`
 	Port         int      `json:"port"`
 	User         string   `json:"user"`
@@ -24,9 +29,16 @@ type Profile struct {
 	DNS          []string `json:"dns,omitempty"`
 	PingTarget   string   `json:"pingTarget,omitempty"` // host:port measured through the tunnel; "off" = SSH server only
 	HostKey      string   `json:"hostKey,omitempty"`    // pinned SHA256 fingerprint (TOFU)
+
+	dialAddr string // resolved IP of Host, set when connecting (not saved)
 }
 
+func (p *Profile) isSnell() bool { return p.Type == "snell" }
+
 func (p *Profile) applyDefaults() {
+	if p.Type == "" {
+		p.Type = "ssh"
+	}
 	if p.Port == 0 {
 		p.Port = 22
 	}

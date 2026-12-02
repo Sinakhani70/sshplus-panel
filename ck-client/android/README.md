@@ -14,6 +14,9 @@ VpnService (Java) ── TUN ──► loopback socket ──► ckengine (Go, r
 * Import: clipboard, a pasted link, tapping an `ssh://` link, "Share" to CK Client, `ckclient://import?link=`, or a subscription URL (`https://HOST:2053/s/<token>`). Parsing is done by the engine (`ckengine parse`) so all apps accept the same formats.
 * Passwords are encrypted with an Android Keystore key (API 23+).
 
+## Snell
+Profiles can be *SSH + UDPGW* or *Snell* (PSK, obfs off/http/tls). Import accepts the Surge-style Snell line of the panel (`CK-Snell = snell, HOST, PORT, psk=..., version=5, obfs=tls`). The engine speaks the Snell v4 record layer, which v5 servers also accept. See `../README.md` for what is verified.
+
 ## Install
 1. Download `CK-Client.apk` on the phone and open it. Allow "install unknown apps" for the browser/file manager when asked.
 2. If Play Protect says "unknown app", choose *Install anyway* (the app is not on Google Play and is signed with its own key).

@@ -4,7 +4,7 @@ package main
 
 import "errors"
 
-func startVPN(t *Tunnel, p *Profile, logf func(string, ...any)) (func(), error) {
+func startVPN(t Outbound, p *Profile, logf func(string, ...any)) (func(), error) {
 	return nil, errors.New("VPN mode is only available on Windows; use proxy mode")
 }
 

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ckclient/snell"
 )
 
 // ImportText turns text copied from the CK.VPN panel into profiles and returns
@@ -49,14 +51,27 @@ func ParseLinks(text string) (string, error) {
 	return string(b), nil
 }
 
+func snellProfile(sp snell.Proxy) *profile {
+	p := &profile{Type: "snell", Name: sp.Name, Host: sp.Host, Port: sp.Port, PSK: sp.PSK, Obfs: sp.Obfs, ObfsHost: sp.ObfsHost, SnellVersion: sp.Version}
+	p.applyDefaults()
+	return p
+}
+
+// parseLinks understands ssh:// links (plain text or base64) and Surge-style
+// Snell lines ("CK-Snell = snell, host, port, psk=..., version=5, obfs=tls").
 func parseLinks(text string) ([]*profile, error) {
 	text = strings.TrimSpace(text)
-	if !strings.Contains(text, "ssh://") {
+	var out []*profile
+	if sps, err := snell.Parse(text); err == nil {
+		for _, sp := range sps {
+			out = append(out, snellProfile(sp))
+		}
+	}
+	if !strings.Contains(text, "ssh://") && len(out) == 0 {
 		if dec, ok := decodeB64(text); ok && strings.Contains(dec, "ssh://") {
 			text = dec
 		}
 	}
-	var out []*profile
 	var firstErr error
 	for _, line := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' || r == ' ' || r == '\t' }) {
 		if !strings.HasPrefix(line, "ssh://") {
@@ -75,7 +90,7 @@ func parseLinks(text string) ([]*profile, error) {
 		if firstErr != nil {
 			return nil, firstErr
 		}
-		return nil, errors.New("no ssh:// link found - copy the account link from the panel")
+		return nil, errors.New("no ssh:// link, Snell line or Snell YAML found - copy the account link (or the Snell line) from the panel, or open a .yaml file")
 	}
 	return out, nil
 }

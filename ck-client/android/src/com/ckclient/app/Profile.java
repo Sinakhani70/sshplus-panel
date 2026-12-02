@@ -7,6 +7,10 @@ import org.json.JSONObject;
 /** One saved server connection (same fields as the Windows/iOS apps). The password is kept separately, encrypted. */
 final class Profile {
     String name = "";
+    String type = "ssh";         // "ssh" or "snell"
+    String obfs = "";            // snell: "", "http" or "tls"
+    String obfsHost = "";        // snell: obfs host / SNI (default bing.com)
+    int snellVersion = 5;
     String host = "";
     int port = 22;
     String user = "";
@@ -21,13 +25,20 @@ final class Profile {
 
     boolean isTls() { return "tls".equals(transport); }
 
+    boolean isSnell() { return "snell".equals(type); }
+
     JSONObject toJson(boolean withPassword) throws JSONException {
         JSONObject o = new JSONObject();
         o.put("name", name);
+        o.put("type", type);
+        o.put("obfs", obfs);
+        o.put("obfsHost", obfsHost);
+        o.put("snellVersion", snellVersion);
         o.put("host", host);
         o.put("port", port);
         o.put("user", user);
-        if (withPassword) o.put("password", password);
+        // for a Snell profile the secret is the PSK
+        if (withPassword) o.put(isSnell() ? "psk" : "password", password);
         o.put("transport", transport);
         o.put("sni", sni);
         o.put("udpgwEnabled", udpgwEnabled);
@@ -47,10 +58,16 @@ final class Profile {
     static Profile fromJson(JSONObject o) {
         Profile p = new Profile();
         p.name = o.optString("name", "");
+        p.type = o.optString("type", "ssh");
+        if (p.type.length() == 0) p.type = "ssh";
+        p.obfs = o.optString("obfs", "");
+        p.obfsHost = o.optString("obfsHost", "");
+        p.snellVersion = o.optInt("snellVersion", 5);
         p.host = o.optString("host", "");
         p.port = o.optInt("port", 22);
         p.user = o.optString("user", "");
         p.password = o.optString("password", "");
+        if (p.isSnell()) p.password = o.optString("psk", p.password);
         p.transport = o.optString("transport", "direct");
         p.sni = o.optString("sni", "");
         p.udpgwEnabled = o.optBoolean("udpgwEnabled", true);

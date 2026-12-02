@@ -50,3 +50,23 @@ func (l *LogBuf) Snapshot() []string {
 	defer l.mu.Unlock()
 	return append([]string(nil), l.lines...)
 }
+
+// resolveIP returns an IP literal for host (IPv4 preferred), or "" if it cannot be resolved.
+func resolveIP(host string) string {
+	if ip := net.ParseIP(host); ip != nil {
+		return host
+	}
+	ips, err := net.LookupIP(host)
+	if err != nil {
+		return ""
+	}
+	for _, ip := range ips {
+		if v4 := ip.To4(); v4 != nil {
+			return v4.String()
+		}
+	}
+	if len(ips) > 0 {
+		return ips[0].String()
+	}
+	return ""
+}
