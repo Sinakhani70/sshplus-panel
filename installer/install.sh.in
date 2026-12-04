@@ -83,6 +83,31 @@ UNIT
 }
 
 # ------------------------------------------------------------------------------
+# Self-check: every program the VPN features use is looked up; whatever is missing is installed (command:package). Safe to re-run.
+ck_prereq() {
+  local table="python3:python3 git:git cmake:cmake make:build-essential gcc:build-essential curl:curl openssl:openssl unzip:unzip tar:tar
+    sshd:openssh-server ssh:openssh-client ssh-keygen:openssh-client sshpass:sshpass dropbear:dropbear-bin dropbearkey:dropbear-bin
+    ip:iproute2 ss:iproute2 tc:iproute2 iptables:iptables ip6tables:iptables conntrack:conntrack ping:iputils-ping
+    pkill:procps sysctl:procps fuser:psmisc modprobe:kmod modinfo:kmod useradd:passwd usermod:passwd chpasswd:passwd
+    wg:wireguard-tools tcpdump:tcpdump"
+  local miss=() e cmdn pkg
+  for e in $table; do cmdn=${e%%:*}; pkg=${e##*:}; command -v "$cmdn" >/dev/null 2>&1 || miss+=("$pkg"); done
+  python3 -c 'import cryptography' >/dev/null 2>&1 || miss+=(python3-cryptography)
+  python3 -c 'import qrcode' >/dev/null 2>&1 || miss+=(python3-qrcode)
+  if [ ${#miss[@]} -gt 0 ]; then
+    local uniq; uniq=$(printf '%s\n' "${miss[@]}" | sort -u | tr '\n' ' ')
+    echo ">>> missing, installing: $uniq"
+    apt-get install -y $uniq >>$LOG 2>&1 || { apt-get update -y >>$LOG 2>&1; for p in $uniq; do apt-get install -y "$p" >>$LOG 2>&1 || echo "WARN: $p نصب نشد / could not be installed (لاگ: $LOG)"; done; }
+  else echo ">>> prerequisites: all present"; fi
+  # kernel side (not installable by apt): tun for tunnels, conntrack for NAT, wireguard for the WireGuard tunnel
+  modprobe tun 2>/dev/null; modprobe nf_conntrack 2>/dev/null; modprobe wireguard 2>/dev/null
+  [ -c /dev/net/tun ] || echo "WARN: /dev/net/tun missing: SSH tunnel / WireGuard / AmneziaWG cannot work until the provider enables TUN"
+  [ -e /proc/sys/net/netfilter/nf_conntrack_max ] || echo "WARN: no conntrack in this kernel: NAT and the tunnel routing may not work"
+  lsmod 2>/dev/null | grep -q '^wireguard' || modinfo wireguard >/dev/null 2>&1 || echo "NOTE: no WireGuard kernel module (the WireGuard tunnel type will not be offered)"
+  return 0
+}
+
+# ------------------------------------------------------------------------------
 step1() {
 echo ">>> SSH Plus Panel v$VERSION"
 echo ">>> [1/4] Base system, BBR, BadVPN"
@@ -116,6 +141,7 @@ apt-get install -y stunnel4 >>$LOG 2>&1 || echo "WARN: stunnel4 نصب نشد؛ 
 systemctl disable --now stunnel4 >/dev/null 2>&1 || true
 # WireGuard tunnel type (fast, UDP): the tools are small; the panel installs them on demand if this fails
 apt-get install -y wireguard-tools >>$LOG 2>&1 || echo "WARN: wireguard-tools نصب نشد؛ هنگام انتخاب WireGuard از پنل نصب می‌شود"
+ck_prereq
 for c in python3 dropbear dropbearkey cmake git sshpass ssh-keygen ip iptables openssl; do
   command -v $c >/dev/null || { echo "FAILED: $c نصب نشد. لاگ: $LOG"; exit 1; }
 done

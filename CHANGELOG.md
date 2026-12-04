@@ -8,6 +8,7 @@
 - SSH connection type: new option "Normal + TLS + Game" (direct only): one account that works on the plain ports, the TLS ports and the game Dropbear port (new login shell `sshplus-shell-a`, listed in the plain, TLS and game instances' shells files).
 - Installer: the panel's files now live in /etc/CK.VPN (panel/ = code, data/ = settings, accounts, keys). /opt/sshplus-panel and /etc/SSHPlus stay as symlinks, and an older install is moved there automatically on re-run. Programs/login shells in /usr/local/bin and systemd units stay where they are.
 - Installer: new step 0 runs `apt full-upgrade` and makes sure the kernel is 6.7+ (Ubuntu HWE kernel when needed) for AmneziaWG 3.1. If a newer kernel was installed the server reboots once and the installer continues by itself (one-shot systemd unit that is removed afterwards), then the panel is installed. Skip with CK_NO_UPGRADE=1, or CK_NO_REBOOT=1. Containers (no own kernel) are left alone.
+- Installer self-check: before the panel is installed every program the VPN features use (iproute2, iptables, conntrack, unzip, tcpdump, wireguard-tools, python modules, ...) is looked up and whatever is missing is installed automatically; kernel needs (TUN, conntrack, WireGuard) are checked and warned about.
 - Includes 1.9.29 (MTProto tab) and 1.9.30 (tab order, CK Client link tab).
 
 ## v1.9.30
