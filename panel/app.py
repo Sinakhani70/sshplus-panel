@@ -1258,6 +1258,43 @@ def awg_install_job():
   finally:
     with AWGL: AWGS["run"]=False; AWGS["ok"]=bool(AWGS["steps"]) and all(s["ok"] for s in AWGS["steps"])
 
+def awg_kernel_job():
+  # installs a 6.7+ kernel (Ubuntu HWE) for the 3.1 profile. It never reboots: the new kernel runs after the owner restarts the server
+  env=dict(ENV,DEBIAN_FRONTEND="noninteractive")
+  def step(label,ok,txt=""):
+    with AWGL: AWGS["steps"].append({"t":label,"ok":ok,"x":txt[-300:]})
+  def run(label,c,t=1800):
+    try: r=subprocess.run(c,capture_output=True,text=True,timeout=t,env=env); ok=r.returncode==0; out=r.stdout+r.stderr
+    except Exception as e: ok=False; out=str(e)
+    step(label,ok,out); return ok
+  try:
+    if not shutil.which("apt-get"): step("apt-get not found (Ubuntu/Debian only)",False); return
+    if cmd(["systemd-detect-virt","-c"])[0]==0: step("this is a container: its kernel belongs to the host and cannot be changed here",False); return
+    osr={}
+    try:
+      for l in open("/etc/os-release"):
+        k,_,v=l.strip().partition("="); osr[k]=v.strip('"')
+    except OSError: pass
+    if osr.get("ID")!="ubuntu" or not re.match(r"^\d\d\.\d\d\Z",osr.get("VERSION_ID","")): step("automatic kernel install is for Ubuntu only: install a 6.7+ kernel yourself (Debian: backports)",False); return
+    v=osr["VERSION_ID"]
+    for label,c in (("dpkg --configure -a (repair an interrupted install)",["dpkg","--configure","-a"]),
+                    ("apt-get update",["apt-get","update","-qq"]),
+                    ("install linux-generic-hwe-%s + headers"%v,["apt-get","install","-y","-qq","-o","Dpkg::Options::=--force-confdef","-o","Dpkg::Options::=--force-confold","linux-generic-hwe-"+v,"linux-headers-generic-hwe-"+v])):
+      if not run(label,c): return
+    new=(cmd(["bash","-c","ls /boot/vmlinuz-* | sed 's|.*/vmlinuz-||' | sort -V | tail -n1"])[1] or "").strip()
+    m=re.match(r"^(\d+)\.(\d+)",new)
+    if not m or (int(m.group(1)),int(m.group(2)))<(6,7): step("newest installed kernel is %s: still older than 6.7 (this Ubuntu release has no newer HWE kernel)"%(new or "unknown"),False); return
+    step("kernel %s installed. Restart the server yourself (the panel never restarts it), then install AmneziaWG here"%new,True)
+  finally:
+    with AWGL: AWGS["run"]=False; AWGS["ok"]=bool(AWGS["steps"]) and all(s["ok"] for s in AWGS["steps"])
+
+def awg_kernel_install():
+  with AWGL:
+    if AWGS["run"]: return 200,{"ok":1,"running":True}
+    AWGS.update(run=True,steps=[],ok=None)
+  threading.Thread(target=awg_kernel_job,daemon=True).start()
+  return 200,{"ok":1}
+
 def awg_install():
   with AWGL:
     if AWGS["run"]: return 200,{"ok":1,"running":True}
@@ -4351,6 +4388,7 @@ class H(BaseHTTPRequestHandler):
       elif p=="/api/netmon/capture": c,r=udp_capture(d.get("secs",8)); s.js(r,c)
       elif p=="/api/game": c,r=game_apply(bool(d.get("on"))); s.js(r,c)
       elif p=="/api/awg/install": c,r=awg_install(); s.js(r,c)
+      elif p=="/api/awg/kernel": c,r=awg_kernel_install(); s.js(r,c)
       elif p=="/api/awg": c,r=awg_toggle(d); s.js(r,c)
       elif p=="/api/awg/peer": c,r=awg_peer_save(d); s.js(r,c)
       elif p=="/api/awg/peer/del": c,r=awg_peer_del(d); s.js(r,c)

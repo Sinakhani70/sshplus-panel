@@ -14,6 +14,7 @@
 - Telemt config now lives in /etc/CK.VPN/telemt (/etc/telemt is a symlink) and users.db in /etc/CK.VPN/data (/root/users.db is a symlink); older installs are moved automatically (installer, and the panel itself on start). Backups made before this still restore.
 - Bulk account creation card uses the same three-section layout (naming, route and connection, quota and validity).
 - Second cleanup pass: removed one unused JS function and 10 unused translation entries; installer `cd` calls now fail loudly. Verified: pyflakes, shellcheck (only two harmless notes left), `bash -n` on every script, UI ids/handlers, `go vet` for ck-client, 205 unit tests.
+- AmneziaWG tab: new button "Install kernel 6.7+" (Ubuntu HWE kernel + headers, with `dpkg --configure -a` first). It never restarts the server: restart it yourself, then install AmneziaWG. Hidden once the running kernel is 6.7+; refused in containers and on non-Ubuntu systems.
 - Includes 1.9.29 (MTProto tab) and 1.9.30 (tab order, CK Client link tab).
 
 ## v1.9.30
