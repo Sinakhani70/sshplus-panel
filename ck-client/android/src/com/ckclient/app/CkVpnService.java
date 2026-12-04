@@ -51,7 +51,10 @@ public class CkVpnService extends VpnService {
     static void log(String line) {
         synchronized (LOG) {
             LOG.append(new java.text.SimpleDateFormat("HH:mm:ss ", java.util.Locale.US).format(new java.util.Date())).append(line).append('\n');
-            if (LOG.length() > 24000) LOG.delete(0, LOG.length() - 20000);
+            if (LOG.length() > 24000) {
+                int cut = LOG.indexOf("\n", LOG.length() - 20000);
+                LOG.delete(0, cut < 0 ? LOG.length() - 20000 : cut + 1);
+            }
         }
     }
 
