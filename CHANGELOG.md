@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.9.30
+- Panel tabs reordered: Create account, SSH, Reality, AmneziaWG, Snell, MTProto, TLS & domain, Tunnel, Stats, Settings, CK Client. Create/bulk-create moved to their own first tab.
+- New tab "CK Client link": pick SSH, Reality and Snell accounts and get one subscription link (`/s/<token>`) that CK Client imports in one go. AmneziaWG and MTProto cannot be bundled (the client takes AWG only as a single .conf).
+
 ## v1.9.29 — Telegram MTProto proxy tab (Telemt)
 - New tab **✈️ MTProto**: install Telemt, enable it (free port + cover domain chosen automatically), create accounts with **volume, expiry date and simultaneous-IP limit** (new-user form: type *Telegram MTProto*, or the tab's edit dialog). Fake-TLS only; no SOCKS5 / web proxy.
 - One secret per account; Telemt enforces the limits, the panel changes them live through Telemt's local control API. Link button per account, new-secret and reset-traffic options.

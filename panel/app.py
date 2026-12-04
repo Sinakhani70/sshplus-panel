@@ -3863,6 +3863,53 @@ def user_bulk(d):
     else: errs.append({"u":name,"msg":r.get("msg","")})
   return 200,{"ok":1,"created":made,"errors":errs}
 
+# ---------- CK Client bundle link: one subscription URL that adds the chosen SSH / Reality / Snell accounts to CK Client
+BUNDLES_F="/etc/SSHPlus/bundles.json"; BUNDLE_LOCK=threading.Lock()
+BUNDLE_KINDS=("ssh","rl","snell")
+def bundle_load(): return rjson(BUNDLES_F,{})
+def bundle_find(tok):
+  if not re.match(r"^[0-9a-f]{24}\Z",str(tok)): return None
+  return bundle_load().get(tok)
+
+def bundle_save(d):
+  name=re.sub(r"[^\w .-]","",str(d.get("name","")).strip())[:40] or "CK"
+  items=[]
+  for it in d.get("items") or []:
+    if isinstance(it,dict) and it.get("t") in BUNDLE_KINDS and isinstance(it.get("u"),str) and it["u"] and {"t":it["t"],"u":it["u"]} not in items: items.append({"t":it["t"],"u":it["u"]})
+  if not items: return 400,{"ok":0,"msg":"Pick at least one account"}
+  if len(items)>200: return 400,{"ok":0,"msg":"At most 200 accounts per link"}
+  with BUNDLE_LOCK:
+    b=bundle_load(); tok=secrets.token_hex(12)
+    b[tok]={"name":name,"items":items,"ts":int(time.time())}; wjson(BUNDLES_F,b)
+  return 200,{"ok":1,"tok":tok}
+
+def bundle_del(tok):
+  with BUNDLE_LOCK:
+    b=bundle_load()
+    if tok not in b: return 404,{"ok":0,"msg":"Not found"}
+    b.pop(tok); wjson(BUNDLES_F,b)
+  return 200,{"ok":1}
+
+def bundle_body(bd,hosthdr):
+  # plain text CK Client reads: ssh:// and vless:// links and Surge-style Snell lines, one per line (AmneziaWG and MTProto cannot be part of it)
+  host=re.sub(r":\d+$","",hosthdr or ""); out=[]
+  for it in bd["items"]:
+    try:
+      if it["t"]=="ssh":
+        x=sub_data(it["u"],hosthdr)
+        if x: out.append(ssh_uri(x))
+      elif it["t"]=="rl":
+        r=rl_peer_file(it["u"],"link",host)
+        if r: out.append(r[0].strip())
+      elif it["t"]=="snell":
+        r=snell_acct_file(it["u"],"line",host)
+        if r: out.append(r[0].strip())
+    except Exception: continue
+  return "\n".join(out)+"\n"
+
+def bundle_list():
+  return [{"tok":t,"name":v["name"],"n":len(v["items"]),"ts":v.get("ts",0)} for t,v in sorted(bundle_load().items(),key=lambda kv:-kv[1].get("ts",0))]
+
 # ---- 6) subscription links and QR codes
 def sub_find(tok):
   if not re.match(r"^[0-9a-f]{24}\Z",str(tok)): return None
@@ -4156,7 +4203,11 @@ class H(BaseHTTPRequestHandler):
       if p.startswith("/s/"):                                   # public subscription page (secret token in the URL)
         k="s:"+s.client_address[0]; now=time.time(); FAIL[k]=[t for t in FAIL.get(k,[]) if now-t<300]
         if len(FAIL[k])>=20: s.js({"err":2},429); return
-        qs=parse_qs(urlparse(s.path).query); u=sub_find(p[3:]); host=s.headers.get("Host","")
+        qs=parse_qs(urlparse(s.path).query); host=s.headers.get("Host","")
+        bd=bundle_find(p[3:])
+        if bd:                                                  # CK Client bundle: always plain text (a Snell-only body must not be base64)
+          s.raw(bundle_body(bd,host).encode(),"text/plain; charset=utf-8",200,{"Cache-Control":"no-store","Profile-Title":"CK.VPN-"+bd["name"],"Profile-Update-Interval":"12"}); return
+        u=sub_find(p[3:])
         fmt=qs.get("fmt",[""])[0] or ("html" if "text/html" in s.headers.get("Accept","") else "b64")     # apps do not ask for text/html
         if not u: FAIL[k].append(now); s.raw(b"not found","text/plain",404); return
         if fmt=="html":
@@ -4174,6 +4225,7 @@ class H(BaseHTTPRequestHandler):
         u=parse_qs(urlparse(s.path).query).get("u",[""])[0]; x=sub_data(u,s.headers.get("Host",""))
         if not x: s.js({"err":404},404); return
         s.js({"ssh":ssh_uris(x),"sshb":ssh_uris(x,True),"plain_sub":bool(rjson(CFG,{}).get("plain_sub")),"tlsinfo":tls_manual_text(x)}); return
+      if p=="/api/bundles": s.js({"list":bundle_list()}); return
       if p=="/api/allow": s.js({"list":rjson(CFG,{}).get("allow") or [],"me":s.client_address[0]}); return
       if p=="/api/game": s.js(game_state()); return
       if p=="/api/awg": s.js(awg_state()); return
@@ -4277,6 +4329,8 @@ class H(BaseHTTPRequestHandler):
       elif p=="/api/awg/peer/del": c,r=awg_peer_del(d); s.js(r,c)
       elif p=="/api/awg/regen": c,r=awg_params_regen(); s.js(r,c)
       elif p=="/api/awg/capture": c,r=awg_capture(str(d.get("u","")),d.get("secs",10)); s.js(r,c)
+      elif p=="/api/bundle": c,r=bundle_save(d); s.js(r,c)
+      elif p=="/api/bundle/del": c,r=bundle_del(str(d.get("tok",""))); s.js(r,c)
       elif p=="/api/mtp/install": c,r=mtp_install(); s.js(r,c)
       elif p=="/api/mtp": c,r=mtp_toggle(d); s.js(r,c)
       elif p=="/api/mtp/user": c,r=mtp_user_save(d); s.js(r,c)

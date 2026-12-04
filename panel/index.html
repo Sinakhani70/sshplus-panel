@@ -157,27 +157,20 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
 </div>
 
 <div class="tab-bar">
-  <button id="bTabU" class="tab-btn act" onclick="swTab('u')">👥 کاربران</button>
-  <button id="bTabT" class="tab-btn" onclick="swTab('t')">🌐 تانل</button>
-  <button id="bTabL" class="tab-btn" onclick="swTab('l')">🔒 TLS و دامنه</button>
-  <button id="bTabH" class="tab-btn" onclick="swTab('h')">📈 آمار</button>
-  <button id="bTabN" class="tab-btn" onclick="swTab('n')">🐚 Snell</button>
-  <button id="bTabW" class="tab-btn" onclick="swTab('w')">🛡️ AmneziaWG</button>
+  <button id="bTabC" class="tab-btn act" onclick="swTab('c')">➕ ساخت اکانت</button>
+  <button id="bTabU" class="tab-btn" onclick="swTab('u')">👥 SSH</button>
   <button id="bTabR" class="tab-btn" onclick="swTab('r')">🔮 Reality</button>
+  <button id="bTabW" class="tab-btn" onclick="swTab('w')">🛡️ AmneziaWG</button>
+  <button id="bTabN" class="tab-btn" onclick="swTab('n')">🐚 Snell</button>
   <button id="bTabM" class="tab-btn" onclick="swTab('m')">✈️ MTProto</button>
+  <button id="bTabL" class="tab-btn" onclick="swTab('l')">🔒 TLS و دامنه</button>
+  <button id="bTabT" class="tab-btn" onclick="swTab('t')">🌐 تانل</button>
+  <button id="bTabH" class="tab-btn" onclick="swTab('h')">📈 آمار</button>
   <button id="bTabS" class="tab-btn" onclick="swTab('s')">⚙️ تنظیمات سرور</button>
+  <button id="bTabK" class="tab-btn" onclick="swTab('k')">🔗 لینک CK Client</button>
 </div>
 
-<div id="secU">
-  <div class="card" style="border-color:var(--pr);font-size:.88rem"><strong>🔌 پورت‌های فعال: </strong><span id="pBan">--</span></div>
-  <div class="g4">
-    <div class="card"><label>آنلاین / کل کاربران</label><h2 id="stU">0 / 0</h2></div>
-    <div class="card"><label>Dropbear</label><div id="stDb" style="margin-top:.3rem">--</div></div>
-    <div class="card"><label>BadVPN</label><div id="stBv" style="margin-top:.3rem">--</div></div>
-    <div class="card"><label>تانل / Dropbear تانل</label><div id="stTn" style="margin-top:.3rem">--</div></div>
-    <div class="card"><label>BBR / منابع</label><div id="stBbr" style="margin-top:.2rem">--</div><div id="stRes" style="font-size:.78rem;color:var(--mu);margin-top:.2rem">--</div></div>
-  </div>
-
+<div id="secC">
   <div class="card">
     <h3 style="margin-bottom:.7rem">➕ ساخت کاربر جدید</h3>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;margin-bottom:.6rem">
@@ -220,6 +213,18 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
     </div>
     <button class="btn" onclick="doBulk()">ایجاد اکانت‌ها</button>
     <div id="bkRes" style="margin-top:.7rem"></div>
+  </div>
+
+</div>
+
+<div id="secU" class="hid">
+  <div class="card" style="border-color:var(--pr);font-size:.88rem"><strong>🔌 پورت‌های فعال: </strong><span id="pBan">--</span></div>
+  <div class="g4">
+    <div class="card"><label>آنلاین / کل کاربران</label><h2 id="stU">0 / 0</h2></div>
+    <div class="card"><label>Dropbear</label><div id="stDb" style="margin-top:.3rem">--</div></div>
+    <div class="card"><label>BadVPN</label><div id="stBv" style="margin-top:.3rem">--</div></div>
+    <div class="card"><label>تانل / Dropbear تانل</label><div id="stTn" style="margin-top:.3rem">--</div></div>
+    <div class="card"><label>BBR / منابع</label><div id="stBbr" style="margin-top:.2rem">--</div><div id="stRes" style="font-size:.78rem;color:var(--mu);margin-top:.2rem">--</div></div>
   </div>
 
   <div class="card" style="overflow-x:auto">
@@ -485,6 +490,23 @@ uname -r; modinfo amneziawg | head -3</pre>
     </div>
     <div id="mtLinkBox" style="display:none;margin:.5rem 0"><div style="display:flex;gap:.4rem"><input id="mtLink" readonly style="flex:1;direction:ltr;text-align:left;font-size:.72rem" onclick="this.select()"><button class="btn btn-s" onclick="mtpCopyAgain()">📋</button></div><div id="mtCopied" style="font-size:.74rem;color:var(--ok);margin-top:.2rem"></div></div>
     <div id="mtUsers" style="margin:.6rem 0;overflow-x:auto"></div>
+  </div>
+</div>
+
+<div id="secK" class="hid">
+  <div class="card">
+    <h3 style="margin-bottom:.6rem;color:var(--pr)">🔗 لینک یکجا برای CK Client</h3>
+    <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">اکانت‌هایی را که می‌خواهی انتخاب کن و یک لینک بساز؛ آن را در CK Client وارد کن تا همهٔ آن اکانت‌ها یکجا اضافه شوند. SSH، Reality و Snell در لینک می‌آیند. AmneziaWG و MTProto را CK Client با لینک یکجا نمی‌پذیرد؛ برای AmneziaWG فایل کانفیگ را جدا وارد کن.</div>
+    <div id="ckPick" style="margin:.5rem 0"></div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;margin:.5rem 0">
+      <input id="ckName" style="width:12rem" placeholder="نام لینک (اختیاری)">
+      <button class="btn btn-s" onclick="ckAll(true)">انتخاب همه</button>
+      <button class="btn btn-s btn-o" onclick="ckAll(false)">هیچ‌کدام</button>
+      <button class="btn" onclick="ckMake()">ساخت لینک</button>
+    </div>
+    <div id="ckLinkBox" style="display:none;margin:.5rem 0"><div style="display:flex;gap:.4rem"><input id="ckLink" readonly style="flex:1;direction:ltr;text-align:left;font-size:.72rem" onclick="this.select()"><button class="btn btn-s" onclick="ckCopy()">📋</button></div><div id="ckCopied" style="font-size:.74rem;color:var(--ok);margin-top:.2rem"></div></div>
+    <h3 style="margin:.8rem 0 .4rem;font-size:.9rem">لینک‌های ساخته‌شده</h3>
+    <div id="ckList" style="font-size:.78rem"></div>
   </div>
 </div>
 
