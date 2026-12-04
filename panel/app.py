@@ -391,7 +391,7 @@ def game_sshd_apply(d):
 #               connections stay unmarked)
 #   AmneziaWG : `ip rule from <peer address> lookup 100`, plus the existing MASQUERADE on tun99
 # "In = server 2" (entering through the exit server) is NOT offered for these protocols.
-TUN_USER="sshplus-tun"; TUN_TABLE=100; TUN_MARK_DEC=100; AWG_RULE_PRIO=95
+TUN_USER="sshplus-tun"; TUN_TABLE=100; TUN_MARK_DEC=100
 def tm_norm(v): return "tunnel" if str(v)=="tunnel" else "direct"
 def tun_conf_ok(): return bool(tconf().get("TUN_HOST"))
 def tun_table_ok():
@@ -440,9 +440,6 @@ SNELLS={"run":False,"steps":[],"ok":None}; SNELLL=threading.Lock()
 SNELL_DL="https://dl.nssurge.com/snell/snell-server-%s-linux-%s.zip"          # %s = v5.0.1 style version, %s = amd64 | aarch64 (as used by the common install scripts; not verified against Surge's docs)
 SNELL_REL={"6":"v6.0.0","5":"v5.0.1","4":"v4.1.1","3":"v3.0.1","2":"v3.0.1","1":"v3.0.1"}                                       # only these two releases are known to me; any other version needs the exact release typed in (v1-v3: no official notes found, v6: a beta seen in third-party docs)
 SNELL_REL_RE=re.compile(r"^v[0-9]{1,2}(\.[0-9]{1,3}){1,2}[A-Za-z0-9.-]{0,12}\Z")
-def snell_bin_for(ver):
-  b="/usr/local/bin/snell-server-v%s"%("3" if ver in SNELL_OSS else ver)
-  return b if os.path.exists(b) else SNELL_BIN                                           # exact releases to download per major version (not verified: change here if Surge moved them)
 # Snell v1-v3: Surge never published a Linux server for them that the panel could rely on; the open source port "open-snell" (GPLv3, icpz) serves v1, v2 and v3
 # clients with the same ini file. It is downloaded at install time like the official server. Only the amd64 asset name is known.
 SNELL_OSS=("1","2","3"); SNELL_OSS_DL="https://github.com/icpz/open-snell/releases/download/%s/snell-server-linux-%s.zip"
@@ -610,7 +607,7 @@ def _snell_regen_impl():
 SNELL_DIR="/etc/SSHPlus/snell"; SNELL_UNIT="sshplus-snell@"
 SNELL_PORTS=range(21000,22000)
 USAGE_TICK=5                                          # seconds between two reads of the volume counters (Snell, AmneziaWG, Reality); the tabs redraw every 5 s as well
-SNELL_USED={}; SNELL_LASTC={}; SNELL_SEEN={}; SNELL_LIM={"kill_ok":None}
+SNELL_LASTC={}; SNELL_SEEN={}; SNELL_LIM={"kill_ok":None}
 SNELL_NAME_RE=re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,23}\Z")
 
 def snell_accts():

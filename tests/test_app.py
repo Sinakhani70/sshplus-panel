@@ -1094,11 +1094,10 @@ class SnellAccounts(unittest.TestCase):
             app.SNELLS["run"] = False
             self.assertEqual(app.snell_install({"ver": "5"})[0], 200); _t.sleep(0.2); self.assertEqual(started[-1], ("5", "v5.0.1"))
         finally: app.snell_install_job = keep; app.SNELLS["run"] = False
-        a = app.snell_accts()
         app.snell_acct_save({"u": "ali", "key": "k3"}); self.assertEqual(open(app.SNELL_DIR + "/ali.ver").read().strip(), "3")
 
     def test_run_wrapper_picks_the_binary_of_the_version(self):
-        import subprocess, tempfile, stat
+        import subprocess, tempfile
         d = tempfile.mkdtemp(); os.makedirs(d + "/bin"); os.makedirs(d + "/snell")
         src = open(os.path.join(os.path.dirname(__file__), "..", "scripts", "sshplus-snell-run")).read().replace("/etc/SSHPlus/snell", d + "/snell").replace("/usr/local/bin", d + "/bin")
         open(d + "/run", "w").write(src); os.chmod(d + "/run", 0o755)
