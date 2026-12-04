@@ -496,7 +496,7 @@ uname -r; modinfo amneziawg | head -3</pre>
 <div id="secK" class="hid">
   <div class="card">
     <h3 style="margin-bottom:.6rem;color:var(--pr)">🔗 لینک یکجا برای CK Client</h3>
-    <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">اکانت‌هایی را که می‌خواهی انتخاب کن و یک لینک بساز؛ آن را در CK Client وارد کن تا همهٔ آن اکانت‌ها یکجا اضافه شوند. SSH، Reality و Snell در لینک می‌آیند. AmneziaWG و MTProto را CK Client با لینک یکجا نمی‌پذیرد؛ برای AmneziaWG فایل کانفیگ را جدا وارد کن.</div>
+    <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">اکانت‌هایی را که می‌خواهی انتخاب کن و یک لینک بساز؛ آن را در CK Client وارد کن تا همهٔ آن اکانت‌ها یکجا اضافه شوند. SSH، Reality و Snell در یک لینک مشترک می‌آیند. CK Client کانفیگ AmneziaWG را فقط تک‌اکانتی می‌پذیرد، پس برای هر اکانت AmneziaWG که تیک بزنی یک لینک جدا هم ساخته می‌شود. MTProto در CK Client پشتیبانی نمی‌شود.</div>
     <div id="ckPick" style="margin:.5rem 0"></div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;margin:.5rem 0">
       <input id="ckName" style="width:12rem" placeholder="نام لینک (اختیاری)">
@@ -504,7 +504,7 @@ uname -r; modinfo amneziawg | head -3</pre>
       <button class="btn btn-s btn-o" onclick="ckAll(false)">هیچ‌کدام</button>
       <button class="btn" onclick="ckMake()">ساخت لینک</button>
     </div>
-    <div id="ckLinkBox" style="display:none;margin:.5rem 0"><div style="display:flex;gap:.4rem"><input id="ckLink" readonly style="flex:1;direction:ltr;text-align:left;font-size:.72rem" onclick="this.select()"><button class="btn btn-s" onclick="ckCopy()">📋</button></div><div id="ckCopied" style="font-size:.74rem;color:var(--ok);margin-top:.2rem"></div></div>
+    <div id="ckLinkBox" style="display:none;margin:.5rem 0"><div id="ckOut"></div><div id="ckCopied" style="font-size:.74rem;color:var(--ok);margin-top:.2rem"></div></div>
     <h3 style="margin:.8rem 0 .4rem;font-size:.9rem">لینک‌های ساخته‌شده</h3>
     <div id="ckList" style="font-size:.78rem"></div>
   </div>
