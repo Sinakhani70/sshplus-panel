@@ -212,11 +212,11 @@ chmod 755 /usr/local/bin/sshplus-pass
 if [ ! -x /usr/local/bin/badvpn-udpgw ]; then
   rm -rf /usr/local/src/badvpn
   git clone --depth 1 https://github.com/ambrop72/badvpn.git /usr/local/src/badvpn >>$LOG 2>&1
-  mkdir -p /usr/local/src/badvpn/build && cd /usr/local/src/badvpn/build
+  mkdir -p /usr/local/src/badvpn/build && cd /usr/local/src/badvpn/build || { echo "FAILED: BadVPN source missing. لاگ: $LOG"; exit 1; }
   cmake .. -DBUILD_NOTHING_BY_DEFAULT=1 -DBUILD_UDPGW=1 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_FLAGS="-O2 -fcommon -Wno-error" >>$LOG 2>&1
   make -j"$(nproc)" >>$LOG 2>&1
   install -m 755 udpgw/badvpn-udpgw /usr/local/bin/badvpn-udpgw 2>>$LOG
-  cd /root
+  cd /root || true
 fi
 [ -x /usr/local/bin/badvpn-udpgw ] || { echo "FAILED: کامپایل BadVPN. لاگ: $LOG"; exit 1; }
 
