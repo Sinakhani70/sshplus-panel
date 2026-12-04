@@ -15,15 +15,126 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="1.9.28"
+VERSION="2.0.0"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
 
 # ------------------------------------------------------------------------------
+# Step 0: full system update + a kernel new enough for AmneziaWG 3.1 (6.7 or newer). A new kernel only runs after a reboot, so when one was
+# installed the server reboots once and this installer continues by itself (systemd one-shot) with the panel install.
+#   CK_NO_UPGRADE=1  skips this step    CK_NO_REBOOT=1  installs but does not reboot (3.1 then waits for your own reboot)
+#   CK_INSTALL_URL   where the installer is fetched again after the reboot (default: the main branch)
+CK_RESUME_SH=/var/lib/ckvpn-resume.sh
+CK_RESUME_UNIT=/etc/systemd/system/ckvpn-resume.service
+verlt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n1)" = "$1" ]; }
+newest_kernel() { ls /boot/vmlinuz-* 2>/dev/null | sed 's|.*/vmlinuz-||' | sort -V | tail -n1; }
+step0() {
+  if [ -n "$CK_RESUME" ]; then                                   # second run, after the reboot: remove the one-shot and carry on
+    systemctl disable ckvpn-resume.service >/dev/null 2>&1 || true
+    rm -f "$CK_RESUME_UNIT" "$CK_RESUME_SH"; systemctl daemon-reload >/dev/null 2>&1 || true
+    echo ">>> Continuing after the reboot (kernel $(uname -r))"; return 0
+  fi
+  [ "$CK_NO_UPGRADE" = 1 ] && { echo ">>> [0/4] system update skipped (CK_NO_UPGRADE=1)"; return 0; }
+  echo ">>> [0/4] System update + kernel for AmneziaWG 3.1"
+  apt-get update -y >>$LOG 2>&1 || echo "WARN: apt-get update ناموفق بود (لاگ: $LOG)"
+  apt-get install -y curl >>$LOG 2>&1
+  apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade >>$LOG 2>&1 || echo "WARN: upgrade کامل نشد (لاگ: $LOG)"
+  if systemd-detect-virt -c >/dev/null 2>&1 || ! ls /boot/vmlinuz-* >/dev/null 2>&1; then
+    echo "NOTE: container / no own kernel: the kernel cannot be changed here (AmneziaWG 3.1 needs a host kernel 6.7+; otherwise the 2.0 profile is used)"; return 0
+  fi
+  local run new; run=$(uname -r); new=$(newest_kernel)
+  if verlt "${new%%-*}" "6.7"; then                              # still too old: Ubuntu's HWE kernel (22.04 -> 6.8); 24.04 already ships 6.8
+    . /etc/os-release 2>/dev/null
+    if [ "$ID" = ubuntu ]; then
+      echo ">>> installing the HWE kernel (needed for AmneziaWG 3.1)"
+      apt-get install -y "linux-generic-hwe-${VERSION_ID}" >>$LOG 2>&1 || echo "WARN: HWE kernel not available for Ubuntu $VERSION_ID"
+    else echo "NOTE: install a 6.7+ kernel yourself (e.g. Debian backports) for AmneziaWG 3.1"; fi
+    new=$(newest_kernel)
+  fi
+  if [ -n "$new" ] && [ "$new" != "$run" ] && verlt "$run" "$new"; then
+    echo ">>> kernel $new installed (running: $run): a reboot is needed"
+    if [ "$CK_NO_REBOOT" = 1 ]; then echo "NOTE: CK_NO_REBOOT=1: reboot yourself later; AmneziaWG 3.1 works after that"; return 0; fi
+    # the installer must be fetched again after the reboot; if that is impossible do not reboot at all
+    local src="${CK_INSTALL_URL:-https://raw.githubusercontent.com/Sinakhani70/sshplus-panel/main/install.sh}"
+    if [ -f "$0" ] && [ -r "$0" ]; then cp "$0" "$CK_RESUME_SH"; else curl -fsSL --max-time 60 -o "$CK_RESUME_SH" "$src"; fi
+    if [ ! -s "$CK_RESUME_SH" ] || ! bash -n "$CK_RESUME_SH" 2>/dev/null; then
+      echo "WARN: cannot save the installer for after the reboot: continuing without a reboot (reboot later for AmneziaWG 3.1)"; rm -f "$CK_RESUME_SH"; return 0
+    fi
+    cat > "$CK_RESUME_UNIT" <<UNIT
+[Unit]
+Description=CK.VPN installer (continues after the kernel reboot)
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+Environment=CK_RESUME=1
+ExecStart=/bin/bash $CK_RESUME_SH
+StandardOutput=append:$LOG
+StandardError=append:$LOG
+TimeoutStartSec=infinity
+[Install]
+WantedBy=multi-user.target
+UNIT
+    systemctl daemon-reload; systemctl enable ckvpn-resume.service >/dev/null 2>&1
+    echo ">>> Rebooting in 10 s. The panel installs by itself afterwards (progress: tail -f $LOG). Reconnect in a few minutes."
+    sleep 10; systemctl reboot; sleep 60; exit 0
+  fi
+}
+
+# ------------------------------------------------------------------------------
+# Self-check: every program the VPN features use is looked up; whatever is missing is installed (command:package). Safe to re-run.
+ck_prereq() {
+  local table="python3:python3 git:git cmake:cmake make:build-essential gcc:build-essential curl:curl openssl:openssl unzip:unzip tar:tar
+    sshd:openssh-server ssh:openssh-client ssh-keygen:openssh-client sshpass:sshpass dropbear:dropbear-bin dropbearkey:dropbear-bin
+    ip:iproute2 ss:iproute2 tc:iproute2 iptables:iptables ip6tables:iptables conntrack:conntrack ping:iputils-ping
+    pkill:procps sysctl:procps fuser:psmisc modprobe:kmod modinfo:kmod useradd:passwd usermod:passwd chpasswd:passwd
+    wg:wireguard-tools tcpdump:tcpdump"
+  local miss=() e cmdn pkg
+  for e in $table; do cmdn=${e%%:*}; pkg=${e##*:}; command -v "$cmdn" >/dev/null 2>&1 || miss+=("$pkg"); done
+  python3 -c 'import cryptography' >/dev/null 2>&1 || miss+=(python3-cryptography)
+  python3 -c 'import qrcode' >/dev/null 2>&1 || miss+=(python3-qrcode)
+  if [ ${#miss[@]} -gt 0 ]; then
+    local uniq; uniq=$(printf '%s\n' "${miss[@]}" | sort -u | tr '\n' ' ')
+    echo ">>> missing, installing: $uniq"
+    apt-get install -y $uniq >>$LOG 2>&1 || { apt-get update -y >>$LOG 2>&1; for p in $uniq; do apt-get install -y "$p" >>$LOG 2>&1 || echo "WARN: $p نصب نشد / could not be installed (لاگ: $LOG)"; done; }
+  else echo ">>> prerequisites: all present"; fi
+  # kernel side (not installable by apt): tun for tunnels, conntrack for NAT, wireguard for the WireGuard tunnel
+  modprobe tun 2>/dev/null; modprobe nf_conntrack 2>/dev/null; modprobe wireguard 2>/dev/null
+  [ -c /dev/net/tun ] || echo "WARN: /dev/net/tun missing: SSH tunnel / WireGuard / AmneziaWG cannot work until the provider enables TUN"
+  [ -e /proc/sys/net/netfilter/nf_conntrack_max ] || echo "WARN: no conntrack in this kernel: NAT and the tunnel routing may not work"
+  lsmod 2>/dev/null | grep -q '^wireguard' || modinfo wireguard >/dev/null 2>&1 || echo "NOTE: no WireGuard kernel module (the WireGuard tunnel type will not be offered)"
+  return 0
+}
+
+# ------------------------------------------------------------------------------
 step1() {
 echo ">>> SSH Plus Panel v$VERSION"
 echo ">>> [1/4] Base system, BBR, BadVPN"
+# Everything the panel owns lives in /etc/CK.VPN (panel code in panel/, settings, accounts and keys in data/). The old paths stay as symlinks,
+# so services, scripts and existing servers keep working; an older install is moved in place (same disk: an instant rename).
+CKHOME=/etc/CK.VPN
+mkdir -p "$CKHOME"; chmod 755 "$CKHOME"
+for pair in /opt/sshplus-panel:panel /etc/SSHPlus:data; do
+  old=${pair%%:*}; new=$CKHOME/${pair##*:}
+  if [ -L "$old" ]; then mkdir -p "$new"
+  elif [ -d "$old" ]; then
+    if [ -e "$new" ]; then cp -a "$old/." "$new/" && mv "$old" "$old.moved-$(date +%s)"; else mv "$old" "$new"; fi
+    ln -s "$new" "$old"
+  else mkdir -p "$new"; ln -s "$new" "$old"; fi
+done
+# Telemt (MTProto) keeps its config here; /etc/telemt stays as a symlink (it must be readable by the service user, so it is not inside data/)
+if [ ! -L /etc/telemt ]; then
+  if [ -d /etc/telemt ] && [ ! -e "$CKHOME/telemt" ]; then mv /etc/telemt "$CKHOME/telemt"; ln -s "$CKHOME/telemt" /etc/telemt; fi
+fi
+cat > "$CKHOME/README.txt" <<'RDM'
+CK.VPN panel
+  panel/   panel code (app.py, index.html, ui.js)          also reachable as /opt/sshplus-panel
+  data/    settings, accounts, keys, bundles, shells files  also reachable as /etc/SSHPlus
+           users.db (SSH account list; /root/users.db is a symlink to it)
+  telemt/  MTProto (Telemt) config                          also reachable as /etc/telemt
+Back up the panel from its Settings tab (encrypted) or copy data/ . Logs: /var/log/sshplus
+RDM
 mkdir -p /opt/sshplus-panel /etc/SSHPlus /etc/dropbear /var/log/sshplus
 echo "== install $(date)" >> $LOG
 
@@ -36,6 +147,7 @@ apt-get install -y stunnel4 >>$LOG 2>&1 || echo "WARN: stunnel4 نصب نشد؛ 
 systemctl disable --now stunnel4 >/dev/null 2>&1 || true
 # WireGuard tunnel type (fast, UDP): the tools are small; the panel installs them on demand if this fails
 apt-get install -y wireguard-tools >>$LOG 2>&1 || echo "WARN: wireguard-tools نصب نشد؛ هنگام انتخاب WireGuard از پنل نصب می‌شود"
+ck_prereq
 for c in python3 dropbear dropbearkey cmake git sshpass ssh-keygen ip iptables openssl; do
   command -v $c >/dev/null || { echo "FAILED: $c نصب نشد. لاگ: $LOG"; exit 1; }
 done
@@ -76,19 +188,19 @@ EOF
 chmod 755 /usr/local/bin/sshplus-shell
 # tunnel accounts use their own shell (same behaviour); the shell tells which Dropbear instance accepts the account
 # account = type (direct/tunnel) x connection (both/normal/tls): -t tunnel, -n normal only, -s TLS only, -tn / -ts the tunnel variants,
-# -g game account (direct only, its own Dropbear instance and port)
-ALLSH="sshplus-shell sshplus-shell-t sshplus-shell-n sshplus-shell-tn sshplus-shell-s sshplus-shell-ts sshplus-shell-g"
+# -g game account (direct only, its own Dropbear instance and port), -a all in one (normal + TLS + game port, direct only)
+ALLSH="sshplus-shell sshplus-shell-t sshplus-shell-n sshplus-shell-tn sshplus-shell-s sshplus-shell-ts sshplus-shell-g sshplus-shell-a"
 for s in $ALLSH; do
   [ "$s" = sshplus-shell ] || install -m 755 /usr/local/bin/sshplus-shell /usr/local/bin/$s
   grep -qxF "/usr/local/bin/$s" /etc/shells || echo "/usr/local/bin/$s" >> /etc/shells
 done
 # per-instance /etc/shells (bind-mounted into each Dropbear service): an instance only accepts the account shells it serves
 shells_file() { local kind=$1; shift; { grep -vxF -f <(printf '/usr/local/bin/%s\n' $ALLSH) /etc/shells; printf '/usr/local/bin/%s\n' "$@"; } > /etc/SSHPlus/shells.$kind; }
-shells_file direct sshplus-shell   sshplus-shell-n      # plain ports, direct accounts
+shells_file direct sshplus-shell   sshplus-shell-n sshplus-shell-a      # plain ports, direct accounts
 shells_file tunnel sshplus-shell-t sshplus-shell-tn     # plain ports, tunnel accounts
-shells_file tlsd   sshplus-shell   sshplus-shell-s      # TLS back end, direct accounts
+shells_file tlsd   sshplus-shell   sshplus-shell-s sshplus-shell-a      # TLS back end, direct accounts
 shells_file tlst   sshplus-shell-t sshplus-shell-ts     # TLS back end, tunnel accounts
-shells_file game   sshplus-shell-g                      # game instance: game accounts only
+shells_file game   sshplus-shell-g sshplus-shell-a                    # game instance: game accounts only
 
 # quick admin password change from terminal
 cat > /usr/local/bin/sshplus-pass <<'EOF'
@@ -100,11 +212,11 @@ chmod 755 /usr/local/bin/sshplus-pass
 if [ ! -x /usr/local/bin/badvpn-udpgw ]; then
   rm -rf /usr/local/src/badvpn
   git clone --depth 1 https://github.com/ambrop72/badvpn.git /usr/local/src/badvpn >>$LOG 2>&1
-  mkdir -p /usr/local/src/badvpn/build && cd /usr/local/src/badvpn/build
+  mkdir -p /usr/local/src/badvpn/build && cd /usr/local/src/badvpn/build || { echo "FAILED: BadVPN source missing. لاگ: $LOG"; exit 1; }
   cmake .. -DBUILD_NOTHING_BY_DEFAULT=1 -DBUILD_UDPGW=1 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_FLAGS="-O2 -fcommon -Wno-error" >>$LOG 2>&1
   make -j"$(nproc)" >>$LOG 2>&1
   install -m 755 udpgw/badvpn-udpgw /usr/local/bin/badvpn-udpgw 2>>$LOG
-  cd /root
+  cd /root || true
 fi
 [ -x /usr/local/bin/badvpn-udpgw ] || { echo "FAILED: کامپایل BadVPN. لاگ: $LOG"; exit 1; }
 
@@ -114,7 +226,10 @@ fi
 # UDPGW: the old default UDP_MTU=1200 resets the whole UDPGW session when a client sends a bigger datagram (games send up to ~1472 bytes): raise exactly that old default
 grep -qx 'UDP_MTU=1200' /etc/SSHPlus/badvpn.conf 2>/dev/null && sed -i 's/^UDP_MTU=1200$/UDP_MTU=1500/' /etc/SSHPlus/badvpn.conf
 [ -f /etc/SSHPlus/meta.json ] || echo '{}' > /etc/SSHPlus/meta.json
-touch /root/users.db
+# users.db moved from /root into the data folder (the old path stays as a symlink)
+[ -e /etc/SSHPlus/users.db ] || { if [ -f /root/users.db ] && [ ! -L /root/users.db ]; then mv /root/users.db /etc/SSHPlus/users.db; else : > /etc/SSHPlus/users.db; fi; }
+[ -L /root/users.db ] || ln -s /etc/SSHPlus/users.db /root/users.db
+touch /etc/SSHPlus/users.db
 
 # ports.json: create or top-up to 6 Dropbear ports (SSH ports such as 9011 stay reserved)
 # + "tdb": Dropbear ports reserved for tunnel accounts
@@ -162,7 +277,7 @@ for v in (4455,4466,8099,9099,7788):
 json.dump({"ssh":s1,"ssh2":s2,"db":db,"tdb":tdb,"gdb":gdb},open(p,"w"))
 print("Dropbear ports:",db,"| Tunnel Dropbear ports:",tdb,"| Game Dropbear ports:",gdb)
 PY
-chmod 600 /etc/SSHPlus/panel.json /etc/SSHPlus/meta.json /root/users.db
+chmod 600 /etc/SSHPlus/panel.json /etc/SSHPlus/meta.json /etc/SSHPlus/users.db
 echo "=== STEP 1 OK ==="
 }
 
@@ -411,6 +526,7 @@ echo "=========================================="
 mkdir -p /var/log/sshplus
 # SSHPLUS_LIB=1 only loads the functions (used for testing)
 if [ -z "$SSHPLUS_LIB" ]; then
+  step0
   step1
   step2
   step3

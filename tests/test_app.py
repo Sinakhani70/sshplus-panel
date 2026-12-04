@@ -165,13 +165,14 @@ class ShellMatrix(unittest.TestCase):
             app.SHELLS_DIR = d; app.ETC_SHELLS = os.path.join(d, "shells")
             open(app.ETC_SHELLS, "w").write("/bin/sh\n/bin/bash\n" + "\n".join(app.SHELLS.values()) + "\n")
             app.tls_shell_files()
-            got = {k: set(open(os.path.join(d, "shells." + k)).read().split()) for k in ("direct", "tunnel", "tlsd", "tlst")}
+            got = {k: set(open(os.path.join(d, "shells." + k)).read().split()) for k in ("direct", "tunnel", "tlsd", "tlst", "game")}
         finally:
             app.SHELLS_DIR, app.ETC_SHELLS = old
         W = app.shell_for
-        self.assertEqual(got["direct"] & set(app.SHELLS.values()), {W("direct", "both"), W("direct", "normal")})
+        self.assertEqual(got["direct"] & set(app.SHELLS.values()), {W("direct", "both"), W("direct", "normal"), W("direct", "all")})
         self.assertEqual(got["tunnel"] & set(app.SHELLS.values()), {W("tunnel", "both"), W("tunnel", "normal")})
-        self.assertEqual(got["tlsd"] & set(app.SHELLS.values()), {W("direct", "both"), W("direct", "tls")})
+        self.assertEqual(got["tlsd"] & set(app.SHELLS.values()), {W("direct", "both"), W("direct", "tls"), W("direct", "all")})
+        self.assertEqual(got["game"] & set(app.SHELLS.values()), {W("direct", "game"), W("direct", "all")})        # the "normal + TLS + game" account reaches the game port too
         self.assertEqual(got["tlst"] & set(app.SHELLS.values()), {W("tunnel", "both"), W("tunnel", "tls")})
         self.assertTrue(all("/bin/sh" in v for v in got.values()))
 
@@ -1093,11 +1094,10 @@ class SnellAccounts(unittest.TestCase):
             app.SNELLS["run"] = False
             self.assertEqual(app.snell_install({"ver": "5"})[0], 200); _t.sleep(0.2); self.assertEqual(started[-1], ("5", "v5.0.1"))
         finally: app.snell_install_job = keep; app.SNELLS["run"] = False
-        a = app.snell_accts()
         app.snell_acct_save({"u": "ali", "key": "k3"}); self.assertEqual(open(app.SNELL_DIR + "/ali.ver").read().strip(), "3")
 
     def test_run_wrapper_picks_the_binary_of_the_version(self):
-        import subprocess, tempfile, stat
+        import subprocess, tempfile
         d = tempfile.mkdtemp(); os.makedirs(d + "/bin"); os.makedirs(d + "/snell")
         src = open(os.path.join(os.path.dirname(__file__), "..", "scripts", "sshplus-snell-run")).read().replace("/etc/SSHPlus/snell", d + "/snell").replace("/usr/local/bin", d + "/bin")
         open(d + "/run", "w").write(src); os.chmod(d + "/run", 0o755)
@@ -1727,7 +1727,7 @@ class IpLimitsTogether(unittest.TestCase):
         for fn in ("loadSnell", "loadAwg", "loadRl"): self.assertIn("async function %s(live)" % fn, ui)                          # a light refresh exists for every tab
         self.assertIn("loadSnell(true)", ui); self.assertIn("loadAwg(true)", ui); self.assertIn("loadRl(true)", ui)
         self.assertIn("!document.hidden", ui)                                                                                      # nothing runs for a background browser tab
-        self.assertEqual(ui.count("a.ips.map(esc).join"), 2)                                                                       # Snell and Reality list the addresses, not only the count
+        self.assertEqual(ui.count("a.ips.map(esc).join"), 3)                                                                       # Snell, Reality and MTProto list the addresses, not only the count
         self.assertIn('if(!live){ if(document.activeElement!==$("snellPort"))', ui)                                                # the light refresh leaves the form fields alone
         self.assertIn('if(!live){ if(document.activeElement!==$("rlPort"))', ui); self.assertIn('if(!live){ if(document.activeElement!==$("awgPort"))', ui)
 
@@ -1836,6 +1836,81 @@ class TunnelRouteTests(IpLimitsTogether):
         self.assertIn("PRIO_AWG", t)
         x = open(os.path.join(os.path.dirname(app.__file__), "..", "systemd", "sshplus-xray.service")).read(); self.assertIn("CAP_NET_ADMIN", x)
 
+
+class MtprotoTests(IpLimitsTogether):
+    """Telegram MTProto tab (Telemt): the config the panel writes and the account handling."""
+    def setUp(self):
+        IpLimitsTogether.setUp(self)
+        self.keep3 = {k: getattr(app, k) for k in ("MTPF", "MTP_DIR", "MTP_CONF", "MTP_HOME", "MTP_BIN", "mtp_api")}
+        app.MTPF = self.d + "/mtp.json"; app.MTP_DIR = self.d + "/telemt"; app.MTP_CONF = app.MTP_DIR + "/telemt.toml"; app.MTP_HOME = self.d + "/opt"; app.MTP_BIN = self.d + "/telemt-bin"
+        self.api = []; app.mtp_api = lambda m, p, b=None: (self.api.append((m, p, b)) or (200, {"data": []}))
+    def tearDown(self):
+        for k, v in self.keep3.items(): setattr(app, k, v)
+        IpLimitsTogether.tearDown(self)
+
+    def test_config_has_only_fake_tls_and_the_account_limits(self):
+        c = {"on": True, "port": 8443, "domain": "www.example.com", "users": [
+            {"name": "a", "secret": "0" * 32, "q": 1.5, "exp": 20000, "lim": 2}, {"name": "b", "secret": "1" * 32, "q": 0.0, "exp": 0, "lim": 0}]}
+        t = app.mtp_toml(c, "203.0.113.5")
+        self.assertIn("tls = true", t); self.assertIn("classic = false", t); self.assertIn("secure = false", t)
+        self.assertIn('tls_domain = "www.example.com"', t); self.assertIn("port = 8443", t); self.assertIn('listen = "127.0.0.1:9091"', t)
+        self.assertIn('a = "%s"' % ("0" * 32), t); self.assertIn("a = 1610612736", t); self.assertIn('a = "2024-10-04T00:00:00Z"', t); self.assertIn("a = 2", t)
+        self.assertEqual(t.count("b = "), 1)                      # b: only its secret, no quota / expiry / IP limit
+
+    def test_users_are_stored_with_an_encrypted_secret_and_pushed_to_the_running_service(self):
+        c = app.mtp_cfg(); c.update(on=True, port=8443, domain="www.example.com"); app.mtp_save(c)
+        with mock.patch.object(app, "cmd", return_value=(0, "", "")):
+            self.assertEqual(app.mtp_user_save({"u": "u1", "q": "2", "l": "1", "d": "10"})[0], 200)
+            self.assertEqual(app.mtp_user_save({"u": "u1", "q": "2"})[0], 400)                    # duplicate
+            self.assertEqual(app.mtp_user_save({"u": "bad name"})[0], 400)
+        u = app.mtp_cfg()["users"][0]; self.assertEqual((u["name"], u["q"], u["lim"]), ("u1", 2.0, 1))
+        self.assertEqual(self.api[0][0:2], ("POST", "/v1/users")); self.assertEqual(self.api[0][2]["data_quota_bytes"], 2147483648); self.assertEqual(self.api[0][2]["username"], "u1")
+        self.assertIn("u1 = ", open(app.MTP_CONF).read())
+        with mock.patch.object(app, "cmd", return_value=(0, "", "")):
+            self.assertEqual(app.mtp_user_save({"u": "u1", "edit": 1, "never": 1, "q": "0"})[0], 200)
+            self.assertEqual(app.mtp_user_del({"u": "u1"})[0], 200)
+        self.assertEqual([a[0] for a in self.api], ["POST", "PATCH", "DELETE"]); self.assertIsNone(self.api[1][2]["expiration_rfc3339"]); self.assertIsNone(self.api[1][2]["data_quota_bytes"])
+        self.assertEqual(app.mtp_cfg()["users"], [])
+
+    def test_accounts_need_the_proxy_to_be_enabled_first(self):
+        self.assertEqual(app.mtp_user_save({"u": "u1"})[0], 400)
+        self.assertEqual(app.mtp_toggle({"on": 1})[0], 400)                                       # Telemt is not installed
+
+
+
+class BundleLinkTests(unittest.TestCase):
+    """CK Client one-link bundles; an AmneziaWG link holds one account and serves its .conf."""
+    def setUp(self):
+        self.d = tempfile.mkdtemp(); self.keep = app.BUNDLES_F; app.BUNDLES_F = self.d + "/b.json"
+    def tearDown(self):
+        app.BUNDLES_F = self.keep; shutil.rmtree(self.d, ignore_errors=True)
+
+    def test_awg_link_is_single_and_stable(self):
+        c, r = app.bundle_save({"items": [{"t": "awg", "u": "a1"}]}); self.assertEqual(c, 200)
+        c2, r2 = app.bundle_save({"items": [{"t": "awg", "u": "a1"}]}); self.assertEqual(r["tok"], r2["tok"])
+        c3, _ = app.bundle_save({"items": [{"t": "awg", "u": "a1"}, {"t": "ssh", "u": "x"}]}); self.assertEqual(c3, 400)
+
+    def test_awg_body_is_the_conf(self):
+        _, r = app.bundle_save({"items": [{"t": "awg", "u": "a1"}]})
+        with mock.patch.object(app, "awg_peer_file", return_value=("[Interface]\nPrivateKey = x\n", "ck-a1.conf")):
+            self.assertTrue(app.bundle_body(app.bundle_find(r["tok"]), "h.example:443").startswith("[Interface]"))
+
+
+class CkLinkTests(unittest.TestCase):
+    """data moved into /etc/CK.VPN keeps its old path as a symlink"""
+    def test_moves_once_and_leaves_symlink(self):
+        d = tempfile.mkdtemp(); old = d + "/old.db"; new = d + "/sub/new.db"
+        open(old, "w").write("alice 1\n")
+        app.ck_link(old, new)
+        self.assertTrue(os.path.islink(old)); self.assertEqual(open(old).read(), "alice 1\n"); self.assertEqual(open(new).read(), "alice 1\n")
+        app.ck_link(old, new)                                                     # second run changes nothing
+        self.assertEqual(open(new).read(), "alice 1\n")
+
+    def test_never_overwrites_existing_new_data(self):
+        d = tempfile.mkdtemp(); old = d + "/o"; new = d + "/n"
+        open(old, "w").write("old"); open(new, "w").write("new")
+        app.ck_link(old, new)
+        self.assertEqual(open(new).read(), "new"); self.assertFalse(os.path.islink(old))
 
 if __name__ == "__main__":
     unittest.main()

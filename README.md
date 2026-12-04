@@ -168,6 +168,8 @@ sysctl net.ipv4.tcp_congestion_control
 
 ### Files
 
+Everything the panel owns lives in `/etc/CK.VPN` (`panel/` = code, `data/` = settings and accounts). `/opt/sshplus-panel` and `/etc/SSHPlus` below are symlinks to them. Full map of the structure and behaviour: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
 | Path | Purpose |
 |------|---------|
 | `/opt/sshplus-panel/` | panel (`app.py`, `index.html`) |
@@ -211,6 +213,8 @@ Accounts stay on the system; remove them with `userdel USERNAME`. Make sure you 
 On the exit server (only if you did not remove the tunnel in the panel): `systemctl disable --now sshplus-exit; rm -f /usr/local/bin/sshplus-exit.sh /etc/systemd/system/sshplus-exit.service /etc/sshplus-exit.ports /etc/ssh/sshd_config.d/01-sshplus-tunnel.conf`, then reload sshd.
 
 ### Development
+
+Structure and behaviour map: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 `install.sh` is what users download, so it stays **one file** — but it is **generated**. Edit the real sources and rebuild:
 
