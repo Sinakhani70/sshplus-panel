@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.9.29 — Telegram MTProto proxy tab (Telemt)
+- New tab **✈️ MTProto**: install Telemt, enable it (free port + cover domain chosen automatically), create accounts with **volume, expiry date and simultaneous-IP limit** (new-user form: type *Telegram MTProto*, or the tab's edit dialog). Fake-TLS only; no SOCKS5 / web proxy.
+- One secret per account; Telemt enforces the limits, the panel changes them live through Telemt's local control API. Link button per account, new-secret and reset-traffic options.
+- Not run against a real Telemt here. No tunnel In / Out for it. Details: docs/MTPROTO.md.
+
 ## v1.9.28 — the tunnel (Out through server 2) for Snell, AmneziaWG and Reality
 - **Every account type now has both choices: In and Out** (like SSH). **In = server 2**: the exit server forwards the account's port through the tunnel (Snell: TCP+UDP, Reality: TCP, AmneziaWG: UDP), the client files/links then carry the exit server's address; a ⚠ appears if server 2 could not take the port over (something there already listens). Removing the tunnel puts these accounts back on server 1.
 - **Every account type now has the Out route**: when you create or edit a Snell, AmneziaWG or VLESS Reality account you choose **Out = server 1 (direct)** or **server 2 (through the tunnel)**; the same select as for SSH. The tables show an `Out↪S2` badge on tunnel accounts.

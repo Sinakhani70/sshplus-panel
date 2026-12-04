@@ -2836,6 +2836,188 @@ def tunnel_test():
   c=tconf(); c["EXIT_IP"]=ip; tconf_write(c)
   return 200,{"ok":1,"ip":ip}
 
+# ---------- Telegram MTProto proxy (Telemt): Fake-TLS, one port, one secret per account; volume / expiry / device limit are enforced by Telemt itself
+MTP_BIN="/usr/local/bin/telemt"; MTP_DIR="/etc/telemt"; MTP_CONF=MTP_DIR+"/telemt.toml"; MTPF="/etc/SSHPlus/mtp.json"; MTP_UNIT="sshplus-mtp"; MTP_HOME="/opt/telemt"
+MTP_SVC="/etc/systemd/system/sshplus-mtp.service"; MTP_API="http://127.0.0.1:9091"; MTP_PORTS=(443,8443,2096,2083,4443,9443)
+MTPS={"run":False,"steps":[],"ok":None}; MTPL=threading.Lock(); MTP_LOCK=threading.RLock()
+MTP_NAME_RE=re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,23}\Z")
+
+def mtp_cfg():
+  d=rjson(MTPF,{}); users=[]
+  for x in d.get("users",[]):
+    if not isinstance(x,dict) or not MTP_NAME_RE.match(str(x.get("name",""))): continue
+    try: users.append({"name":x["name"],"secret":str(x.get("secret","")),"q":max(0.0,float(x.get("q",0) or 0)),"exp":int(x.get("exp",0) or 0),"lim":min(max(int(x.get("lim",0) or 0),0),50)})
+    except (ValueError,TypeError): continue
+  return {"on":bool(d.get("on")),"port":to_port(d.get("port")),"domain":str(d.get("domain","")),"users":users}
+
+def mtp_save(c):
+  wjson(MTPF,{"on":c["on"],"port":c["port"],"domain":c["domain"],"users":c["users"]})
+
+def mtp_exp_str(days): return (datetime(1970,1,1)+timedelta(days=days)).strftime("%Y-%m-%dT00:00:00Z")
+
+def mtp_toml(c,host=""):
+  t=['[general]','use_middle_proxy = true','log_level = "normal"','','[general.modes]','classic = false','secure = false','tls = true','',
+     '[general.links]','show = "*"']
+  if host: t.append('public_host = "%s"'%host)
+  t+=['','[server]','port = %d'%c["port"],'','[server.api]','enabled = true','listen = "127.0.0.1:9091"','whitelist = ["127.0.0.1/32", "::1/128"]',
+      'minimal_runtime_enabled = false','minimal_runtime_cache_ttl_ms = 1000','','[[server.listeners]]','ip = "0.0.0.0"','',
+      '[censorship]','tls_domain = "%s"'%c["domain"],'mask = true','tls_emulation = true','tls_front_dir = "tlsfront"','','[access.users]']
+  for x in c["users"]: t.append('%s = "%s"'%(x["name"],dec(x["secret"])))
+  t+=['','[access.user_expirations]']+['%s = "%s"'%(x["name"],mtp_exp_str(x["exp"])) for x in c["users"] if x["exp"]]
+  t+=['','[access.user_data_quota]']+['%s = %d'%(x["name"],int(x["q"]*1073741824)) for x in c["users"] if x["q"]>0]
+  t+=['','[access.user_max_unique_ips]']+['%s = %d'%(x["name"],x["lim"]) for x in c["users"] if x["lim"]>0]
+  return "\n".join(t)+"\n"
+
+def mtp_write(c):
+  os.makedirs(MTP_DIR,exist_ok=True); os.makedirs(MTP_HOME,exist_ok=True)
+  old=os.umask(0o077)
+  try: open(MTP_CONF,"w").write(mtp_toml(c,pub_ip()[0] or ""))
+  finally: os.umask(old)
+  cmd(["chown","-R","telemt:telemt",MTP_DIR,MTP_HOME])                              # the Telemt API edits this file itself, so the service user must own it
+
+def mtp_unit_text():
+  return ("[Unit]\nDescription=Telemt (Telegram MTProto proxy) for CK.VPN\nAfter=network-online.target\nWants=network-online.target\n[Service]\nType=simple\nUser=telemt\nGroup=telemt\n"
+          "WorkingDirectory=%s\nExecStart=%s %s\nRestart=on-failure\nRestartSec=3\nLimitNOFILE=65536\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n"
+          "CapabilityBoundingSet=CAP_NET_BIND_SERVICE\nNoNewPrivileges=true\n[Install]\nWantedBy=multi-user.target\n")%(MTP_HOME,MTP_BIN,MTP_CONF)
+
+def mtp_api(method,path,body=None):
+  # Telemt's control API (127.0.0.1 only); returns (http status, json or None)
+  import urllib.request,urllib.error
+  req=urllib.request.Request(MTP_API+path,method=method,data=(json.dumps(body).encode() if body is not None else None),headers={"Content-Type":"application/json"})
+  try:
+    with urllib.request.urlopen(req,timeout=5) as r: return r.status,json.loads(r.read().decode() or "null")
+  except urllib.error.HTTPError as e:
+    try: return e.code,json.loads(e.read().decode() or "null")
+    except Exception: return e.code,None
+  except Exception: return 0,None
+
+def mtp_live():
+  # {user: info} from Telemt (links, traffic, connected addresses); {} while the service is down
+  st,j=mtp_api("GET","/v1/users")
+  if st!=200 or not isinstance(j,dict): return {}
+  return {u["username"]:u for u in (j.get("data") or []) if isinstance(u,dict) and u.get("username")}
+
+def mtp_pick_port(want=0):
+  used=set(listen_ports())|snell_ports_used()|tls_taken()|{22,2053}|set(sshd_ports())|{to_port(x) for k in ("db","tdb","gdb") for x in rjson(PORTS,{}).get(k,[])}
+  rc=rl_cfg()
+  if rc["on"] and rc["port"]: used.add(rc["port"])
+  if want: return want if (want not in used or want==mtp_cfg()["port"]) else 0
+  return next((p for p in MTP_PORTS if p not in used),0)
+
+def mtp_state():
+  c=mtp_cfg(); now=int(time.time()); live=mtp_live()
+  with MTPL: job=json.loads(json.dumps(MTPS))
+  rows=[]
+  for x in c["users"]:
+    u=live.get(x["name"],{}); tls=((u.get("links") or {}).get("tls") or [])
+    used=int(u.get("total_octets",0) or 0)
+    rows.append({"u":x["name"],"q":x["q"],"lim":x["lim"],"ugb":fmt_traffic(used),"over":bool(x["q"]>0 and used>=x["q"]*1073741824) or bool(x["exp"] and int(now//86400)>=x["exp"]),
+                 "exp":(datetime(1970,1,1)+timedelta(days=x["exp"])).strftime("%Y-%m-%d") if x["exp"] else "Never","dl":max(0,x["exp"]-int(now//86400)) if x["exp"] else 0,
+                 "ips":list(u.get("active_unique_ips_list") or []),"conns":int(u.get("current_connections",0) or 0),"link":tls[0] if tls else ""})
+  return {"installed":os.path.exists(MTP_BIN),"ver":"","on":c["on"],"up":cmd(["systemctl","is-active",MTP_UNIT])[0]==0,"port":c["port"],"domain":c["domain"],
+          "job":job,"fw":fw_kind(),"users":rows}
+
+def mtp_install_job():
+  env=dict(ENV,DEBIAN_FRONTEND="noninteractive")
+  def step(label,ok,txt=""):
+    with MTPL: MTPS["steps"].append({"t":label,"ok":ok,"x":txt[-300:]})
+  def run(label,c,t=300):
+    try: r=subprocess.run(c,capture_output=True,text=True,timeout=t,env=env); ok=r.returncode==0; out=r.stdout+r.stderr
+    except Exception as e: ok=False; out=str(e)
+    step(label,ok,out); return ok
+  import tempfile
+  try:
+    arch={"x86_64":"x86_64","amd64":"x86_64","aarch64":"aarch64","arm64":"aarch64"}.get(cmd(["uname","-m"])[1].strip())
+    if not arch: step("unsupported CPU: "+cmd(["uname","-m"])[1],False); return
+    musl="musl" in (cmd(["ldd","--version"])[1]+cmd(["ldd","--version"])[2]).lower()
+    asset="telemt-%s-linux-%s.tar.gz"%(arch,"musl" if musl else "gnu")
+    tmp=tempfile.mkdtemp(prefix="telemt")
+    try:
+      z=tmp+"/t.tgz"
+      if not run("download "+asset+" (latest Telemt release)",["curl","-fsSL","--max-time","180","-o",z,"https://github.com/telemt/telemt/releases/latest/download/"+asset],200): return
+      step("checksum NOT verified: the Telemt project publishes no checksum file for this download",True)
+      if not run("unpack",["tar","-xzf",z,"-C",tmp]): return
+      src=next((os.path.join(r,"telemt") for r,_,fs in os.walk(tmp) if "telemt" in fs),"")
+      if not src: step("telemt is not inside the archive",False); return
+      os.chmod(src,0o755); shutil.copy(src,MTP_BIN+".new"); os.replace(MTP_BIN+".new",MTP_BIN)
+    finally: shutil.rmtree(tmp,ignore_errors=True)
+    if cmd(["id","-u","telemt"])[0]!=0: cmd(["useradd","-d",MTP_HOME,"-m","-r","-U","telemt"])
+    step("Telemt installed",True)
+  finally:
+    with MTPL: MTPS["run"]=False; MTPS["ok"]=bool(MTPS["steps"]) and all(s["ok"] for s in MTPS["steps"])
+
+def mtp_install():
+  with MTPL:
+    if MTPS["run"]: return 409,{"ok":0,"msg":"Install is already running"}
+    MTPS.update(run=True,steps=[],ok=None)
+  threading.Thread(target=mtp_install_job,daemon=True).start(); return 200,{"ok":1}
+
+def mtp_toggle(d):
+  with MTP_LOCK: return _mtp_toggle_impl(d)
+
+def _mtp_toggle_impl(d):
+  c=mtp_cfg()
+  if not d.get("on"):
+    cmd(["systemctl","disable","--now",MTP_UNIT],60)
+    if c["on"] and c["port"]: rl_fw(c["port"],False)
+    c["on"]=False; mtp_save(c); return 200,dict(mtp_state(),ok=1)
+  if not os.path.exists(MTP_BIN): return 400,{"ok":0,"msg":"Telemt is not installed (press Install first)"}
+  pt=mtp_pick_port(to_port(d.get("port"))) if to_port(d.get("port")) else (c["port"] if (c["on"] and c["port"]) else mtp_pick_port())
+  if not pt: return 400,{"ok":0,"msg":"No free TCP port (443 / 8443 / ...), or the chosen port is in use"}
+  dom=str(d.get("domain","")).strip().lower()
+  if dom and not RL_HOST_RE.match(dom): return 400,{"ok":0,"msg":"Invalid domain name"}
+  if not dom:
+    if c["domain"] and not d.get("rescan"): dom=c["domain"]
+    else:
+      _,dom=rl_scan()
+      if not dom: return 400,{"ok":0,"msg":"None of the candidate sites answered from this server; type a domain (a big site that works from here)"}
+  if c["on"] and pt!=c["port"]: rl_fw(c["port"],False)
+  c.update(port=pt,domain=dom,on=True); mtp_save(c); mtp_write(c); rl_fw(pt,True)
+  open(MTP_SVC,"w").write(mtp_unit_text()); cmd(["systemctl","daemon-reload"])
+  cmd(["systemctl","enable",MTP_UNIT]); rc,_,er=cmd(["systemctl","restart",MTP_UNIT],60)
+  if rc!=0: return 500,{"ok":0,"msg":"Could not start the service: "+(er or "see journalctl -u %s"%MTP_UNIT)[-200:]}
+  return 200,dict(mtp_state(),ok=1)
+
+def mtp_user_save(d):
+  with MTP_LOCK: return _mtp_user_save_impl(d)
+
+def _mtp_user_save_impl(d):
+  c=mtp_cfg(); n=str(d.get("u","")).strip(); edit=bool(d.get("edit")); x=next((y for y in c["users"] if y["name"]==n),None)
+  if not c["port"] or not c["domain"]: return 400,{"ok":0,"msg":"Enable the MTProto proxy once first (MTProto tab)"}
+  if edit and not x: return 404,{"ok":0,"msg":"Not found"}
+  if not edit:
+    if not MTP_NAME_RE.match(n): return 400,{"ok":0,"msg":"Name: letters, digits, _ and - (starts with a letter, max 24)"}
+    if x: return 400,{"ok":0,"msg":"An account with this name exists"}
+    x={"name":n,"secret":enc(secrets.token_hex(16)),"q":0.0,"exp":0,"lim":0}; c["users"].append(x)
+  elif d.get("newsecret"): x["secret"]=enc(secrets.token_hex(16))
+  try:
+    if str(d.get("q","")).strip()!="": x["q"]=min(max(float(d["q"]),0.0),100000.0)
+    if str(d.get("l","")).strip()!="": x["lim"]=min(max(int(float(d["l"])),0),50)
+    days=int(float(d.get("d") or 0))
+  except (ValueError,TypeError): return 400,{"ok":0,"msg":"Invalid number"}
+  if not edit and days<=0: days=30
+  if days>0: x["exp"]=int(time.time()//86400)+min(days,36500)
+  if edit and d.get("never"): x["exp"]=0
+  mtp_save(c); mtp_write(c)
+  if cmd(["systemctl","is-active",MTP_UNIT])[0]==0:                                  # live, without dropping the other accounts
+    body={"data_quota_bytes":int(x["q"]*1073741824) if x["q"]>0 else None,"expiration_rfc3339":mtp_exp_str(x["exp"]) if x["exp"] else None,
+          "max_unique_ips":x["lim"] if x["lim"]>0 else None,"secret":dec(x["secret"])}
+    if edit: st,_=mtp_api("PATCH","/v1/users/"+n,body)
+    else: st,_=mtp_api("POST","/v1/users",dict({k:v for k,v in body.items() if v is not None},username=n))
+    if st not in (200,201,202): cmd(["systemctl","restart",MTP_UNIT],60)            # fallback: the config file already holds the change
+    if d.get("rst"): mtp_api("POST","/v1/users/%s/reset-quota"%n,{})
+  return 200,{"ok":1,"u":n}
+
+def mtp_user_del(d):
+  with MTP_LOCK:
+    c=mtp_cfg(); n=str(d.get("u","")); x=next((y for y in c["users"] if y["name"]==n),None)
+    if not x: return 404,{"ok":0,"msg":"Not found"}
+    c["users"].remove(x); mtp_save(c); mtp_write(c)
+    if cmd(["systemctl","is-active",MTP_UNIT])[0]==0:
+      st,_=mtp_api("DELETE","/v1/users/"+n)
+      if st not in (200,202): cmd(["systemctl","restart",MTP_UNIT],60)
+    return 200,{"ok":1}
+
 def tun_accounts_to_direct():
   # Snell / AmneziaWG / Reality accounts that left through server 2 become direct accounts when the tunnel is removed
   n=0; k0=0
@@ -4000,6 +4182,7 @@ class H(BaseHTTPRequestHandler):
         if r is None: s.js({"err":404},404)
         else: s.raw(r[0].encode(),"text/plain; charset=utf-8",200,{"Content-Disposition":'attachment; filename="%s"'%r[1],"Cache-Control":"no-store"})
         return
+      if p=="/api/mtp": s.js(mtp_state()); return
       if p=="/api/reality": s.js(rl_state()); return
       if p=="/api/reality/file":
         q=parse_qs(urlparse(s.path).query); r=rl_peer_file(q.get("u",[""])[0],q.get("fmt",["link"])[0],s.headers.get("Host","").split(":")[0])
@@ -4094,6 +4277,10 @@ class H(BaseHTTPRequestHandler):
       elif p=="/api/awg/peer/del": c,r=awg_peer_del(d); s.js(r,c)
       elif p=="/api/awg/regen": c,r=awg_params_regen(); s.js(r,c)
       elif p=="/api/awg/capture": c,r=awg_capture(str(d.get("u","")),d.get("secs",10)); s.js(r,c)
+      elif p=="/api/mtp/install": c,r=mtp_install(); s.js(r,c)
+      elif p=="/api/mtp": c,r=mtp_toggle(d); s.js(r,c)
+      elif p=="/api/mtp/user": c,r=mtp_user_save(d); s.js(r,c)
+      elif p=="/api/mtp/user/del": c,r=mtp_user_del(d); s.js(r,c)
       elif p=="/api/reality/install": c,r=rl_install(); s.js(r,c)
       elif p=="/api/reality": c,r=rl_toggle(d); s.js(r,c)
       elif p=="/api/reality/scan": c,r=rl_rescan(); s.js(r,c)

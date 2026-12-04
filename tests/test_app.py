@@ -1727,7 +1727,7 @@ class IpLimitsTogether(unittest.TestCase):
         for fn in ("loadSnell", "loadAwg", "loadRl"): self.assertIn("async function %s(live)" % fn, ui)                          # a light refresh exists for every tab
         self.assertIn("loadSnell(true)", ui); self.assertIn("loadAwg(true)", ui); self.assertIn("loadRl(true)", ui)
         self.assertIn("!document.hidden", ui)                                                                                      # nothing runs for a background browser tab
-        self.assertEqual(ui.count("a.ips.map(esc).join"), 2)                                                                       # Snell and Reality list the addresses, not only the count
+        self.assertEqual(ui.count("a.ips.map(esc).join"), 3)                                                                       # Snell, Reality and MTProto list the addresses, not only the count
         self.assertIn('if(!live){ if(document.activeElement!==$("snellPort"))', ui)                                                # the light refresh leaves the form fields alone
         self.assertIn('if(!live){ if(document.activeElement!==$("rlPort"))', ui); self.assertIn('if(!live){ if(document.activeElement!==$("awgPort"))', ui)
 
@@ -1835,6 +1835,46 @@ class TunnelRouteTests(IpLimitsTogether):
         self.assertIn('--uid-owner "$tu" -m conntrack --ctstate NEW -j MARK', t); self.assertIn("--restore-mark", t); self.assertIn("lookup", t)
         self.assertIn("PRIO_AWG", t)
         x = open(os.path.join(os.path.dirname(app.__file__), "..", "systemd", "sshplus-xray.service")).read(); self.assertIn("CAP_NET_ADMIN", x)
+
+
+class MtprotoTests(IpLimitsTogether):
+    """Telegram MTProto tab (Telemt): the config the panel writes and the account handling."""
+    def setUp(self):
+        IpLimitsTogether.setUp(self)
+        self.keep3 = {k: getattr(app, k) for k in ("MTPF", "MTP_DIR", "MTP_CONF", "MTP_HOME", "MTP_BIN", "mtp_api")}
+        app.MTPF = self.d + "/mtp.json"; app.MTP_DIR = self.d + "/telemt"; app.MTP_CONF = app.MTP_DIR + "/telemt.toml"; app.MTP_HOME = self.d + "/opt"; app.MTP_BIN = self.d + "/telemt-bin"
+        self.api = []; app.mtp_api = lambda m, p, b=None: (self.api.append((m, p, b)) or (200, {"data": []}))
+    def tearDown(self):
+        for k, v in self.keep3.items(): setattr(app, k, v)
+        IpLimitsTogether.tearDown(self)
+
+    def test_config_has_only_fake_tls_and_the_account_limits(self):
+        c = {"on": True, "port": 8443, "domain": "www.example.com", "users": [
+            {"name": "a", "secret": "0" * 32, "q": 1.5, "exp": 20000, "lim": 2}, {"name": "b", "secret": "1" * 32, "q": 0.0, "exp": 0, "lim": 0}]}
+        t = app.mtp_toml(c, "203.0.113.5")
+        self.assertIn("tls = true", t); self.assertIn("classic = false", t); self.assertIn("secure = false", t)
+        self.assertIn('tls_domain = "www.example.com"', t); self.assertIn("port = 8443", t); self.assertIn('listen = "127.0.0.1:9091"', t)
+        self.assertIn('a = "%s"' % ("0" * 32), t); self.assertIn("a = 1610612736", t); self.assertIn('a = "2024-10-04T00:00:00Z"', t); self.assertIn("a = 2", t)
+        self.assertEqual(t.count("b = "), 1)                      # b: only its secret, no quota / expiry / IP limit
+
+    def test_users_are_stored_with_an_encrypted_secret_and_pushed_to_the_running_service(self):
+        c = app.mtp_cfg(); c.update(on=True, port=8443, domain="www.example.com"); app.mtp_save(c)
+        with mock.patch.object(app, "cmd", return_value=(0, "", "")):
+            self.assertEqual(app.mtp_user_save({"u": "u1", "q": "2", "l": "1", "d": "10"})[0], 200)
+            self.assertEqual(app.mtp_user_save({"u": "u1", "q": "2"})[0], 400)                    # duplicate
+            self.assertEqual(app.mtp_user_save({"u": "bad name"})[0], 400)
+        u = app.mtp_cfg()["users"][0]; self.assertEqual((u["name"], u["q"], u["lim"]), ("u1", 2.0, 1))
+        self.assertEqual(self.api[0][0:2], ("POST", "/v1/users")); self.assertEqual(self.api[0][2]["data_quota_bytes"], 2147483648); self.assertEqual(self.api[0][2]["username"], "u1")
+        self.assertIn("u1 = ", open(app.MTP_CONF).read())
+        with mock.patch.object(app, "cmd", return_value=(0, "", "")):
+            self.assertEqual(app.mtp_user_save({"u": "u1", "edit": 1, "never": 1, "q": "0"})[0], 200)
+            self.assertEqual(app.mtp_user_del({"u": "u1"})[0], 200)
+        self.assertEqual([a[0] for a in self.api], ["POST", "PATCH", "DELETE"]); self.assertIsNone(self.api[1][2]["expiration_rfc3339"]); self.assertIsNone(self.api[1][2]["data_quota_bytes"])
+        self.assertEqual(app.mtp_cfg()["users"], [])
+
+    def test_accounts_need_the_proxy_to_be_enabled_first(self):
+        self.assertEqual(app.mtp_user_save({"u": "u1"})[0], 400)
+        self.assertEqual(app.mtp_toggle({"on": 1})[0], 400)                                       # Telemt is not installed
 
 
 if __name__ == "__main__":
