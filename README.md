@@ -194,6 +194,17 @@ Everything the panel owns lives in `/etc/CK.VPN` (`panel/` = code, `data/` = set
 - `PermitRootLogin yes` is enabled for compatibility. Consider SSH keys for root and disabling password login for it.
 - SSH over TLS: behind stunnel Dropbear sees every TLS client as `127.0.0.1`, so the per-client address is not available for TLS sessions (and TLS uses 6 Dropbear processes per account type to avoid Dropbear's 5-unauthenticated-connections-per-IP limit). Port 80 is opened for Let's Encrypt and must stay free (renewals use it). Free wildcard-DNS names (`sslip.io`, `nip.io`) share Let's Encrypt rate limits with everyone who uses them: if a request is refused, use another service or your own domain. The `ssh://` link for TLS (`?security=tls&sni=...`) is a convention, not a standard: if an app does not accept it, enter host, port and SNI by hand. A restored backup brings the certificate files but not certbot's renewal data: request the certificate again with one click.
 
+### Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Panel install jobs fail with `dpkg was interrupted, you must manually run 'dpkg --configure -a'` | `dpkg --configure -a` then `apt-get -f install -y`, then run the install from the panel again. (The installer also does this first.) |
+| `Could not get lock /var/lib/dpkg/lock` | Another apt is running (often `unattended-upgrades` on a fresh VPS). Wait a few minutes, or check `ps aux \| grep -E 'apt\|dpkg'`. |
+| `curl: command not found` | `apt-get update && apt-get install -y curl` |
+| AmneziaWG 3.1 asks for a newer kernel | AmneziaWG tab > **Install kernel 6.7+** (Ubuntu), then restart the server yourself, then install AmneziaWG. |
+| Panel does not open | `systemctl status sshplus-panel` and `journalctl -u sshplus-panel -n 50 --no-pager` |
+| Install log | `/var/log/sshplus/install.log` |
+
 ### Uninstall
 
 Remove the tunnel in the panel first (it also takes the forwarded ports back from the exit server), then:
@@ -422,6 +433,17 @@ sysctl net.ipv4.tcp_congestion_control
 - تانل: رمز سرور خروجی که در تب تانل وارد می‌کنی از طریق HTTPS پنل می‌رود؛ با گواهی self-signed مطمئن شو واقعاً به پنل خودت وصل شده‌ای (یک بار گواهی را بررسی کن) یا از `sshplus-tunnel-setup` استفاده کن. کلید SSH تانل به سرور ۱ دسترسی root روی سرور خروجی می‌دهد؛ پس از سرور ۱ محافظت کن. کلید هاست سرور خروجی در اولین اتصال پذیرفته می‌شود.
 - برای سازگاری `PermitRootLogin yes` فعال است. بهتر است برای root از کلید SSH استفاده کنی و ورود با رمز را ببندی.
 - SSH روی TLS: پشت stunnel، Dropbear هر کلاینت TLS را `127.0.0.1` می‌بیند، پس آدرس واقعی کلاینت برای نشست‌های TLS در دسترس نیست (و برای دور زدن سقف ۵ اتصال احراز‌نشده‌ی Dropbear به ازای هر IP، برای هر نوع اکانت ۶ پروسه‌ی Dropbear اجرا می‌شود). پورت ۸۰ برای Let's Encrypt باز می‌شود و باید آزاد بماند (تمدید هم از آن استفاده می‌کند). نام‌های رایگان wildcard-DNS (`sslip.io` و `nip.io`) سقف درخواست Let's Encrypt را با همه‌ی کاربران خود شریک‌اند؛ اگر رد شد سرویس دیگری یا دامنه‌ی خودت را امتحان کن. لینک `ssh://` برای TLS (`?security=tls&sni=...`) یک قرارداد است نه استاندارد؛ اگر برنامه نپذیرفت مشخصات (آدرس، پورت، SNI) را دستی وارد کن. بکاپ بازیابی‌شده فایل‌های گواهی را برمی‌گرداند ولی داده‌ی تمدید certbot را نه؛ گواهی را دوباره با یک کلیک بگیر.
+
+### رفع خطاهای رایج
+
+| مشکل | راه‌حل |
+|---|---|
+| نصب‌ها از پنل با پیام `dpkg was interrupted, you must manually run 'dpkg --configure -a'` شکست می‌خورند | `dpkg --configure -a` و بعد `apt-get -f install -y`، سپس نصب را دوباره از پنل بزن. (نصب‌کننده هم اول کار همین را اجرا می‌کند.) |
+| `Could not get lock /var/lib/dpkg/lock` | apt دیگری در حال اجراست (معمولاً `unattended-upgrades` روی VPS تازه). چند دقیقه صبر کن یا با `ps aux \| grep -E 'apt\|dpkg'` ببین. |
+| `curl: command not found` | `apt-get update && apt-get install -y curl` |
+| AmneziaWG نسخهٔ ۳.۱ کرنل جدیدتر می‌خواهد | تب AmneziaWG > **نصب کرنل ۶.۷+** (اوبونتو)، بعد سرور را خودت ری‌استارت کن، بعد AmneziaWG را نصب کن. |
+| پنل باز نمی‌شود | `systemctl status sshplus-panel` و `journalctl -u sshplus-panel -n 50 --no-pager` |
+| لاگ نصب | `/var/log/sshplus/install.log` |
 
 ### حذف
 
