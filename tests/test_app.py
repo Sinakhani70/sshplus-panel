@@ -1895,5 +1895,22 @@ class BundleLinkTests(unittest.TestCase):
         with mock.patch.object(app, "awg_peer_file", return_value=("[Interface]\nPrivateKey = x\n", "ck-a1.conf")):
             self.assertTrue(app.bundle_body(app.bundle_find(r["tok"]), "h.example:443").startswith("[Interface]"))
 
+
+class CkLinkTests(unittest.TestCase):
+    """data moved into /etc/CK.VPN keeps its old path as a symlink"""
+    def test_moves_once_and_leaves_symlink(self):
+        d = tempfile.mkdtemp(); old = d + "/old.db"; new = d + "/sub/new.db"
+        open(old, "w").write("alice 1\n")
+        app.ck_link(old, new)
+        self.assertTrue(os.path.islink(old)); self.assertEqual(open(old).read(), "alice 1\n"); self.assertEqual(open(new).read(), "alice 1\n")
+        app.ck_link(old, new)                                                     # second run changes nothing
+        self.assertEqual(open(new).read(), "alice 1\n")
+
+    def test_never_overwrites_existing_new_data(self):
+        d = tempfile.mkdtemp(); old = d + "/o"; new = d + "/n"
+        open(old, "w").write("old"); open(new, "w").write("new")
+        app.ck_link(old, new)
+        self.assertEqual(open(new).read(), "new"); self.assertFalse(os.path.islink(old))
+
 if __name__ == "__main__":
     unittest.main()

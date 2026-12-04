@@ -29,6 +29,8 @@
 |---|---|---|
 | `/etc/CK.VPN/panel/` | `/opt/sshplus-panel` | کد پنل |
 | `/etc/CK.VPN/data/` | `/etc/SSHPlus` | تنظیمات، اکانت‌ها، کلیدها، لینک‌های CK Client (`bundles.json`)، فایل‌های `shells.*`، کانفیگ‌ها |
+| `/etc/CK.VPN/telemt/` | `/etc/telemt` | کانفیگ MTProto (Telemt) — عمداً بیرون از `data/` تا کاربر سرویس بتواند بخواندش |
+| `/etc/CK.VPN/data/users.db` | `/root/users.db` | فهرست کاربران SSH |
 | `/usr/local/bin/` | — | اسکریپت‌ها، شل‌های ورود (`sshplus-shell*`)، باینری‌های Xray/Snell/Telemt |
 | `/var/log/sshplus/` | — | لاگ نصب و سرویس‌ها |
 

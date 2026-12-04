@@ -123,10 +123,16 @@ for pair in /opt/sshplus-panel:panel /etc/SSHPlus:data; do
     ln -s "$new" "$old"
   else mkdir -p "$new"; ln -s "$new" "$old"; fi
 done
+# Telemt (MTProto) keeps its config here; /etc/telemt stays as a symlink (it must be readable by the service user, so it is not inside data/)
+if [ ! -L /etc/telemt ]; then
+  if [ -d /etc/telemt ] && [ ! -e "$CKHOME/telemt" ]; then mv /etc/telemt "$CKHOME/telemt"; ln -s "$CKHOME/telemt" /etc/telemt; fi
+fi
 cat > "$CKHOME/README.txt" <<'RDM'
 CK.VPN panel
   panel/   panel code (app.py, index.html, ui.js)          also reachable as /opt/sshplus-panel
   data/    settings, accounts, keys, bundles, shells files  also reachable as /etc/SSHPlus
+           users.db (SSH account list; /root/users.db is a symlink to it)
+  telemt/  MTProto (Telemt) config                          also reachable as /etc/telemt
 Back up the panel from its Settings tab (encrypted) or copy data/ . Logs: /var/log/sshplus
 RDM
 mkdir -p /opt/sshplus-panel /etc/SSHPlus /etc/dropbear /var/log/sshplus
@@ -220,7 +226,10 @@ fi
 # UDPGW: the old default UDP_MTU=1200 resets the whole UDPGW session when a client sends a bigger datagram (games send up to ~1472 bytes): raise exactly that old default
 grep -qx 'UDP_MTU=1200' /etc/SSHPlus/badvpn.conf 2>/dev/null && sed -i 's/^UDP_MTU=1200$/UDP_MTU=1500/' /etc/SSHPlus/badvpn.conf
 [ -f /etc/SSHPlus/meta.json ] || echo '{}' > /etc/SSHPlus/meta.json
-touch /root/users.db
+# users.db moved from /root into the data folder (the old path stays as a symlink)
+[ -e /etc/SSHPlus/users.db ] || { if [ -f /root/users.db ] && [ ! -L /root/users.db ]; then mv /root/users.db /etc/SSHPlus/users.db; else : > /etc/SSHPlus/users.db; fi; }
+[ -L /root/users.db ] || ln -s /etc/SSHPlus/users.db /root/users.db
+touch /etc/SSHPlus/users.db
 
 # ports.json: create or top-up to 6 Dropbear ports (SSH ports such as 9011 stay reserved)
 # + "tdb": Dropbear ports reserved for tunnel accounts
@@ -268,7 +277,7 @@ for v in (4455,4466,8099,9099,7788):
 json.dump({"ssh":s1,"ssh2":s2,"db":db,"tdb":tdb,"gdb":gdb},open(p,"w"))
 print("Dropbear ports:",db,"| Tunnel Dropbear ports:",tdb,"| Game Dropbear ports:",gdb)
 PY
-chmod 600 /etc/SSHPlus/panel.json /etc/SSHPlus/meta.json /root/users.db
+chmod 600 /etc/SSHPlus/panel.json /etc/SSHPlus/meta.json /etc/SSHPlus/users.db
 echo "=== STEP 1 OK ==="
 }
 

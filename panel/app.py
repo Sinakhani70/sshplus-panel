@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs, quote
 
-CFG="/etc/SSHPlus/panel.json"; DB="/root/users.db"; META="/etc/SSHPlus/meta.json"
+CFG="/etc/SSHPlus/panel.json"; DB="/etc/SSHPlus/users.db"; DB_OLD="/root/users.db"; META="/etc/SSHPlus/meta.json"
 PORTS="/etc/SSHPlus/ports.json"; BV="/etc/SSHPlus/badvpn.conf"
 BBRF="/etc/sysctl.d/99-sshplus-bbr.conf"; SHELL="/usr/local/bin/sshplus-shell"; SHELL_T=SHELL+"-t"
 HTML="/opt/sshplus-panel/index.html"; SSHCONF="/etc/ssh/sshd_config.d/00-sshplus.conf"
@@ -45,6 +45,15 @@ def wjson(p,d):
   t=p+".t"
   with open(t,"w",encoding="utf-8") as f: json.dump(d,f,ensure_ascii=False)
   os.chmod(t,0o600); os.replace(t,p)
+
+def ck_link(old,new):
+  # an older install keeps its data at `old`: move it to `new` once (same disk) and leave a symlink behind so every old path keeps working
+  try:
+    if os.path.islink(old) or not os.path.lexists(old) or os.path.lexists(new): return
+    os.makedirs(os.path.dirname(new),exist_ok=True); shutil.move(old,new); os.symlink(new,old)
+  except Exception: pass
+
+ck_link(DB_OLD,DB)
 
 def to_port(x):
   try:
@@ -2836,7 +2845,7 @@ def tunnel_test():
   return 200,{"ok":1,"ip":ip}
 
 # ---------- Telegram MTProto proxy (Telemt): Fake-TLS, one port, one secret per account; volume / expiry / device limit are enforced by Telemt itself
-MTP_BIN="/usr/local/bin/telemt"; MTP_DIR="/etc/telemt"; MTP_CONF=MTP_DIR+"/telemt.toml"; MTPF="/etc/SSHPlus/mtp.json"; MTP_UNIT="sshplus-mtp"; MTP_HOME="/opt/telemt"
+MTP_BIN="/usr/local/bin/telemt"; MTP_DIR="/etc/CK.VPN/telemt"; MTP_DIR_OLD="/etc/telemt"; MTP_CONF=MTP_DIR+"/telemt.toml"; MTPF="/etc/SSHPlus/mtp.json"; MTP_UNIT="sshplus-mtp"; MTP_HOME="/opt/telemt"
 MTP_SVC="/etc/systemd/system/sshplus-mtp.service"; MTP_API="http://127.0.0.1:9091"; MTP_PORTS=(443,8443,2096,2083,4443,9443)
 MTPS={"run":False,"steps":[],"ok":None}; MTPL=threading.Lock(); MTP_LOCK=threading.RLock()
 MTP_NAME_RE=re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,23}\Z")
@@ -2868,7 +2877,10 @@ def mtp_toml(c,host=""):
   return "\n".join(t)+"\n"
 
 def mtp_write(c):
-  os.makedirs(MTP_DIR,exist_ok=True); os.makedirs(MTP_HOME,exist_ok=True)
+  ck_link(MTP_DIR_OLD,MTP_DIR); os.makedirs(MTP_DIR,exist_ok=True); os.makedirs(MTP_HOME,exist_ok=True)
+  if not os.path.lexists(MTP_DIR_OLD):
+    try: os.symlink(MTP_DIR,MTP_DIR_OLD)
+    except OSError: pass
   old=os.umask(0o077)
   try: open(MTP_CONF,"w").write(mtp_toml(c,pub_ip()[0] or ""))
   finally: os.umask(old)
@@ -3656,6 +3668,7 @@ def restore_backup(raw,pw):
   except Exception: return 400,{"ok":0,"msg":"Backup could not be read"}
   allowed=set(BK_FILES)
   for path,b in d.get("files",{}).items():
+    if path==DB_OLD: path=DB                               # backups made before v2.0 name the old place
     if path not in allowed: continue
     t=path+".r"; fd=os.open(t,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600); os.write(fd,base64.b64decode(b)); os.close(fd); os.replace(t,path)
   _FER[0]=None

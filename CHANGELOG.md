@@ -11,6 +11,7 @@
 - Installer self-check: before the panel is installed every program the VPN features use (iproute2, iptables, conntrack, unzip, tcpdump, wireguard-tools, python modules, ...) is looked up and whatever is missing is installed automatically; kernel needs (TUN, conntrack, WireGuard) are checked and warned about.
 - Cleanup: removed the unreferenced design mockups (`ck-client/mockups`), dead code (`snell_bin_for`, `SNELL_USED`, `AWG_RULE_PRIO`) and two unused test variables; added `docs/ARCHITECTURE.md` (structure and behaviour map).
 - Create-account form tidied: four numbered sections (protocols as pill toggles, account details, route and connection, quota and validity), consistent field widths.
+- Telemt config now lives in /etc/CK.VPN/telemt (/etc/telemt is a symlink) and users.db in /etc/CK.VPN/data (/root/users.db is a symlink); older installs are moved automatically (installer, and the panel itself on start). Backups made before this still restore.
 - Includes 1.9.29 (MTProto tab) and 1.9.30 (tab order, CK Client link tab).
 
 ## v1.9.30
