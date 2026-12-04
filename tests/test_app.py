@@ -165,13 +165,14 @@ class ShellMatrix(unittest.TestCase):
             app.SHELLS_DIR = d; app.ETC_SHELLS = os.path.join(d, "shells")
             open(app.ETC_SHELLS, "w").write("/bin/sh\n/bin/bash\n" + "\n".join(app.SHELLS.values()) + "\n")
             app.tls_shell_files()
-            got = {k: set(open(os.path.join(d, "shells." + k)).read().split()) for k in ("direct", "tunnel", "tlsd", "tlst")}
+            got = {k: set(open(os.path.join(d, "shells." + k)).read().split()) for k in ("direct", "tunnel", "tlsd", "tlst", "game")}
         finally:
             app.SHELLS_DIR, app.ETC_SHELLS = old
         W = app.shell_for
-        self.assertEqual(got["direct"] & set(app.SHELLS.values()), {W("direct", "both"), W("direct", "normal")})
+        self.assertEqual(got["direct"] & set(app.SHELLS.values()), {W("direct", "both"), W("direct", "normal"), W("direct", "all")})
         self.assertEqual(got["tunnel"] & set(app.SHELLS.values()), {W("tunnel", "both"), W("tunnel", "normal")})
-        self.assertEqual(got["tlsd"] & set(app.SHELLS.values()), {W("direct", "both"), W("direct", "tls")})
+        self.assertEqual(got["tlsd"] & set(app.SHELLS.values()), {W("direct", "both"), W("direct", "tls"), W("direct", "all")})
+        self.assertEqual(got["game"] & set(app.SHELLS.values()), {W("direct", "game"), W("direct", "all")})        # the "normal + TLS + game" account reaches the game port too
         self.assertEqual(got["tlst"] & set(app.SHELLS.values()), {W("tunnel", "both"), W("tunnel", "tls")})
         self.assertTrue(all("/bin/sh" in v for v in got.values()))
 

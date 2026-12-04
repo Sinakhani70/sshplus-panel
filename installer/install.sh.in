@@ -76,19 +76,19 @@ EOF
 chmod 755 /usr/local/bin/sshplus-shell
 # tunnel accounts use their own shell (same behaviour); the shell tells which Dropbear instance accepts the account
 # account = type (direct/tunnel) x connection (both/normal/tls): -t tunnel, -n normal only, -s TLS only, -tn / -ts the tunnel variants,
-# -g game account (direct only, its own Dropbear instance and port)
-ALLSH="sshplus-shell sshplus-shell-t sshplus-shell-n sshplus-shell-tn sshplus-shell-s sshplus-shell-ts sshplus-shell-g"
+# -g game account (direct only, its own Dropbear instance and port), -a all in one (normal + TLS + game port, direct only)
+ALLSH="sshplus-shell sshplus-shell-t sshplus-shell-n sshplus-shell-tn sshplus-shell-s sshplus-shell-ts sshplus-shell-g sshplus-shell-a"
 for s in $ALLSH; do
   [ "$s" = sshplus-shell ] || install -m 755 /usr/local/bin/sshplus-shell /usr/local/bin/$s
   grep -qxF "/usr/local/bin/$s" /etc/shells || echo "/usr/local/bin/$s" >> /etc/shells
 done
 # per-instance /etc/shells (bind-mounted into each Dropbear service): an instance only accepts the account shells it serves
 shells_file() { local kind=$1; shift; { grep -vxF -f <(printf '/usr/local/bin/%s\n' $ALLSH) /etc/shells; printf '/usr/local/bin/%s\n' "$@"; } > /etc/SSHPlus/shells.$kind; }
-shells_file direct sshplus-shell   sshplus-shell-n      # plain ports, direct accounts
+shells_file direct sshplus-shell   sshplus-shell-n sshplus-shell-a      # plain ports, direct accounts
 shells_file tunnel sshplus-shell-t sshplus-shell-tn     # plain ports, tunnel accounts
-shells_file tlsd   sshplus-shell   sshplus-shell-s      # TLS back end, direct accounts
+shells_file tlsd   sshplus-shell   sshplus-shell-s sshplus-shell-a      # TLS back end, direct accounts
 shells_file tlst   sshplus-shell-t sshplus-shell-ts     # TLS back end, tunnel accounts
-shells_file game   sshplus-shell-g                      # game instance: game accounts only
+shells_file game   sshplus-shell-g sshplus-shell-a                    # game instance: game accounts only
 
 # quick admin password change from terminal
 cat > /usr/local/bin/sshplus-pass <<'EOF'

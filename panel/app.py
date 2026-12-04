@@ -17,11 +17,13 @@ NAME_RE=re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,31}\Z")
 # instance lists only the shells it serves in its own /etc/shells (see the systemd units), so e.g. a TLS-only account is refused on the plain ports.
 SHELLS={("direct","both"):SHELL,("tunnel","both"):SHELL_T,("direct","normal"):SHELL+"-n",("tunnel","normal"):SHELL+"-tn",
         ("direct","tls"):SHELL+"-s",("tunnel","tls"):SHELL+"-ts",
-        ("direct","game"):SHELL+"-g"}                                      # game accounts: own Dropbear instance + port, direct only
+        ("direct","game"):SHELL+"-g",
+        ("direct","all"):SHELL+"-a"}              # "all" = normal + TLS + game port in one account (direct only)                                      # game accounts: own Dropbear instance + port, direct only
 SHELL_OF={v:k for k,v in SHELLS.items()}
 TLS_BACKENDS=6                                   # Dropbear processes per TLS instance (keep in line with scripts/start-dropbear.sh)
 def shell_for(tm,cx):
   if cx=="game": return SHELLS[("direct","game")]
+  if cx=="all": return SHELLS[("direct","all")]
   return SHELLS[("tunnel" if tm=="tunnel" else "direct",cx if cx in ("normal","tls") else "both")]
 def game_ports():
   return [p for p in (to_port(x) for x in rjson(PORTS,{}).get("gdb",[])) if p][:2]
@@ -2095,9 +2097,9 @@ def user_save(d):
   if not edit and not pw: return 400,{"ok":0,"msg":"Password required"}
   if not edit and days<=0: days=30
   cur=pm.get(u,(0,SHELL))[1]; ctm,ccx=SHELL_OF.get(cur,("direct","both")); tmq=str(d.get("tm","")); cxq=str(d.get("cx",""))
-  tm=tmq if tmq in ("tunnel","direct") else ctm; cx=cxq if cxq in ("both","normal","tls","game") else ccx
-  if cx=="game" and tm=="tunnel": return 400,{"ok":0,"msg":"Game accounts are direct-only (they cannot leave through the exit server)"}
-  if cx=="game" and not game_ports() and not (edit and ccx=="game"): return 400,{"ok":0,"msg":"No game Dropbear port is set (Settings > ports)"}
+  tm=tmq if tmq in ("tunnel","direct") else ctm; cx=cxq if cxq in ("both","normal","tls","game","all") else ccx
+  if cx in ("game","all") and tm=="tunnel": return 400,{"ok":0,"msg":"Game accounts are direct-only (they cannot leave through the exit server)"}
+  if cx in ("game","all") and not game_ports() and not (edit and ccx==cx): return 400,{"ok":0,"msg":"No game Dropbear port is set (Settings > ports)"}
   shl=shell_for(tm,cx)                          # account type + connection type = login shell
   if tm=="tunnel" and ctm!="tunnel" and not tconf().get("TUN_HOST"):
     return 400,{"ok":0,"msg":"Tunnel is not set up yet (open the Tunnel tab first)"}
@@ -3321,13 +3323,19 @@ def tls_shell_files():
   try: base=[l.rstrip("\n") for l in open(ETC_SHELLS)]
   except Exception: base=["/bin/sh","/bin/bash"]
   mine=set(SHELLS.values()); clean=[l for l in base if l and l not in mine]
+  for sh in SHELLS.values():                                      # panel updated without re-running the installer: make sure every login shell exists
+    try:
+      if not os.path.exists(sh) and os.path.exists(SHELL): shutil.copy2(SHELL,sh)
+      if os.path.exists(sh) and sh not in base: open(ETC_SHELLS,"a").write(sh+"\n")
+    except Exception: pass
   allow={"direct":("direct","normal"),"tunnel":("tunnel","normal"),"tlsd":("direct","tls"),"tlst":("tunnel","tls")}
   for k,(tm,cx) in allow.items():
     fp=os.path.join(SHELLS_DIR,"shells."+k)
-    with open(fp,"w") as f: f.write("\n".join(clean+[SHELLS[(tm,"both")],SHELLS[(tm,cx)]])+"\n")
+    extra=[SHELLS[("direct","all")]] if tm=="direct" else []                  # an "all" account is served by the plain, TLS and game instances
+    with open(fp,"w") as f: f.write("\n".join(clean+[SHELLS[(tm,"both")],SHELLS[(tm,cx)]]+extra)+"\n")
     os.chmod(fp,0o644)
   fp=os.path.join(SHELLS_DIR,"shells.game")                      # game instance: game accounts only
-  with open(fp,"w") as f: f.write("\n".join(clean+[SHELLS[("direct","game")]])+"\n")
+  with open(fp,"w") as f: f.write("\n".join(clean+[SHELLS[("direct","game")],SHELLS[("direct","all")]])+"\n")
   os.chmod(fp,0o644)
 
 def stunnel_write(c):
@@ -3841,7 +3849,7 @@ def tpl_save(d):
   name=str(d.get("name","")).strip()[:40]
   if not name: return 400,{"ok":0,"msg":"Template name required"}
   t={"name":name,"d":max(1,int(float(d.get("d") or 30))),"q":max(0.0,float(d.get("q") or 0)),"l":max(1,int(float(d.get("l") or 1))),
-     "en":"B" if d.get("en")=="B" else "A","tm":"tunnel" if d.get("tm")=="tunnel" else "direct","cx":d.get("cx") if d.get("cx") in ("normal","tls","game") else "both"}
+     "en":"B" if d.get("en")=="B" else "A","tm":"tunnel" if d.get("tm")=="tunnel" else "direct","cx":d.get("cx") if d.get("cx") in ("normal","tls","game","all") else "both"}
   ls=[x for x in tpl_list() if x.get("name")!=name]+[t]; wjson(TPL,ls[:60]); return 200,{"ok":1}
 
 def tpl_del(d):
@@ -3931,6 +3939,7 @@ def sub_data(u,hosthdr):
   tc=tunnel_status(False); pc=rjson(PORTS,{}); out=x["tm"]=="tunnel"; inB=x.get("en")=="B" and tc["conf"]
   host=tc["host"] if inB else re.sub(r":\d+$","",hosthdr or "")
   dbl=list(pc.get("tdb" if out else "db",[])) if x.get("cx")!="game" else game_ports()
+  if x.get("cx")=="all": dbl=dbl+[g for g in game_ports() if g not in dbl]          # normal ports + the game port
   if inB:
     mp={r["a"]:r["b"] for r in tc["rev_map"]}; s2=pc.get("ssh2") or 0
     ssh=[mp[s2]] if s2 in mp else []; dbl=[mp[p] for p in dbl if p in mp]
