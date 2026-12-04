@@ -10,6 +10,7 @@
 - Installer: new step 0 runs `apt full-upgrade` and makes sure the kernel is 6.7+ (Ubuntu HWE kernel when needed) for AmneziaWG 3.1. If a newer kernel was installed the server reboots once and the installer continues by itself (one-shot systemd unit that is removed afterwards), then the panel is installed. Skip with CK_NO_UPGRADE=1, or CK_NO_REBOOT=1. Containers (no own kernel) are left alone.
 - Installer self-check: before the panel is installed every program the VPN features use (iproute2, iptables, conntrack, unzip, tcpdump, wireguard-tools, python modules, ...) is looked up and whatever is missing is installed automatically; kernel needs (TUN, conntrack, WireGuard) are checked and warned about.
 - Cleanup: removed the unreferenced design mockups (`ck-client/mockups`), dead code (`snell_bin_for`, `SNELL_USED`, `AWG_RULE_PRIO`) and two unused test variables; added `docs/ARCHITECTURE.md` (structure and behaviour map).
+- Create-account form tidied: four numbered sections (protocols as pill toggles, account details, route and connection, quota and validity), consistent field widths.
 - Includes 1.9.29 (MTProto tab) and 1.9.30 (tab order, CK Client link tab).
 
 ## v1.9.30
