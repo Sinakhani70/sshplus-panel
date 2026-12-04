@@ -1912,5 +1912,18 @@ class CkLinkTests(unittest.TestCase):
         app.ck_link(old, new)
         self.assertEqual(open(new).read(), "new"); self.assertFalse(os.path.islink(old))
 
+
+class AwgKernelTests(unittest.TestCase):
+    def test_container_is_refused_and_nothing_is_installed(self):
+        app.AWGS.update(run=True, steps=[], ok=None)
+        calls = []
+        with mock.patch.object(app.shutil, "which", return_value="/usr/bin/apt-get"), \
+             mock.patch.object(app, "cmd", return_value=(0, "lxc", "")), \
+             mock.patch.object(app.subprocess, "run", side_effect=lambda *a, **k: calls.append(a)):
+            app.awg_kernel_job()
+        self.assertEqual(calls, [])
+        self.assertFalse(app.AWGS["run"]); self.assertFalse(app.AWGS["ok"])
+        self.assertIn("container", app.AWGS["steps"][0]["t"])
+
 if __name__ == "__main__":
     unittest.main()
