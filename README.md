@@ -55,6 +55,19 @@ One-command installer for an SSH tunnel server on Ubuntu: **OpenSSH + Dropbear +
 - Telegram bot: alerts and daily backup.
 - Safe to re-run: existing users, ports, tunnel and settings are kept.
 
+### More protocols and panel tabs (2.0)
+
+Tabs, in order: **Create account · SSH · Reality · AmneziaWG · Snell · MTProto · TLS & Domain · Tunnel · Stats · Settings · CK Client link**.
+
+- **Create account (first tab):** tick one or more protocols (SSH, Reality, AmneziaWG, Snell, MTProto); one click creates the account in each of them under the same name. Bulk creation (SSH) is below it. SSH connection types: Normal + TLS, Normal only, TLS only, Game, and **Normal + TLS + Game** (direct only: one account that works on the plain, TLS and game ports).
+- **VLESS Reality (Xray):** per-account UUID, quota, expiry and concurrent-IP limit; link, Clash/Mihomo and Xray formats.
+- **AmneziaWG 3.1 / 2.0:** obfuscated WireGuard, one key and address per account; `.conf`, JSON and text downloads. 3.1 needs Linux kernel 6.7+: the tab shows your kernel and has an **Install kernel 6.7+** button (Ubuntu HWE kernel; it never restarts the server: restart it yourself, then install AmneziaWG). The panel never updates or reboots the system on its own.
+- **Snell (Surge protocol):** one key = one port + PSK; the account is linked to a key. When you create a Snell account the key can be created **automatically**. Versions v1–v6 (v1–v3 are served by the open-source `open-snell`).
+- **MTProto (Telegram, Telemt):** Fake-TLS proxy with per-account quota, expiry and IP limit; `tg://` link.
+- **In / Out for Snell, AmneziaWG and Reality** too (enter through server 2 and/or leave through server 2), same as SSH accounts.
+- **CK Client link tab:** tick accounts (SSH, Reality, Snell) and get **one** link that CK Client imports in one go; AmneziaWG accounts get their own link each (the client takes an AmneziaWG config only as a single profile; the 🔗 button in the AmneziaWG tab gives the same link). MTProto is not supported by CK Client.
+- Details per protocol: [`docs/`](docs/); structure and behaviour map: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
 ### Requirements
 - Ubuntu 22.04 or 24.04 (fresh server recommended), root access.
 - Internet access (packages and BadVPN are downloaded/compiled during install).
@@ -79,7 +92,7 @@ Tunnel:    not set up (Panel -> Tunnel tab, or: sshplus-tunnel-setup EXIT_IP)
 BadVPN:    active   (tunnel instance: active)
 SSH:       active
 BBR:       bbr / fq
-Version:   1.6.0
+Version:   2.0.0
 Panel URL: https://YOUR_SERVER_IP:2053  (first login: admin / admin, you must change it)
 ```
 
@@ -94,6 +107,14 @@ The version is shown next to the logo, so you always know what is installed.
 
 ### Updating
 Run the same install command again on server 1. Users, ports, tunnel, passwords and settings are kept. The panel re-applies the exit-server side by itself a few seconds after it starts. After updating from a version older than 1.5 the panel address is `https://`.
+
+### Downloads (CK Client)
+
+| Platform | Link |
+|---|---|
+| Windows (installer) | [CK-Client-Setup.exe](https://github.com/Sinakhani70/sshplus-panel/releases/download/ck-client-latest/CK-Client-Setup.exe) |
+| Windows (portable `.exe`, no install) | [ck-client.exe](https://github.com/Sinakhani70/sshplus-panel/releases/download/ck-client-latest/ck-client.exe) |
+| Android (APK) | [CK-Client.apk](https://github.com/Sinakhani70/sshplus-panel/releases/download/ck-client-latest/CK-Client.apk) |
 
 ### Windows and Android clients
 Use the **CK Client** app to connect to this panel: **[⬇ Windows installer](https://github.com/Sinakhani70/sshplus-panel/releases/download/ck-client-latest/CK-Client-Setup.exe)** · **[⬇ Android APK](https://github.com/Sinakhani70/sshplus-panel/releases/download/ck-client-latest/CK-Client.apk)** · [details](https://github.com/Sinakhani70/sshplus-panel/tree/main/ck-client). **SSH account:** copy the account link (or the subscription link) in the panel, open the app, tap **Import**, then **Connect**; UDPGW stays on `127.0.0.1:7300`. **Snell** (Settings > Snell in the panel, v4/v5 servers): copy the *Surge-style line* the panel shows (`CK-Snell = snell, HOST, PORT, psk=..., version=5, obfs=...`) and use **Import** the same way. Android: allow "install unknown apps" and choose *Install anyway* if Play Protect asks. The apps are young: the Snell part is checked against another Snell implementation, not yet against a real `snell-server`.
@@ -174,6 +195,9 @@ Everything the panel owns lives in `/etc/CK.VPN` (`panel/` = code, `data/` = set
 |------|---------|
 | `/opt/sshplus-panel/` | panel (`app.py`, `index.html`) |
 | `/etc/SSHPlus/panel.json` | panel login and port |
+| `/etc/SSHPlus/users.db` | SSH account list (`/root/users.db` is a symlink to it) |
+| `/etc/SSHPlus/awg.json`, `reality.json`, `snell.json`, `mtp.json`, `bundles.json` | AmneziaWG, Reality, Snell, MTProto accounts and settings; CK Client links |
+| `/etc/CK.VPN/telemt/` | MTProto (Telemt) config (`/etc/telemt` is a symlink to it) |
 | `/etc/SSHPlus/ports.json`, `badvpn.conf` | SSH / Dropbear / tunnel-Dropbear / game-Dropbear ports, UDPGW settings |
 | `/etc/SSHPlus/meta.json` | per-account data (encrypted passwords, quota, usage, subscription token) |
 | `/etc/SSHPlus/secret.key` | key for the encrypted values (root only) |
@@ -297,6 +321,19 @@ Use this software only on servers you own or administer, and in accordance with 
 - ربات تلگرام: هشدار و بکاپ روزانه.
 - اجرای دوباره‌ی اسکریپت امن است: کاربران، پورت‌ها، تانل و تنظیمات حفظ می‌شوند.
 
+### پروتکل‌ها و تب‌های بیشتر (نسخهٔ ۲)
+
+ترتیب تب‌ها: **ساخت اکانت · SSH · Reality · AmneziaWG · Snell · MTProto · TLS و دامنه · تانل · آمار · تنظیمات سرور · لینک CK Client**.
+
+- **ساخت اکانت (تب اول):** یک یا چند پروتکل را تیک بزن (SSH، Reality، AmneziaWG، Snell، MTProto)؛ با یک کلیک اکانت با همان نام در همه‌شان ساخته می‌شود. ساخت دسته‌ای (SSH) زیر آن است. نوع اتصال SSH: معمولی + TLS، فقط معمولی، فقط TLS، Game و **معمولی + TLS + Game** (فقط مستقیم: یک اکانت که روی پورت‌های معمولی، TLS و Game کار می‌کند).
+- **VLESS Reality (Xray):** برای هر اکانت UUID، حجم، انقضا و محدودیت IP همزمان؛ قالب لینک، Clash/Mihomo و Xray.
+- **AmneziaWG نسخهٔ ۳.۱ / ۲.۰:** وایرگارد مبهم‌شده، برای هر اکانت یک کلید و آدرس؛ دانلود `.conf`، JSON و متن. نسخهٔ ۳.۱ کرنل لینوکس ۶.۷ یا بالاتر می‌خواهد: تب کرنل را نشان می‌دهد و دکمهٔ **نصب کرنل ۶.۷+** دارد (کرنل HWE اوبونتو؛ سرور را ری‌استارت نمی‌کند: خودت ری‌استارت کن، بعد AmneziaWG را نصب کن). پنل هیچ‌وقت خودش سیستم را آپدیت یا ری‌استارت نمی‌کند.
+- **Snell (پروتکل Surge):** هر کلید = یک پورت + PSK؛ اکانت به یک کلید وصل می‌شود. موقع ساخت اکانت Snell کلید می‌تواند **خودکار** ساخته شود. نسخه‌های v1 تا v6 (v1 تا v3 با `open-snell` متن‌باز اجرا می‌شوند).
+- **MTProto (تلگرام، Telemt):** پروکسی Fake-TLS با حجم، انقضا و محدودیت IP برای هر اکانت؛ لینک `tg://`.
+- **In / Out برای Snell، AmneziaWG و Reality** هم هست (ورود از سرور ۲ و/یا خروج از سرور ۲)، مثل اکانت‌های SSH.
+- **تب لینک CK Client:** اکانت‌ها (SSH، Reality، Snell) را تیک بزن و **یک** لینک بگیر که CK Client یکجا وارد می‌کند؛ اکانت‌های AmneziaWG هرکدام لینک جدا می‌گیرند (کلاینت کانفیگ AmneziaWG را فقط تک‌پروفایل می‌پذیرد؛ دکمهٔ 🔗 در تب AmneziaWG همین لینک را می‌دهد). MTProto را CK Client پشتیبانی نمی‌کند.
+- جزئیات هر پروتکل: [`docs/`](docs/)؛ نقشهٔ ساختار و رفتار: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
 ### پیش‌نیازها
 - اوبونتو ۲۲.۰۴ یا ۲۴.۰۴ (ترجیحاً سرور تازه) و دسترسی root.
 - اینترنت (بسته‌ها و BadVPN هنگام نصب دانلود و کامپایل می‌شوند).
@@ -321,7 +358,7 @@ Tunnel:    not set up (Panel -> Tunnel tab, or: sshplus-tunnel-setup EXIT_IP)
 BadVPN:    active   (tunnel instance: active)
 SSH:       active
 BBR:       bbr / fq
-Version:   1.6.0
+Version:   2.0.0
 Panel URL: https://YOUR_SERVER_IP:2053  (first login: admin / admin, you must change it)
 ```
 
@@ -336,6 +373,14 @@ Panel URL: https://YOUR_SERVER_IP:2053  (first login: admin / admin, you must ch
 
 ### آپدیت
 همان دستور نصب را دوباره روی سرور ۱ اجرا کن. کاربران، پورت‌ها، تانل، رمزها و تنظیمات حفظ می‌شوند. چند ثانیه بعد از بالا آمدن پنل، سمت سرور خروجی را خودش دوباره اعمال می‌کند. بعد از آپدیت از نسخه‌های قدیمی‌تر از ۱.۵، آدرس پنل `https://` است.
+
+### دانلود (CK Client)
+
+| سیستم | لینک |
+|---|---|
+| ویندوز (نصب‌کننده) | [CK-Client-Setup.exe](https://github.com/Sinakhani70/sshplus-panel/releases/download/ck-client-latest/CK-Client-Setup.exe) |
+| ویندوز (فایل exe بدون نصب) | [ck-client.exe](https://github.com/Sinakhani70/sshplus-panel/releases/download/ck-client-latest/ck-client.exe) |
+| اندروید (APK) | [CK-Client.apk](https://github.com/Sinakhani70/sshplus-panel/releases/download/ck-client-latest/CK-Client.apk) |
 
 ### کلاینت ویندوز و اندروید
 برای اتصال به این پنل از برنامه‌ی **CK Client** استفاده کن: **[⬇ نصب‌کننده‌ی ویندوز](https://github.com/Sinakhani70/sshplus-panel/releases/download/ck-client-latest/CK-Client-Setup.exe)** · **[⬇ دانلود APK اندروید](https://github.com/Sinakhani70/sshplus-panel/releases/download/ck-client-latest/CK-Client.apk)** · [توضیحات](https://github.com/Sinakhani70/sshplus-panel/tree/main/ck-client). **اکانت SSH:** لینک اکانت (یا لینک اشتراک) را در پنل کپی کن، برنامه را باز کن، **Import** و بعد **Connect** را بزن؛ UDPGW روی `127.0.0.1:7300` می‌ماند. **Snell** (در پنل: تنظیمات ← Snell، سرور نسخه ۴ یا ۵): «خط شبه‌Surge» که پنل نشان می‌دهد (`CK-Snell = snell, HOST, PORT, psk=..., version=5, obfs=...`) را کپی کن و همان‌طور **Import** بزن. اندروید: اجازه‌ی «نصب برنامه ناشناس» را بده و اگر Play Protect هشدار داد *Install anyway* را بزن. برنامه‌ها تازه‌اند: بخش Snell با یک پیاده‌سازی دیگر Snell سنجیده شده، هنوز با `snell-server` واقعی نه.
@@ -410,10 +455,15 @@ sysctl net.ipv4.tcp_congestion_control
 
 ### مسیر فایل‌ها
 
+همهٔ فایل‌های پنل زیر `/etc/CK.VPN` است (`panel/` = کد، `data/` = تنظیمات و اکانت‌ها). `/opt/sshplus-panel` و `/etc/SSHPlus` در جدول زیر symlink به آن‌ها هستند. نقشهٔ کامل: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
 | مسیر | کاربرد |
 |------|--------|
 | `/opt/sshplus-panel/` | پنل (`app.py` و `index.html`) |
 | `/etc/SSHPlus/panel.json` | ورود و پورت پنل |
+| `/etc/SSHPlus/users.db` | فهرست اکانت‌های SSH (`/root/users.db` symlink به آن است) |
+| `/etc/SSHPlus/awg.json` و `reality.json` و `snell.json` و `mtp.json` و `bundles.json` | اکانت‌ها و تنظیمات AmneziaWG، Reality، Snell، MTProto و لینک‌های CK Client |
+| `/etc/CK.VPN/telemt/` | کانفیگ MTProto (Telemt)؛ `/etc/telemt` symlink به آن است |
 | `/etc/SSHPlus/ports.json` و `badvpn.conf` | پورت‌های SSH / Dropbear / Dropbear تانل و تنظیمات UDPGW |
 | `/etc/SSHPlus/meta.json` | اطلاعات هر اکانت (رمز رمزنگاری‌شده، حجم، مصرف، توکن اشتراک) |
 | `/etc/SSHPlus/secret.key` | کلید مقادیر رمزنگاری‌شده (فقط root) |
