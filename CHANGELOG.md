@@ -1,5 +1,31 @@
 # Changelog
 
+## v2.0.0
+- Create-account tab: protocol checkboxes (SSH, Reality, AmneziaWG, Snell, MTProto). One click creates the account in every ticked protocol under the same name; failures are listed per protocol.
+- Snell: the key choice now defaults to "Automatic": a new key is made and linked to the account, so no key has to be created first (you can still pick a free key).
+- AmneziaWG tab: new 🔗 button per account gives a CK Client link (serves the account's .conf, so CK Client imports it as one AmneziaWG profile) next to the config download.
+- CK Client link tab: AmneziaWG accounts can be ticked too; each gets its own link (CK Client imports an AmneziaWG config as a single profile).
+- SSH connection type: new option "Normal + TLS + Game" (direct only): one account that works on the plain ports, the TLS ports and the game Dropbear port (new login shell `sshplus-shell-a`, listed in the plain, TLS and game instances' shells files).
+- Installer: the panel's files now live in /etc/CK.VPN (panel/ = code, data/ = settings, accounts, keys). /opt/sshplus-panel and /etc/SSHPlus stay as symlinks, and an older install is moved there automatically on re-run. Programs/login shells in /usr/local/bin and systemd units stay where they are.
+- Installer: no automatic kernel upgrade or reboot (removed again: an interrupted upgrade left dpkg half-configured on a test server and every panel install job failed with \"dpkg was interrupted\"). Upgrade the kernel by hand when AmneziaWG 3.1 needs it (steps are in the AmneziaWG tab). The installer now repairs a half-finished dpkg first (`dpkg --configure -a`) and lets apt wait up to 5 minutes for another apt process.
+- Installer self-check: before the panel is installed every program the VPN features use (iproute2, iptables, conntrack, unzip, tcpdump, wireguard-tools, python modules, ...) is looked up and whatever is missing is installed automatically; kernel needs (TUN, conntrack, WireGuard) are checked and warned about.
+- Cleanup: removed the unreferenced design mockups (`ck-client/mockups`), dead code (`snell_bin_for`, `SNELL_USED`, `AWG_RULE_PRIO`) and two unused test variables; added `docs/ARCHITECTURE.md` (structure and behaviour map).
+- Create-account form tidied: four numbered sections (protocols as pill toggles, account details, route and connection, quota and validity), consistent field widths.
+- Telemt config now lives in /etc/CK.VPN/telemt (/etc/telemt is a symlink) and users.db in /etc/CK.VPN/data (/root/users.db is a symlink); older installs are moved automatically (installer, and the panel itself on start). Backups made before this still restore.
+- Bulk account creation card uses the same three-section layout (naming, route and connection, quota and validity).
+- Second cleanup pass: removed one unused JS function and 10 unused translation entries; installer `cd` calls now fail loudly. Verified: pyflakes, shellcheck (only two harmless notes left), `bash -n` on every script, UI ids/handlers, `go vet` for ck-client, 205 unit tests.
+- AmneziaWG tab: new button "Install kernel 6.7+" (Ubuntu HWE kernel + headers, with `dpkg --configure -a` first). It never restarts the server: restart it yourself, then install AmneziaWG. Hidden once the running kernel is 6.7+; refused in containers and on non-Ubuntu systems.
+- Includes 1.9.29 (MTProto tab) and 1.9.30 (tab order, CK Client link tab).
+
+## v1.9.30
+- Panel tabs reordered: Create account, SSH, Reality, AmneziaWG, Snell, MTProto, TLS & domain, Tunnel, Stats, Settings, CK Client. Create/bulk-create moved to their own first tab.
+- New tab "CK Client link": pick SSH, Reality and Snell accounts and get one subscription link (`/s/<token>`) that CK Client imports in one go. AmneziaWG and MTProto cannot be bundled (the client takes AWG only as a single .conf).
+
+## v1.9.29 — Telegram MTProto proxy tab (Telemt)
+- New tab **✈️ MTProto**: install Telemt, enable it (free port + cover domain chosen automatically), create accounts with **volume, expiry date and simultaneous-IP limit** (new-user form: type *Telegram MTProto*, or the tab's edit dialog). Fake-TLS only; no SOCKS5 / web proxy.
+- One secret per account; Telemt enforces the limits, the panel changes them live through Telemt's local control API. Link button per account, new-secret and reset-traffic options.
+- Not run against a real Telemt here. No tunnel In / Out for it. Details: docs/MTPROTO.md.
+
 ## v1.9.28 — the tunnel (Out through server 2) for Snell, AmneziaWG and Reality
 - **Every account type now has both choices: In and Out** (like SSH). **In = server 2**: the exit server forwards the account's port through the tunnel (Snell: TCP+UDP, Reality: TCP, AmneziaWG: UDP), the client files/links then carry the exit server's address; a ⚠ appears if server 2 could not take the port over (something there already listens). Removing the tunnel puts these accounts back on server 1.
 - **Every account type now has the Out route**: when you create or edit a Snell, AmneziaWG or VLESS Reality account you choose **Out = server 1 (direct)** or **server 2 (through the tunnel)**; the same select as for SSH. The tables show an `Out↪S2` badge on tunnel accounts.

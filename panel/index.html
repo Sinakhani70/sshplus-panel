@@ -24,6 +24,15 @@ label{font-size:.8rem;color:var(--mu)}
 .ok{background:rgba(16,185,129,.15);color:var(--ok)}.er{background:rgba(239,68,68,.15);color:var(--er)}.wn{background:rgba(245,158,11,.15);color:var(--wn)}
 table{width:100%;border-collapse:collapse;font-size:.86rem}th,td{padding:.6rem;text-align:start;border-bottom:1px solid var(--bd)}
 .hid{display:none!important}.modal{position:fixed;inset:0;background:rgba(0,0,0,.82);display:flex;align-items:center;justify-content:center;padding:1rem;z-index:99}
+.fsec{border:1px solid var(--bd);border-radius:10px;padding:.7rem .8rem;margin-bottom:.7rem}
+.fsec-t{font-size:.84rem;font-weight:700;color:var(--tx);margin-bottom:.5rem}
+.fsec-s{font-weight:400;font-size:.74rem;color:var(--mu);margin-inline-start:.4rem}
+.pchips{display:flex;flex-wrap:wrap;gap:.4rem}
+.pchip{margin:0;cursor:pointer}
+.pchip input{position:absolute;opacity:0;pointer-events:none}
+.pchip span{display:inline-block;padding:.35rem .8rem;border:1px solid var(--bd);border-radius:999px;font-size:.82rem;color:var(--tx);background:transparent}
+.pchip input:checked+span{background:var(--pr);border-color:var(--pr);color:#fff}
+.pchip input:focus-visible+span{outline:2px solid var(--pr);outline-offset:2px}
 .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:.5rem}
 </style>
 </head>
@@ -80,6 +89,19 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <div style="display:flex;gap:.5rem"><button class="btn" style="flex:1" onclick="awgSave()">ذخیره</button><button class="btn btn-e" onclick="$('awEdit').classList.add('hid')">بستن</button></div>
 </div></div>
 
+<div id="mtEdit" class="modal hid"><div class="card" style="width:100%;max-width:420px">
+  <h3 id="mtETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت MTProto</h3>
+  <input type="hidden" id="mtEu">
+  <label>حجم (GB | 0=نامحدود)</label><input id="mtEq" type="number" step="0.5" min="0">
+  <label>تعداد IP همزمان (۰ = نامحدود)</label><input id="mtEl" type="number" min="0" max="50">
+  <label>تمدید: اعتبار از امروز (روز) — خالی/۰ = بدون تغییر</label><input id="mtEd" type="number" min="0" placeholder="0">
+  <div id="mtEexp" style="font-size:.76rem;color:var(--mu);margin:-.2rem 0 .5rem"></div>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.4rem"><input type="checkbox" id="mtEnever" style="width:auto;margin:0"> بدون انقضا</label>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.4rem;color:var(--wn)"><input type="checkbox" id="mtErst" style="width:auto;margin:0"> صفر کردن ترافیک مصرفی</label>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.8rem;color:var(--wn)"><input type="checkbox" id="mtEsec" style="width:auto;margin:0"> رمز (secret) جدید؛ لینک باید دوباره وارد شود</label>
+  <div style="display:flex;gap:.5rem"><button class="btn" style="flex:1" onclick="mtpSave()">ذخیره</button><button class="btn btn-e" onclick="$('mtEdit').classList.add('hid')">بستن</button></div>
+</div></div>
+
 <div id="rlEdit" class="modal hid"><div class="card" style="width:100%;max-width:420px">
   <h3 id="rlETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت Reality</h3>
   <input type="hidden" id="rlEu">
@@ -121,7 +143,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
     <div style="flex:1"><label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="eex" onchange="fillPorts()"><option value="A">سرور ۱ (این سرور)</option><option value="B">سرور ۲ (سرور تانل)</option></select></div>
   </div>
   <div id="eHint" style="font-size:.78rem;color:var(--mu);margin:-.2rem 0 .3rem;line-height:1.8"></div>
-  <label>نوع اتصال</label><select id="ecx" onchange="fillPorts()"><option value="both">معمولی + TLS</option><option value="normal">فقط معمولی</option><option value="tls">فقط TLS</option><option value="game">🎮 Game (پورت جدا)</option></select>
+  <label>نوع اتصال</label><select id="ecx" onchange="fillPorts()"><option value="both">معمولی + TLS</option><option value="normal">فقط معمولی</option><option value="tls">فقط TLS</option><option value="game">🎮 Game (پورت جدا)</option><option value="all">🎮 معمولی + TLS + Game</option></select>
   <div id="eCx" style="font-size:.76rem;color:var(--wn);margin:-.4rem 0 .5rem;line-height:1.8"></div>
   <div style="font-size:.72rem;color:var(--wn);margin:0 0 .6rem">با تغییر In/Out اتصال‌های فعال این کاربر قطع می‌شوند.</div>
   <label>پورت پیشنهادی (فقط برای نمایش/کپی)</label><select id="ept"></select>
@@ -144,26 +166,20 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
 </div>
 
 <div class="tab-bar">
-  <button id="bTabU" class="tab-btn act" onclick="swTab('u')">👥 کاربران</button>
-  <button id="bTabT" class="tab-btn" onclick="swTab('t')">🌐 تانل</button>
-  <button id="bTabL" class="tab-btn" onclick="swTab('l')">🔒 TLS و دامنه</button>
-  <button id="bTabH" class="tab-btn" onclick="swTab('h')">📈 آمار</button>
-  <button id="bTabN" class="tab-btn" onclick="swTab('n')">🐚 Snell</button>
-  <button id="bTabW" class="tab-btn" onclick="swTab('w')">🛡️ AmneziaWG</button>
+  <button id="bTabC" class="tab-btn act" onclick="swTab('c')">➕ ساخت اکانت</button>
+  <button id="bTabU" class="tab-btn" onclick="swTab('u')">👥 SSH</button>
   <button id="bTabR" class="tab-btn" onclick="swTab('r')">🔮 Reality</button>
+  <button id="bTabW" class="tab-btn" onclick="swTab('w')">🛡️ AmneziaWG</button>
+  <button id="bTabN" class="tab-btn" onclick="swTab('n')">🐚 Snell</button>
+  <button id="bTabM" class="tab-btn" onclick="swTab('m')">✈️ MTProto</button>
+  <button id="bTabL" class="tab-btn" onclick="swTab('l')">🔒 TLS و دامنه</button>
+  <button id="bTabT" class="tab-btn" onclick="swTab('t')">🌐 تانل</button>
+  <button id="bTabH" class="tab-btn" onclick="swTab('h')">📈 آمار</button>
   <button id="bTabS" class="tab-btn" onclick="swTab('s')">⚙️ تنظیمات سرور</button>
+  <button id="bTabK" class="tab-btn" onclick="swTab('k')">🔗 لینک CK Client</button>
 </div>
 
-<div id="secU">
-  <div class="card" style="border-color:var(--pr);font-size:.88rem"><strong>🔌 پورت‌های فعال: </strong><span id="pBan">--</span></div>
-  <div class="g4">
-    <div class="card"><label>آنلاین / کل کاربران</label><h2 id="stU">0 / 0</h2></div>
-    <div class="card"><label>Dropbear</label><div id="stDb" style="margin-top:.3rem">--</div></div>
-    <div class="card"><label>BadVPN</label><div id="stBv" style="margin-top:.3rem">--</div></div>
-    <div class="card"><label>تانل / Dropbear تانل</label><div id="stTn" style="margin-top:.3rem">--</div></div>
-    <div class="card"><label>BBR / منابع</label><div id="stBbr" style="margin-top:.2rem">--</div><div id="stRes" style="font-size:.78rem;color:var(--mu);margin-top:.2rem">--</div></div>
-  </div>
-
+<div id="secC">
   <div class="card">
     <h3 style="margin-bottom:.7rem">➕ ساخت کاربر جدید</h3>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;margin-bottom:.6rem">
@@ -172,18 +188,34 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
       <button class="btn btn-s btn-o" onclick="saveTpl()">💾 ذخیره فرم به‌عنوان قالب</button>
       <button class="btn btn-s btn-e" onclick="delTpl()">🗑️</button>
     </div>
-    <div class="row">
-      <div><label>نوع اکانت</label><select id="ntype" onchange="ntypeSw()"><option value="ssh">SSH</option><option value="snell">🐚 Snell</option><option value="awg">🛡️ AmneziaWG</option><option value="rl">🔮 VLESS Reality</option></select></div>
-      <div id="nkeyBox" class="hid"><label>کلید Snell (آزاد)</label><select id="nkey"></select></div>
-      <div><label>نام کاربری (انگلیسی)</label><input id="nu" placeholder="user1" autocapitalize="none"></div>
-      <div><label>رمز عبور</label><input id="npw" placeholder="123456" autocapitalize="none"></div>
-      <div><label><bdi dir="ltr">In</bdi> — به کدام سرور وصل شود</label><select id="nen" onchange="fillPorts()"><option value="A">سرور ۱ (این سرور)</option><option value="B">سرور ۲ (سرور تانل)</option></select></div>
-      <div><label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="nex" onchange="fillPorts()"><option value="A">سرور ۱ (این سرور)</option><option value="B">سرور ۲ (سرور تانل)</option></select></div>
-      <div><label>نوع اتصال</label><select id="ncx" onchange="fillPorts()"><option value="both">معمولی + TLS</option><option value="normal">فقط معمولی</option><option value="tls">فقط TLS</option><option value="game">🎮 Game (پورت جدا)</option></select></div>
-      <div><label>پورت پیشنهادی</label><select id="npt"></select></div>
-      <div><label>حجم (GB | 0=نامحدود)</label><input id="nq" type="number" step="0.5" value="0" min="0"></div>
-      <div><label>روز اعتبار</label><input id="nd" type="number" value="30" min="1"></div>
-      <div><label>تعداد IP همزمان</label><input id="nl" type="number" value="1" min="1"></div>
+    <div class="fsec">
+      <div class="fsec-t">۱ · پروتکل‌ها <span class="fsec-s">هر چندتا که می‌خواهی تیک بزن؛ با یک بار ساخت، همه با همین نام ساخته می‌شوند</span></div>
+      <div id="ntp" class="pchips"><label class="pchip"><input type="checkbox" data-p="ssh" checked onchange="ntypeSw()"><span>SSH</span></label><label class="pchip"><input type="checkbox" data-p="rl"  onchange="ntypeSw()"><span>🔮 VLESS Reality</span></label><label class="pchip"><input type="checkbox" data-p="awg"  onchange="ntypeSw()"><span>🛡️ AmneziaWG</span></label><label class="pchip"><input type="checkbox" data-p="snell"  onchange="ntypeSw()"><span>🐚 Snell</span></label><label class="pchip"><input type="checkbox" data-p="mtp"  onchange="ntypeSw()"><span>✈️ MTProto تلگرام</span></label></div>
+    </div>
+    <div class="fsec">
+      <div class="fsec-t">۲ · مشخصات اکانت</div>
+      <div class="row">
+        <div><label>نام کاربری (انگلیسی)</label><input id="nu" placeholder="user1" autocapitalize="none"></div>
+        <div><label>رمز عبور</label><input id="npw" placeholder="123456" autocapitalize="none"></div>
+        <div id="nkeyBox" class="hid"><label>کلید Snell</label><select id="nkey"></select></div>
+      </div>
+    </div>
+    <div class="fsec">
+      <div class="fsec-t">۳ · مسیر و اتصال</div>
+      <div class="row">
+        <div><label><bdi dir="ltr">In</bdi> — به کدام سرور وصل شود</label><select id="nen" onchange="fillPorts()"><option value="A">سرور ۱ (این سرور)</option><option value="B">سرور ۲ (سرور تانل)</option></select></div>
+        <div><label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="nex" onchange="fillPorts()"><option value="A">سرور ۱ (این سرور)</option><option value="B">سرور ۲ (سرور تانل)</option></select></div>
+        <div><label>نوع اتصال</label><select id="ncx" onchange="fillPorts()"><option value="both">معمولی + TLS</option><option value="normal">فقط معمولی</option><option value="tls">فقط TLS</option><option value="game">🎮 Game (پورت جدا)</option><option value="all">🎮 معمولی + TLS + Game</option></select></div>
+        <div><label>پورت پیشنهادی</label><select id="npt"></select></div>
+      </div>
+    </div>
+    <div class="fsec">
+      <div class="fsec-t">۴ · حجم و اعتبار</div>
+      <div class="row">
+        <div><label>حجم (GB | ۰ = نامحدود)</label><input id="nq" type="number" step="0.5" value="0" min="0"></div>
+        <div><label>روز اعتبار</label><input id="nd" type="number" value="30" min="1"></div>
+        <div><label>تعداد IP همزمان</label><input id="nl" type="number" value="1" min="1"></div>
+      </div>
     </div>
     <div id="nHint" style="font-size:.8rem;color:var(--mu);margin:.2rem 0 .3rem;line-height:1.8"></div>
     <div id="nCx" style="font-size:.78rem;color:var(--wn);margin:0 0 .7rem;line-height:1.8"></div>
@@ -192,20 +224,45 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
 
   <div class="card">
     <h3 style="margin-bottom:.7rem">📦 ساخت دسته‌ای اکانت</h3>
-    <div class="row">
-      <div><label>پیشوند نام</label><input id="bu_pf" placeholder="cust" autocapitalize="none"></div>
-      <div><label>تعداد (۱ تا ۲۰۰)</label><input id="bu_n" type="number" value="10" min="1" max="200"></div>
-      <div><label>شروع شماره</label><input id="bu_s" type="number" value="1" min="0"></div>
-      <div><label>روز اعتبار</label><input id="bu_d" type="number" value="30" min="1"></div>
-      <div><label>حجم (GB | 0=نامحدود)</label><input id="bu_q" type="number" value="0" min="0" step="0.5"></div>
-      <div><label>تعداد IP همزمان</label><input id="bu_l" type="number" value="1" min="1"></div>
-      <div><label><bdi dir="ltr">In</bdi> — به کدام سرور وصل شود</label><select id="bu_en"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select></div>
-      <div><label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="bu_ex"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select></div>
-      <div><label>نوع اتصال</label><select id="bu_cx"><option value="both">معمولی + TLS</option><option value="normal">فقط معمولی</option><option value="tls">فقط TLS</option><option value="game">🎮 Game (پورت جدا)</option></select></div>
-      <div><label>رمز (خالی = تصادفی برای هر اکانت)</label><input id="bu_pw" autocapitalize="none"></div>
+    <div class="fsec">
+      <div class="fsec-t">۱ · نام‌گذاری <span class="fsec-s">اکانت‌ها به شکل «پیشوند + شماره» ساخته می‌شوند، مثلاً cust1، cust2، …</span></div>
+      <div class="row">
+        <div><label>پیشوند نام</label><input id="bu_pf" placeholder="cust" autocapitalize="none"></div>
+        <div><label>تعداد (۱ تا ۲۰۰)</label><input id="bu_n" type="number" value="10" min="1" max="200"></div>
+        <div><label>شروع شماره</label><input id="bu_s" type="number" value="1" min="0"></div>
+        <div><label>رمز (خالی = تصادفی برای هر اکانت)</label><input id="bu_pw" autocapitalize="none"></div>
+      </div>
+    </div>
+    <div class="fsec">
+      <div class="fsec-t">۲ · مسیر و اتصال</div>
+      <div class="row">
+        <div><label><bdi dir="ltr">In</bdi> — به کدام سرور وصل شود</label><select id="bu_en"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select></div>
+        <div><label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="bu_ex"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select></div>
+        <div><label>نوع اتصال</label><select id="bu_cx"><option value="both">معمولی + TLS</option><option value="normal">فقط معمولی</option><option value="tls">فقط TLS</option><option value="game">🎮 Game (پورت جدا)</option><option value="all">🎮 معمولی + TLS + Game</option></select></div>
+      </div>
+    </div>
+    <div class="fsec">
+      <div class="fsec-t">۳ · حجم و اعتبار</div>
+      <div class="row">
+        <div><label>حجم (GB | ۰ = نامحدود)</label><input id="bu_q" type="number" value="0" min="0" step="0.5"></div>
+        <div><label>روز اعتبار</label><input id="bu_d" type="number" value="30" min="1"></div>
+        <div><label>تعداد IP همزمان</label><input id="bu_l" type="number" value="1" min="1"></div>
+      </div>
     </div>
     <button class="btn" onclick="doBulk()">ایجاد اکانت‌ها</button>
     <div id="bkRes" style="margin-top:.7rem"></div>
+  </div>
+
+</div>
+
+<div id="secU" class="hid">
+  <div class="card" style="border-color:var(--pr);font-size:.88rem"><strong>🔌 پورت‌های فعال: </strong><span id="pBan">--</span></div>
+  <div class="g4">
+    <div class="card"><label>آنلاین / کل کاربران</label><h2 id="stU">0 / 0</h2></div>
+    <div class="card"><label>Dropbear</label><div id="stDb" style="margin-top:.3rem">--</div></div>
+    <div class="card"><label>BadVPN</label><div id="stBv" style="margin-top:.3rem">--</div></div>
+    <div class="card"><label>تانل / Dropbear تانل</label><div id="stTn" style="margin-top:.3rem">--</div></div>
+    <div class="card"><label>BBR / منابع</label><div id="stBbr" style="margin-top:.2rem">--</div><div id="stRes" style="font-size:.78rem;color:var(--mu);margin-top:.2rem">--</div></div>
   </div>
 
   <div class="card" style="overflow-x:auto">
@@ -421,6 +478,7 @@ uname -r; modinfo amneziawg | head -3</pre>
     <div id="awgJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.5rem">
       <button class="btn btn-s" id="awgInst" onclick="awgInstall()">نصب AmneziaWG</button>
+      <button class="btn btn-s btn-o" id="awgKern" onclick="awgKernel()" title="فقط اوبونتو؛ سرور را ری‌استارت نمی‌کند">نصب کرنل ۶.۷+</button>
       <select id="awgProf" style="width:6rem"><option value="3.1">3.1</option><option value="2.0">2.0</option></select>
       <input id="awgPort" type="number" min="1024" max="65535" style="width:6.5rem" placeholder="UDP (auto)">
       <button class="btn btn-s" id="awgTog" onclick="awgToggle()">فعال‌سازی</button>
@@ -454,6 +512,40 @@ uname -r; modinfo amneziawg | head -3</pre>
     <div id="rlLinkBox" style="display:none;margin:.5rem 0"><div style="display:flex;gap:.4rem"><input id="rlLink" readonly style="flex:1;direction:ltr;text-align:left;font-size:.72rem" onclick="this.select()"><button class="btn btn-s" onclick="rlCopyAgain()">📋</button></div><div id="rlCopied" style="font-size:.74rem;color:var(--mu);margin-top:.2rem"></div></div>
     <div id="rlQrBox" style="display:none;margin:.5rem 0;text-align:center"><img id="rlQr" alt="QR" style="width:220px;max-width:100%;background:#fff;padding:6px;border-radius:8px"></div>
     <div id="rlPeers" style="margin:.6rem 0;overflow-x:auto"></div>
+  </div>
+</div>
+
+<div id="secM" class="hid">
+  <div class="card" id="mtCard">
+    <h3 style="margin-bottom:.6rem;color:var(--pr)">✈️ پروکسی MTProto تلگرام (Telemt)</h3>
+    <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">فقط MTProto با Fake-TLS (بدون SOCKS5 و بدون وب). هر اکانت یک secret جدا دارد و حجم، تاریخ انقضا و تعداد IP همزمان را خود Telemt اعمال می‌کند. «فعال‌سازی» پورت آزاد و دامنهٔ پوششی را خودکار انتخاب می‌کند. لینک اکانت را در تلگرام باز کن.</div>
+    <div id="mtStatus" style="font-size:.8rem;line-height:1.9;margin-bottom:.5rem"></div>
+    <div id="mtJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.5rem">
+      <button class="btn btn-s" id="mtInst" onclick="mtpInstall()">نصب Telemt</button>
+      <input id="mtPort" type="number" min="1" max="65535" style="width:6.5rem" placeholder="TCP (auto)">
+      <input id="mtDom" style="width:11rem" placeholder="Domain (auto)" autocapitalize="none">
+      <button class="btn btn-s" id="mtTog" onclick="mtpToggle()">فعال‌سازی خودکار</button>
+    </div>
+    <div id="mtLinkBox" style="display:none;margin:.5rem 0"><div style="display:flex;gap:.4rem"><input id="mtLink" readonly style="flex:1;direction:ltr;text-align:left;font-size:.72rem" onclick="this.select()"><button class="btn btn-s" onclick="mtpCopyAgain()">📋</button></div><div id="mtCopied" style="font-size:.74rem;color:var(--ok);margin-top:.2rem"></div></div>
+    <div id="mtUsers" style="margin:.6rem 0;overflow-x:auto"></div>
+  </div>
+</div>
+
+<div id="secK" class="hid">
+  <div class="card">
+    <h3 style="margin-bottom:.6rem;color:var(--pr)">🔗 لینک یکجا برای CK Client</h3>
+    <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">اکانت‌هایی را که می‌خواهی انتخاب کن و یک لینک بساز؛ آن را در CK Client وارد کن تا همهٔ آن اکانت‌ها یکجا اضافه شوند. SSH، Reality و Snell در یک لینک مشترک می‌آیند. CK Client کانفیگ AmneziaWG را فقط تک‌اکانتی می‌پذیرد، پس برای هر اکانت AmneziaWG که تیک بزنی یک لینک جدا هم ساخته می‌شود. MTProto در CK Client پشتیبانی نمی‌شود.</div>
+    <div id="ckPick" style="margin:.5rem 0"></div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;margin:.5rem 0">
+      <input id="ckName" style="width:12rem" placeholder="نام لینک (اختیاری)">
+      <button class="btn btn-s" onclick="ckAll(true)">انتخاب همه</button>
+      <button class="btn btn-s btn-o" onclick="ckAll(false)">هیچ‌کدام</button>
+      <button class="btn" onclick="ckMake()">ساخت لینک</button>
+    </div>
+    <div id="ckLinkBox" style="display:none;margin:.5rem 0"><div id="ckOut"></div><div id="ckCopied" style="font-size:.74rem;color:var(--ok);margin-top:.2rem"></div></div>
+    <h3 style="margin:.8rem 0 .4rem;font-size:.9rem">لینک‌های ساخته‌شده</h3>
+    <div id="ckList" style="font-size:.78rem"></div>
   </div>
 </div>
 

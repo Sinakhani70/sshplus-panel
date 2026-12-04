@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs, quote
 
-CFG="/etc/SSHPlus/panel.json"; DB="/root/users.db"; META="/etc/SSHPlus/meta.json"
+CFG="/etc/SSHPlus/panel.json"; DB="/etc/SSHPlus/users.db"; DB_OLD="/root/users.db"; META="/etc/SSHPlus/meta.json"
 PORTS="/etc/SSHPlus/ports.json"; BV="/etc/SSHPlus/badvpn.conf"
 BBRF="/etc/sysctl.d/99-sshplus-bbr.conf"; SHELL="/usr/local/bin/sshplus-shell"; SHELL_T=SHELL+"-t"
 HTML="/opt/sshplus-panel/index.html"; SSHCONF="/etc/ssh/sshd_config.d/00-sshplus.conf"
@@ -17,11 +17,13 @@ NAME_RE=re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,31}\Z")
 # instance lists only the shells it serves in its own /etc/shells (see the systemd units), so e.g. a TLS-only account is refused on the plain ports.
 SHELLS={("direct","both"):SHELL,("tunnel","both"):SHELL_T,("direct","normal"):SHELL+"-n",("tunnel","normal"):SHELL+"-tn",
         ("direct","tls"):SHELL+"-s",("tunnel","tls"):SHELL+"-ts",
-        ("direct","game"):SHELL+"-g"}                                      # game accounts: own Dropbear instance + port, direct only
+        ("direct","game"):SHELL+"-g",
+        ("direct","all"):SHELL+"-a"}              # "all" = normal + TLS + game port in one account (direct only)                                      # game accounts: own Dropbear instance + port, direct only
 SHELL_OF={v:k for k,v in SHELLS.items()}
 TLS_BACKENDS=6                                   # Dropbear processes per TLS instance (keep in line with scripts/start-dropbear.sh)
 def shell_for(tm,cx):
   if cx=="game": return SHELLS[("direct","game")]
+  if cx=="all": return SHELLS[("direct","all")]
   return SHELLS[("tunnel" if tm=="tunnel" else "direct",cx if cx in ("normal","tls") else "both")]
 def game_ports():
   return [p for p in (to_port(x) for x in rjson(PORTS,{}).get("gdb",[])) if p][:2]
@@ -43,6 +45,15 @@ def wjson(p,d):
   t=p+".t"
   with open(t,"w",encoding="utf-8") as f: json.dump(d,f,ensure_ascii=False)
   os.chmod(t,0o600); os.replace(t,p)
+
+def ck_link(old,new):
+  # an older install keeps its data at `old`: move it to `new` once (same disk) and leave a symlink behind so every old path keeps working
+  try:
+    if os.path.islink(old) or not os.path.lexists(old) or os.path.lexists(new): return
+    os.makedirs(os.path.dirname(new),exist_ok=True); shutil.move(old,new); os.symlink(new,old)
+  except Exception: pass
+
+ck_link(DB_OLD,DB)
 
 def to_port(x):
   try:
@@ -389,7 +400,7 @@ def game_sshd_apply(d):
 #               connections stay unmarked)
 #   AmneziaWG : `ip rule from <peer address> lookup 100`, plus the existing MASQUERADE on tun99
 # "In = server 2" (entering through the exit server) is NOT offered for these protocols.
-TUN_USER="sshplus-tun"; TUN_TABLE=100; TUN_MARK_DEC=100; AWG_RULE_PRIO=95
+TUN_USER="sshplus-tun"; TUN_TABLE=100; TUN_MARK_DEC=100
 def tm_norm(v): return "tunnel" if str(v)=="tunnel" else "direct"
 def tun_conf_ok(): return bool(tconf().get("TUN_HOST"))
 def tun_table_ok():
@@ -438,9 +449,6 @@ SNELLS={"run":False,"steps":[],"ok":None}; SNELLL=threading.Lock()
 SNELL_DL="https://dl.nssurge.com/snell/snell-server-%s-linux-%s.zip"          # %s = v5.0.1 style version, %s = amd64 | aarch64 (as used by the common install scripts; not verified against Surge's docs)
 SNELL_REL={"6":"v6.0.0","5":"v5.0.1","4":"v4.1.1","3":"v3.0.1","2":"v3.0.1","1":"v3.0.1"}                                       # only these two releases are known to me; any other version needs the exact release typed in (v1-v3: no official notes found, v6: a beta seen in third-party docs)
 SNELL_REL_RE=re.compile(r"^v[0-9]{1,2}(\.[0-9]{1,3}){1,2}[A-Za-z0-9.-]{0,12}\Z")
-def snell_bin_for(ver):
-  b="/usr/local/bin/snell-server-v%s"%("3" if ver in SNELL_OSS else ver)
-  return b if os.path.exists(b) else SNELL_BIN                                           # exact releases to download per major version (not verified: change here if Surge moved them)
 # Snell v1-v3: Surge never published a Linux server for them that the panel could rely on; the open source port "open-snell" (GPLv3, icpz) serves v1, v2 and v3
 # clients with the same ini file. It is downloaded at install time like the official server. Only the amd64 asset name is known.
 SNELL_OSS=("1","2","3"); SNELL_OSS_DL="https://github.com/icpz/open-snell/releases/download/%s/snell-server-linux-%s.zip"
@@ -608,7 +616,7 @@ def _snell_regen_impl():
 SNELL_DIR="/etc/SSHPlus/snell"; SNELL_UNIT="sshplus-snell@"
 SNELL_PORTS=range(21000,22000)
 USAGE_TICK=5                                          # seconds between two reads of the volume counters (Snell, AmneziaWG, Reality); the tabs redraw every 5 s as well
-SNELL_USED={}; SNELL_LASTC={}; SNELL_SEEN={}; SNELL_LIM={"kill_ok":None}
+SNELL_LASTC={}; SNELL_SEEN={}; SNELL_LIM={"kill_ok":None}
 SNELL_NAME_RE=re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,23}\Z")
 
 def snell_accts():
@@ -1249,6 +1257,43 @@ def awg_install_job():
     step("AmneziaWG is installed (%s)%s"%(cmd([awg_bin(),"--version"])[1][:40],"" if awg_kernel_ok31() else "; kernel older than 6.7: only the 2.0 profile is offered"),True)
   finally:
     with AWGL: AWGS["run"]=False; AWGS["ok"]=bool(AWGS["steps"]) and all(s["ok"] for s in AWGS["steps"])
+
+def awg_kernel_job():
+  # installs a 6.7+ kernel (Ubuntu HWE) for the 3.1 profile. It never reboots: the new kernel runs after the owner restarts the server
+  env=dict(ENV,DEBIAN_FRONTEND="noninteractive")
+  def step(label,ok,txt=""):
+    with AWGL: AWGS["steps"].append({"t":label,"ok":ok,"x":txt[-300:]})
+  def run(label,c,t=1800):
+    try: r=subprocess.run(c,capture_output=True,text=True,timeout=t,env=env); ok=r.returncode==0; out=r.stdout+r.stderr
+    except Exception as e: ok=False; out=str(e)
+    step(label,ok,out); return ok
+  try:
+    if not shutil.which("apt-get"): step("apt-get not found (Ubuntu/Debian only)",False); return
+    if cmd(["systemd-detect-virt","-c"])[0]==0: step("this is a container: its kernel belongs to the host and cannot be changed here",False); return
+    osr={}
+    try:
+      for l in open("/etc/os-release"):
+        k,_,v=l.strip().partition("="); osr[k]=v.strip('"')
+    except OSError: pass
+    if osr.get("ID")!="ubuntu" or not re.match(r"^\d\d\.\d\d\Z",osr.get("VERSION_ID","")): step("automatic kernel install is for Ubuntu only: install a 6.7+ kernel yourself (Debian: backports)",False); return
+    v=osr["VERSION_ID"]
+    for label,c in (("dpkg --configure -a (repair an interrupted install)",["dpkg","--configure","-a"]),
+                    ("apt-get update",["apt-get","update","-qq"]),
+                    ("install linux-generic-hwe-%s + headers"%v,["apt-get","install","-y","-qq","-o","Dpkg::Options::=--force-confdef","-o","Dpkg::Options::=--force-confold","linux-generic-hwe-"+v,"linux-headers-generic-hwe-"+v])):
+      if not run(label,c): return
+    new=(cmd(["bash","-c","ls /boot/vmlinuz-* | sed 's|.*/vmlinuz-||' | sort -V | tail -n1"])[1] or "").strip()
+    m=re.match(r"^(\d+)\.(\d+)",new)
+    if not m or (int(m.group(1)),int(m.group(2)))<(6,7): step("newest installed kernel is %s: still older than 6.7 (this Ubuntu release has no newer HWE kernel)"%(new or "unknown"),False); return
+    step("kernel %s installed. Restart the server yourself (the panel never restarts it), then install AmneziaWG here"%new,True)
+  finally:
+    with AWGL: AWGS["run"]=False; AWGS["ok"]=bool(AWGS["steps"]) and all(s["ok"] for s in AWGS["steps"])
+
+def awg_kernel_install():
+  with AWGL:
+    if AWGS["run"]: return 200,{"ok":1,"running":True}
+    AWGS.update(run=True,steps=[],ok=None)
+  threading.Thread(target=awg_kernel_job,daemon=True).start()
+  return 200,{"ok":1}
 
 def awg_install():
   with AWGL:
@@ -2095,9 +2140,9 @@ def user_save(d):
   if not edit and not pw: return 400,{"ok":0,"msg":"Password required"}
   if not edit and days<=0: days=30
   cur=pm.get(u,(0,SHELL))[1]; ctm,ccx=SHELL_OF.get(cur,("direct","both")); tmq=str(d.get("tm","")); cxq=str(d.get("cx",""))
-  tm=tmq if tmq in ("tunnel","direct") else ctm; cx=cxq if cxq in ("both","normal","tls","game") else ccx
-  if cx=="game" and tm=="tunnel": return 400,{"ok":0,"msg":"Game accounts are direct-only (they cannot leave through the exit server)"}
-  if cx=="game" and not game_ports() and not (edit and ccx=="game"): return 400,{"ok":0,"msg":"No game Dropbear port is set (Settings > ports)"}
+  tm=tmq if tmq in ("tunnel","direct") else ctm; cx=cxq if cxq in ("both","normal","tls","game","all") else ccx
+  if cx in ("game","all") and tm=="tunnel": return 400,{"ok":0,"msg":"Game accounts are direct-only (they cannot leave through the exit server)"}
+  if cx in ("game","all") and not game_ports() and not (edit and ccx==cx): return 400,{"ok":0,"msg":"No game Dropbear port is set (Settings > ports)"}
   shl=shell_for(tm,cx)                          # account type + connection type = login shell
   if tm=="tunnel" and ctm!="tunnel" and not tconf().get("TUN_HOST"):
     return 400,{"ok":0,"msg":"Tunnel is not set up yet (open the Tunnel tab first)"}
@@ -2836,6 +2881,191 @@ def tunnel_test():
   c=tconf(); c["EXIT_IP"]=ip; tconf_write(c)
   return 200,{"ok":1,"ip":ip}
 
+# ---------- Telegram MTProto proxy (Telemt): Fake-TLS, one port, one secret per account; volume / expiry / device limit are enforced by Telemt itself
+MTP_BIN="/usr/local/bin/telemt"; MTP_DIR="/etc/CK.VPN/telemt"; MTP_DIR_OLD="/etc/telemt"; MTP_CONF=MTP_DIR+"/telemt.toml"; MTPF="/etc/SSHPlus/mtp.json"; MTP_UNIT="sshplus-mtp"; MTP_HOME="/opt/telemt"
+MTP_SVC="/etc/systemd/system/sshplus-mtp.service"; MTP_API="http://127.0.0.1:9091"; MTP_PORTS=(443,8443,2096,2083,4443,9443)
+MTPS={"run":False,"steps":[],"ok":None}; MTPL=threading.Lock(); MTP_LOCK=threading.RLock()
+MTP_NAME_RE=re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,23}\Z")
+
+def mtp_cfg():
+  d=rjson(MTPF,{}); users=[]
+  for x in d.get("users",[]):
+    if not isinstance(x,dict) or not MTP_NAME_RE.match(str(x.get("name",""))): continue
+    try: users.append({"name":x["name"],"secret":str(x.get("secret","")),"q":max(0.0,float(x.get("q",0) or 0)),"exp":int(x.get("exp",0) or 0),"lim":min(max(int(x.get("lim",0) or 0),0),50)})
+    except (ValueError,TypeError): continue
+  return {"on":bool(d.get("on")),"port":to_port(d.get("port")),"domain":str(d.get("domain","")),"users":users}
+
+def mtp_save(c):
+  wjson(MTPF,{"on":c["on"],"port":c["port"],"domain":c["domain"],"users":c["users"]})
+
+def mtp_exp_str(days): return (datetime(1970,1,1)+timedelta(days=days)).strftime("%Y-%m-%dT00:00:00Z")
+
+def mtp_toml(c,host=""):
+  t=['[general]','use_middle_proxy = true','log_level = "normal"','','[general.modes]','classic = false','secure = false','tls = true','',
+     '[general.links]','show = "*"']
+  if host: t.append('public_host = "%s"'%host)
+  t+=['','[server]','port = %d'%c["port"],'','[server.api]','enabled = true','listen = "127.0.0.1:9091"','whitelist = ["127.0.0.1/32", "::1/128"]',
+      'minimal_runtime_enabled = false','minimal_runtime_cache_ttl_ms = 1000','','[[server.listeners]]','ip = "0.0.0.0"','',
+      '[censorship]','tls_domain = "%s"'%c["domain"],'mask = true','tls_emulation = true','tls_front_dir = "tlsfront"','','[access.users]']
+  for x in c["users"]: t.append('%s = "%s"'%(x["name"],dec(x["secret"])))
+  t+=['','[access.user_expirations]']+['%s = "%s"'%(x["name"],mtp_exp_str(x["exp"])) for x in c["users"] if x["exp"]]
+  t+=['','[access.user_data_quota]']+['%s = %d'%(x["name"],int(x["q"]*1073741824)) for x in c["users"] if x["q"]>0]
+  t+=['','[access.user_max_unique_ips]']+['%s = %d'%(x["name"],x["lim"]) for x in c["users"] if x["lim"]>0]
+  return "\n".join(t)+"\n"
+
+def mtp_write(c):
+  ck_link(MTP_DIR_OLD,MTP_DIR); os.makedirs(MTP_DIR,exist_ok=True); os.makedirs(MTP_HOME,exist_ok=True)
+  if not os.path.lexists(MTP_DIR_OLD):
+    try: os.symlink(MTP_DIR,MTP_DIR_OLD)
+    except OSError: pass
+  old=os.umask(0o077)
+  try: open(MTP_CONF,"w").write(mtp_toml(c,pub_ip()[0] or ""))
+  finally: os.umask(old)
+  cmd(["chown","-R","telemt:telemt",MTP_DIR,MTP_HOME])                              # the Telemt API edits this file itself, so the service user must own it
+
+def mtp_unit_text():
+  return ("[Unit]\nDescription=Telemt (Telegram MTProto proxy) for CK.VPN\nAfter=network-online.target\nWants=network-online.target\n[Service]\nType=simple\nUser=telemt\nGroup=telemt\n"
+          "WorkingDirectory=%s\nExecStart=%s %s\nRestart=on-failure\nRestartSec=3\nLimitNOFILE=65536\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n"
+          "CapabilityBoundingSet=CAP_NET_BIND_SERVICE\nNoNewPrivileges=true\n[Install]\nWantedBy=multi-user.target\n")%(MTP_HOME,MTP_BIN,MTP_CONF)
+
+def mtp_api(method,path,body=None):
+  # Telemt's control API (127.0.0.1 only); returns (http status, json or None)
+  import urllib.request,urllib.error
+  req=urllib.request.Request(MTP_API+path,method=method,data=(json.dumps(body).encode() if body is not None else None),headers={"Content-Type":"application/json"})
+  try:
+    with urllib.request.urlopen(req,timeout=5) as r: return r.status,json.loads(r.read().decode() or "null")
+  except urllib.error.HTTPError as e:
+    try: return e.code,json.loads(e.read().decode() or "null")
+    except Exception: return e.code,None
+  except Exception: return 0,None
+
+def mtp_live():
+  # {user: info} from Telemt (links, traffic, connected addresses); {} while the service is down
+  st,j=mtp_api("GET","/v1/users")
+  if st!=200 or not isinstance(j,dict): return {}
+  return {u["username"]:u for u in (j.get("data") or []) if isinstance(u,dict) and u.get("username")}
+
+def mtp_pick_port(want=0):
+  used=set(listen_ports())|snell_ports_used()|tls_taken()|{22,2053}|set(sshd_ports())|{to_port(x) for k in ("db","tdb","gdb") for x in rjson(PORTS,{}).get(k,[])}
+  rc=rl_cfg()
+  if rc["on"] and rc["port"]: used.add(rc["port"])
+  if want: return want if (want not in used or want==mtp_cfg()["port"]) else 0
+  return next((p for p in MTP_PORTS if p not in used),0)
+
+def mtp_state():
+  c=mtp_cfg(); now=int(time.time()); live=mtp_live()
+  with MTPL: job=json.loads(json.dumps(MTPS))
+  rows=[]
+  for x in c["users"]:
+    u=live.get(x["name"],{}); tls=((u.get("links") or {}).get("tls") or [])
+    used=int(u.get("total_octets",0) or 0)
+    rows.append({"u":x["name"],"q":x["q"],"lim":x["lim"],"ugb":fmt_traffic(used),"over":bool(x["q"]>0 and used>=x["q"]*1073741824) or bool(x["exp"] and int(now//86400)>=x["exp"]),
+                 "exp":(datetime(1970,1,1)+timedelta(days=x["exp"])).strftime("%Y-%m-%d") if x["exp"] else "Never","dl":max(0,x["exp"]-int(now//86400)) if x["exp"] else 0,
+                 "ips":list(u.get("active_unique_ips_list") or []),"conns":int(u.get("current_connections",0) or 0),"link":tls[0] if tls else ""})
+  return {"installed":os.path.exists(MTP_BIN),"ver":"","on":c["on"],"up":cmd(["systemctl","is-active",MTP_UNIT])[0]==0,"port":c["port"],"domain":c["domain"],
+          "job":job,"fw":fw_kind(),"users":rows}
+
+def mtp_install_job():
+  env=dict(ENV,DEBIAN_FRONTEND="noninteractive")
+  def step(label,ok,txt=""):
+    with MTPL: MTPS["steps"].append({"t":label,"ok":ok,"x":txt[-300:]})
+  def run(label,c,t=300):
+    try: r=subprocess.run(c,capture_output=True,text=True,timeout=t,env=env); ok=r.returncode==0; out=r.stdout+r.stderr
+    except Exception as e: ok=False; out=str(e)
+    step(label,ok,out); return ok
+  import tempfile
+  try:
+    arch={"x86_64":"x86_64","amd64":"x86_64","aarch64":"aarch64","arm64":"aarch64"}.get(cmd(["uname","-m"])[1].strip())
+    if not arch: step("unsupported CPU: "+cmd(["uname","-m"])[1],False); return
+    musl="musl" in (cmd(["ldd","--version"])[1]+cmd(["ldd","--version"])[2]).lower()
+    asset="telemt-%s-linux-%s.tar.gz"%(arch,"musl" if musl else "gnu")
+    tmp=tempfile.mkdtemp(prefix="telemt")
+    try:
+      z=tmp+"/t.tgz"
+      if not run("download "+asset+" (latest Telemt release)",["curl","-fsSL","--max-time","180","-o",z,"https://github.com/telemt/telemt/releases/latest/download/"+asset],200): return
+      step("checksum NOT verified: the Telemt project publishes no checksum file for this download",True)
+      if not run("unpack",["tar","-xzf",z,"-C",tmp]): return
+      src=next((os.path.join(r,"telemt") for r,_,fs in os.walk(tmp) if "telemt" in fs),"")
+      if not src: step("telemt is not inside the archive",False); return
+      os.chmod(src,0o755); shutil.copy(src,MTP_BIN+".new"); os.replace(MTP_BIN+".new",MTP_BIN)
+    finally: shutil.rmtree(tmp,ignore_errors=True)
+    if cmd(["id","-u","telemt"])[0]!=0: cmd(["useradd","-d",MTP_HOME,"-m","-r","-U","telemt"])
+    step("Telemt installed",True)
+  finally:
+    with MTPL: MTPS["run"]=False; MTPS["ok"]=bool(MTPS["steps"]) and all(s["ok"] for s in MTPS["steps"])
+
+def mtp_install():
+  with MTPL:
+    if MTPS["run"]: return 409,{"ok":0,"msg":"Install is already running"}
+    MTPS.update(run=True,steps=[],ok=None)
+  threading.Thread(target=mtp_install_job,daemon=True).start(); return 200,{"ok":1}
+
+def mtp_toggle(d):
+  with MTP_LOCK: return _mtp_toggle_impl(d)
+
+def _mtp_toggle_impl(d):
+  c=mtp_cfg()
+  if not d.get("on"):
+    cmd(["systemctl","disable","--now",MTP_UNIT],60)
+    if c["on"] and c["port"]: rl_fw(c["port"],False)
+    c["on"]=False; mtp_save(c); return 200,dict(mtp_state(),ok=1)
+  if not os.path.exists(MTP_BIN): return 400,{"ok":0,"msg":"Telemt is not installed (press Install first)"}
+  pt=mtp_pick_port(to_port(d.get("port"))) if to_port(d.get("port")) else (c["port"] if (c["on"] and c["port"]) else mtp_pick_port())
+  if not pt: return 400,{"ok":0,"msg":"No free TCP port (443 / 8443 / ...), or the chosen port is in use"}
+  dom=str(d.get("domain","")).strip().lower()
+  if dom and not RL_HOST_RE.match(dom): return 400,{"ok":0,"msg":"Invalid domain name"}
+  if not dom:
+    if c["domain"] and not d.get("rescan"): dom=c["domain"]
+    else:
+      _,dom=rl_scan()
+      if not dom: return 400,{"ok":0,"msg":"None of the candidate sites answered from this server; type a domain (a big site that works from here)"}
+  if c["on"] and pt!=c["port"]: rl_fw(c["port"],False)
+  c.update(port=pt,domain=dom,on=True); mtp_save(c); mtp_write(c); rl_fw(pt,True)
+  open(MTP_SVC,"w").write(mtp_unit_text()); cmd(["systemctl","daemon-reload"])
+  cmd(["systemctl","enable",MTP_UNIT]); rc,_,er=cmd(["systemctl","restart",MTP_UNIT],60)
+  if rc!=0: return 500,{"ok":0,"msg":"Could not start the service: "+(er or "see journalctl -u %s"%MTP_UNIT)[-200:]}
+  return 200,dict(mtp_state(),ok=1)
+
+def mtp_user_save(d):
+  with MTP_LOCK: return _mtp_user_save_impl(d)
+
+def _mtp_user_save_impl(d):
+  c=mtp_cfg(); n=str(d.get("u","")).strip(); edit=bool(d.get("edit")); x=next((y for y in c["users"] if y["name"]==n),None)
+  if not c["port"] or not c["domain"]: return 400,{"ok":0,"msg":"Enable the MTProto proxy once first (MTProto tab)"}
+  if edit and not x: return 404,{"ok":0,"msg":"Not found"}
+  if not edit:
+    if not MTP_NAME_RE.match(n): return 400,{"ok":0,"msg":"Name: letters, digits, _ and - (starts with a letter, max 24)"}
+    if x: return 400,{"ok":0,"msg":"An account with this name exists"}
+    x={"name":n,"secret":enc(secrets.token_hex(16)),"q":0.0,"exp":0,"lim":0}; c["users"].append(x)
+  elif d.get("newsecret"): x["secret"]=enc(secrets.token_hex(16))
+  try:
+    if str(d.get("q","")).strip()!="": x["q"]=min(max(float(d["q"]),0.0),100000.0)
+    if str(d.get("l","")).strip()!="": x["lim"]=min(max(int(float(d["l"])),0),50)
+    days=int(float(d.get("d") or 0))
+  except (ValueError,TypeError): return 400,{"ok":0,"msg":"Invalid number"}
+  if not edit and days<=0: days=30
+  if days>0: x["exp"]=int(time.time()//86400)+min(days,36500)
+  if edit and d.get("never"): x["exp"]=0
+  mtp_save(c); mtp_write(c)
+  if cmd(["systemctl","is-active",MTP_UNIT])[0]==0:                                  # live, without dropping the other accounts
+    body={"data_quota_bytes":int(x["q"]*1073741824) if x["q"]>0 else None,"expiration_rfc3339":mtp_exp_str(x["exp"]) if x["exp"] else None,
+          "max_unique_ips":x["lim"] if x["lim"]>0 else None,"secret":dec(x["secret"])}
+    if edit: st,_=mtp_api("PATCH","/v1/users/"+n,body)
+    else: st,_=mtp_api("POST","/v1/users",dict({k:v for k,v in body.items() if v is not None},username=n))
+    if st not in (200,201,202): cmd(["systemctl","restart",MTP_UNIT],60)            # fallback: the config file already holds the change
+    if d.get("rst"): mtp_api("POST","/v1/users/%s/reset-quota"%n,{})
+  return 200,{"ok":1,"u":n}
+
+def mtp_user_del(d):
+  with MTP_LOCK:
+    c=mtp_cfg(); n=str(d.get("u","")); x=next((y for y in c["users"] if y["name"]==n),None)
+    if not x: return 404,{"ok":0,"msg":"Not found"}
+    c["users"].remove(x); mtp_save(c); mtp_write(c)
+    if cmd(["systemctl","is-active",MTP_UNIT])[0]==0:
+      st,_=mtp_api("DELETE","/v1/users/"+n)
+      if st not in (200,202): cmd(["systemctl","restart",MTP_UNIT],60)
+    return 200,{"ok":1}
+
 def tun_accounts_to_direct():
   # Snell / AmneziaWG / Reality accounts that left through server 2 become direct accounts when the tunnel is removed
   n=0; k0=0
@@ -3139,13 +3369,19 @@ def tls_shell_files():
   try: base=[l.rstrip("\n") for l in open(ETC_SHELLS)]
   except Exception: base=["/bin/sh","/bin/bash"]
   mine=set(SHELLS.values()); clean=[l for l in base if l and l not in mine]
+  for sh in SHELLS.values():                                      # panel updated without re-running the installer: make sure every login shell exists
+    try:
+      if not os.path.exists(sh) and os.path.exists(SHELL): shutil.copy2(SHELL,sh)
+      if os.path.exists(sh) and sh not in base: open(ETC_SHELLS,"a").write(sh+"\n")
+    except Exception: pass
   allow={"direct":("direct","normal"),"tunnel":("tunnel","normal"),"tlsd":("direct","tls"),"tlst":("tunnel","tls")}
   for k,(tm,cx) in allow.items():
     fp=os.path.join(SHELLS_DIR,"shells."+k)
-    with open(fp,"w") as f: f.write("\n".join(clean+[SHELLS[(tm,"both")],SHELLS[(tm,cx)]])+"\n")
+    extra=[SHELLS[("direct","all")]] if tm=="direct" else []                  # an "all" account is served by the plain, TLS and game instances
+    with open(fp,"w") as f: f.write("\n".join(clean+[SHELLS[(tm,"both")],SHELLS[(tm,cx)]]+extra)+"\n")
     os.chmod(fp,0o644)
   fp=os.path.join(SHELLS_DIR,"shells.game")                      # game instance: game accounts only
-  with open(fp,"w") as f: f.write("\n".join(clean+[SHELLS[("direct","game")]])+"\n")
+  with open(fp,"w") as f: f.write("\n".join(clean+[SHELLS[("direct","game")],SHELLS[("direct","all")]])+"\n")
   os.chmod(fp,0o644)
 
 def stunnel_write(c):
@@ -3469,6 +3705,7 @@ def restore_backup(raw,pw):
   except Exception: return 400,{"ok":0,"msg":"Backup could not be read"}
   allowed=set(BK_FILES)
   for path,b in d.get("files",{}).items():
+    if path==DB_OLD: path=DB                               # backups made before v2.0 name the old place
     if path not in allowed: continue
     t=path+".r"; fd=os.open(t,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600); os.write(fd,base64.b64decode(b)); os.close(fd); os.replace(t,path)
   _FER[0]=None
@@ -3659,7 +3896,7 @@ def tpl_save(d):
   name=str(d.get("name","")).strip()[:40]
   if not name: return 400,{"ok":0,"msg":"Template name required"}
   t={"name":name,"d":max(1,int(float(d.get("d") or 30))),"q":max(0.0,float(d.get("q") or 0)),"l":max(1,int(float(d.get("l") or 1))),
-     "en":"B" if d.get("en")=="B" else "A","tm":"tunnel" if d.get("tm")=="tunnel" else "direct","cx":d.get("cx") if d.get("cx") in ("normal","tls","game") else "both"}
+     "en":"B" if d.get("en")=="B" else "A","tm":"tunnel" if d.get("tm")=="tunnel" else "direct","cx":d.get("cx") if d.get("cx") in ("normal","tls","game","all") else "both"}
   ls=[x for x in tpl_list() if x.get("name")!=name]+[t]; wjson(TPL,ls[:60]); return 200,{"ok":1}
 
 def tpl_del(d):
@@ -3681,6 +3918,61 @@ def user_bulk(d):
     else: errs.append({"u":name,"msg":r.get("msg","")})
   return 200,{"ok":1,"created":made,"errors":errs}
 
+# ---------- CK Client bundle link: one subscription URL that adds the chosen SSH / Reality / Snell accounts to CK Client
+BUNDLES_F="/etc/SSHPlus/bundles.json"; BUNDLE_LOCK=threading.Lock()
+BUNDLE_KINDS=("ssh","rl","snell","awg")      # awg: only alone (CK Client takes an AmneziaWG .conf as one profile, never mixed with other lines)
+def bundle_load(): return rjson(BUNDLES_F,{})
+def bundle_find(tok):
+  if not re.match(r"^[0-9a-f]{24}\Z",str(tok)): return None
+  return bundle_load().get(tok)
+
+def bundle_save(d):
+  name=re.sub(r"[^\w .-]","",str(d.get("name","")).strip())[:40] or "CK"
+  items=[]
+  for it in d.get("items") or []:
+    if isinstance(it,dict) and it.get("t") in BUNDLE_KINDS and isinstance(it.get("u"),str) and it["u"] and {"t":it["t"],"u":it["u"]} not in items: items.append({"t":it["t"],"u":it["u"]})
+  if not items: return 400,{"ok":0,"msg":"Pick at least one account"}
+  if any(i["t"]=="awg" for i in items) and len(items)!=1: return 400,{"ok":0,"msg":"An AmneziaWG link holds one account only"}
+  if len(items)>200: return 400,{"ok":0,"msg":"At most 200 accounts per link"}
+  with BUNDLE_LOCK:
+    b=bundle_load()
+    if items[0]["t"]=="awg":                                              # one stable link per AmneziaWG account
+      old=next((t for t,v in b.items() if v.get("items")==items),None)
+      if old: return 200,{"ok":1,"tok":old}
+    tok=secrets.token_hex(12)
+    b[tok]={"name":name,"items":items,"ts":int(time.time())}; wjson(BUNDLES_F,b)
+  return 200,{"ok":1,"tok":tok}
+
+def bundle_del(tok):
+  with BUNDLE_LOCK:
+    b=bundle_load()
+    if tok not in b: return 404,{"ok":0,"msg":"Not found"}
+    b.pop(tok); wjson(BUNDLES_F,b)
+  return 200,{"ok":1}
+
+def bundle_body(bd,hosthdr):
+  # plain text CK Client reads: ssh:// and vless:// links and Surge-style Snell lines, one per line (AmneziaWG and MTProto cannot be part of it)
+  host=re.sub(r":\d+$","",hosthdr or ""); out=[]
+  if len(bd["items"])==1 and bd["items"][0]["t"]=="awg":                 # the whole body is the .conf: CK Client then imports it as one AmneziaWG profile
+    r=awg_peer_file(bd["items"][0]["u"],"conf",host)
+    return r[0] if r else "\n"
+  for it in bd["items"]:
+    try:
+      if it["t"]=="ssh":
+        x=sub_data(it["u"],hosthdr)
+        if x: out.append(ssh_uri(x))
+      elif it["t"]=="rl":
+        r=rl_peer_file(it["u"],"link",host)
+        if r: out.append(r[0].strip())
+      elif it["t"]=="snell":
+        r=snell_acct_file(it["u"],"line",host)
+        if r: out.append(r[0].strip())
+    except Exception: continue
+  return "\n".join(out)+"\n"
+
+def bundle_list():
+  return [{"tok":t,"name":v["name"],"n":len(v["items"]),"ts":v.get("ts",0)} for t,v in sorted(bundle_load().items(),key=lambda kv:-kv[1].get("ts",0))]
+
 # ---- 6) subscription links and QR codes
 def sub_find(tok):
   if not re.match(r"^[0-9a-f]{24}\Z",str(tok)): return None
@@ -3694,6 +3986,7 @@ def sub_data(u,hosthdr):
   tc=tunnel_status(False); pc=rjson(PORTS,{}); out=x["tm"]=="tunnel"; inB=x.get("en")=="B" and tc["conf"]
   host=tc["host"] if inB else re.sub(r":\d+$","",hosthdr or "")
   dbl=list(pc.get("tdb" if out else "db",[])) if x.get("cx")!="game" else game_ports()
+  if x.get("cx")=="all": dbl=dbl+[g for g in game_ports() if g not in dbl]          # normal ports + the game port
   if inB:
     mp={r["a"]:r["b"] for r in tc["rev_map"]}; s2=pc.get("ssh2") or 0
     ssh=[mp[s2]] if s2 in mp else []; dbl=[mp[p] for p in dbl if p in mp]
@@ -3974,7 +4267,11 @@ class H(BaseHTTPRequestHandler):
       if p.startswith("/s/"):                                   # public subscription page (secret token in the URL)
         k="s:"+s.client_address[0]; now=time.time(); FAIL[k]=[t for t in FAIL.get(k,[]) if now-t<300]
         if len(FAIL[k])>=20: s.js({"err":2},429); return
-        qs=parse_qs(urlparse(s.path).query); u=sub_find(p[3:]); host=s.headers.get("Host","")
+        qs=parse_qs(urlparse(s.path).query); host=s.headers.get("Host","")
+        bd=bundle_find(p[3:])
+        if bd:                                                  # CK Client bundle: always plain text (a Snell-only body must not be base64)
+          s.raw(bundle_body(bd,host).encode(),"text/plain; charset=utf-8",200,{"Cache-Control":"no-store","Profile-Title":"CK.VPN-"+bd["name"],"Profile-Update-Interval":"12"}); return
+        u=sub_find(p[3:])
         fmt=qs.get("fmt",[""])[0] or ("html" if "text/html" in s.headers.get("Accept","") else "b64")     # apps do not ask for text/html
         if not u: FAIL[k].append(now); s.raw(b"not found","text/plain",404); return
         if fmt=="html":
@@ -3992,6 +4289,7 @@ class H(BaseHTTPRequestHandler):
         u=parse_qs(urlparse(s.path).query).get("u",[""])[0]; x=sub_data(u,s.headers.get("Host",""))
         if not x: s.js({"err":404},404); return
         s.js({"ssh":ssh_uris(x),"sshb":ssh_uris(x,True),"plain_sub":bool(rjson(CFG,{}).get("plain_sub")),"tlsinfo":tls_manual_text(x)}); return
+      if p=="/api/bundles": s.js({"list":bundle_list()}); return
       if p=="/api/allow": s.js({"list":rjson(CFG,{}).get("allow") or [],"me":s.client_address[0]}); return
       if p=="/api/game": s.js(game_state()); return
       if p=="/api/awg": s.js(awg_state()); return
@@ -4000,6 +4298,7 @@ class H(BaseHTTPRequestHandler):
         if r is None: s.js({"err":404},404)
         else: s.raw(r[0].encode(),"text/plain; charset=utf-8",200,{"Content-Disposition":'attachment; filename="%s"'%r[1],"Cache-Control":"no-store"})
         return
+      if p=="/api/mtp": s.js(mtp_state()); return
       if p=="/api/reality": s.js(rl_state()); return
       if p=="/api/reality/file":
         q=parse_qs(urlparse(s.path).query); r=rl_peer_file(q.get("u",[""])[0],q.get("fmt",["link"])[0],s.headers.get("Host","").split(":")[0])
@@ -4089,11 +4388,18 @@ class H(BaseHTTPRequestHandler):
       elif p=="/api/netmon/capture": c,r=udp_capture(d.get("secs",8)); s.js(r,c)
       elif p=="/api/game": c,r=game_apply(bool(d.get("on"))); s.js(r,c)
       elif p=="/api/awg/install": c,r=awg_install(); s.js(r,c)
+      elif p=="/api/awg/kernel": c,r=awg_kernel_install(); s.js(r,c)
       elif p=="/api/awg": c,r=awg_toggle(d); s.js(r,c)
       elif p=="/api/awg/peer": c,r=awg_peer_save(d); s.js(r,c)
       elif p=="/api/awg/peer/del": c,r=awg_peer_del(d); s.js(r,c)
       elif p=="/api/awg/regen": c,r=awg_params_regen(); s.js(r,c)
       elif p=="/api/awg/capture": c,r=awg_capture(str(d.get("u","")),d.get("secs",10)); s.js(r,c)
+      elif p=="/api/bundle": c,r=bundle_save(d); s.js(r,c)
+      elif p=="/api/bundle/del": c,r=bundle_del(str(d.get("tok",""))); s.js(r,c)
+      elif p=="/api/mtp/install": c,r=mtp_install(); s.js(r,c)
+      elif p=="/api/mtp": c,r=mtp_toggle(d); s.js(r,c)
+      elif p=="/api/mtp/user": c,r=mtp_user_save(d); s.js(r,c)
+      elif p=="/api/mtp/user/del": c,r=mtp_user_del(d); s.js(r,c)
       elif p=="/api/reality/install": c,r=rl_install(); s.js(r,c)
       elif p=="/api/reality": c,r=rl_toggle(d); s.js(r,c)
       elif p=="/api/reality/scan": c,r=rl_rescan(); s.js(r,c)
