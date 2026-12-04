@@ -3865,7 +3865,7 @@ def user_bulk(d):
 
 # ---------- CK Client bundle link: one subscription URL that adds the chosen SSH / Reality / Snell accounts to CK Client
 BUNDLES_F="/etc/SSHPlus/bundles.json"; BUNDLE_LOCK=threading.Lock()
-BUNDLE_KINDS=("ssh","rl","snell")
+BUNDLE_KINDS=("ssh","rl","snell","awg")      # awg: only alone (CK Client takes an AmneziaWG .conf as one profile, never mixed with other lines)
 def bundle_load(): return rjson(BUNDLES_F,{})
 def bundle_find(tok):
   if not re.match(r"^[0-9a-f]{24}\Z",str(tok)): return None
@@ -3877,9 +3877,14 @@ def bundle_save(d):
   for it in d.get("items") or []:
     if isinstance(it,dict) and it.get("t") in BUNDLE_KINDS and isinstance(it.get("u"),str) and it["u"] and {"t":it["t"],"u":it["u"]} not in items: items.append({"t":it["t"],"u":it["u"]})
   if not items: return 400,{"ok":0,"msg":"Pick at least one account"}
+  if any(i["t"]=="awg" for i in items) and len(items)!=1: return 400,{"ok":0,"msg":"An AmneziaWG link holds one account only"}
   if len(items)>200: return 400,{"ok":0,"msg":"At most 200 accounts per link"}
   with BUNDLE_LOCK:
-    b=bundle_load(); tok=secrets.token_hex(12)
+    b=bundle_load()
+    if items[0]["t"]=="awg":                                              # one stable link per AmneziaWG account
+      old=next((t for t,v in b.items() if v.get("items")==items),None)
+      if old: return 200,{"ok":1,"tok":old}
+    tok=secrets.token_hex(12)
     b[tok]={"name":name,"items":items,"ts":int(time.time())}; wjson(BUNDLES_F,b)
   return 200,{"ok":1,"tok":tok}
 
@@ -3893,6 +3898,9 @@ def bundle_del(tok):
 def bundle_body(bd,hosthdr):
   # plain text CK Client reads: ssh:// and vless:// links and Surge-style Snell lines, one per line (AmneziaWG and MTProto cannot be part of it)
   host=re.sub(r":\d+$","",hosthdr or ""); out=[]
+  if len(bd["items"])==1 and bd["items"][0]["t"]=="awg":                 # the whole body is the .conf: CK Client then imports it as one AmneziaWG profile
+    r=awg_peer_file(bd["items"][0]["u"],"conf",host)
+    return r[0] if r else "\n"
   for it in bd["items"]:
     try:
       if it["t"]=="ssh":

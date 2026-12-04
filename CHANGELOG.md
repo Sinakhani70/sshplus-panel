@@ -3,6 +3,7 @@
 ## v2.0.0
 - Create-account tab: protocol checkboxes (SSH, Reality, AmneziaWG, Snell, MTProto). One click creates the account in every ticked protocol under the same name; failures are listed per protocol.
 - Snell: the key choice now defaults to "Automatic": a new key is made and linked to the account, so no key has to be created first (you can still pick a free key).
+- AmneziaWG tab: new 🔗 button per account gives a CK Client link (serves the account's .conf, so CK Client imports it as one AmneziaWG profile) next to the config download.
 - Includes 1.9.29 (MTProto tab) and 1.9.30 (tab order, CK Client link tab).
 
 ## v1.9.30
