@@ -24,6 +24,24 @@ LOG=/var/log/sshplus/install.log
 step1() {
 echo ">>> SSH Plus Panel v$VERSION"
 echo ">>> [1/4] Base system, BBR, BadVPN"
+# Everything the panel owns lives in /etc/CK.VPN (panel code in panel/, settings, accounts and keys in data/). The old paths stay as symlinks,
+# so services, scripts and existing servers keep working; an older install is moved in place (same disk: an instant rename).
+CKHOME=/etc/CK.VPN
+mkdir -p "$CKHOME"; chmod 755 "$CKHOME"
+for pair in /opt/sshplus-panel:panel /etc/SSHPlus:data; do
+  old=${pair%%:*}; new=$CKHOME/${pair##*:}
+  if [ -L "$old" ]; then mkdir -p "$new"
+  elif [ -d "$old" ]; then
+    if [ -e "$new" ]; then cp -a "$old/." "$new/" && mv "$old" "$old.moved-$(date +%s)"; else mv "$old" "$new"; fi
+    ln -s "$new" "$old"
+  else mkdir -p "$new"; ln -s "$new" "$old"; fi
+done
+cat > "$CKHOME/README.txt" <<'RDM'
+CK.VPN panel
+  panel/   panel code (app.py, index.html, ui.js)          also reachable as /opt/sshplus-panel
+  data/    settings, accounts, keys, bundles, shells files  also reachable as /etc/SSHPlus
+Back up the panel from its Settings tab (encrypted) or copy data/ . Logs: /var/log/sshplus
+RDM
 mkdir -p /opt/sshplus-panel /etc/SSHPlus /etc/dropbear /var/log/sshplus
 echo "== install $(date)" >> $LOG
 

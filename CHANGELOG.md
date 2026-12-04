@@ -6,6 +6,7 @@
 - AmneziaWG tab: new 🔗 button per account gives a CK Client link (serves the account's .conf, so CK Client imports it as one AmneziaWG profile) next to the config download.
 - CK Client link tab: AmneziaWG accounts can be ticked too; each gets its own link (CK Client imports an AmneziaWG config as a single profile).
 - SSH connection type: new option "Normal + TLS + Game" (direct only): one account that works on the plain ports, the TLS ports and the game Dropbear port (new login shell `sshplus-shell-a`, listed in the plain, TLS and game instances' shells files).
+- Installer: the panel's files now live in /etc/CK.VPN (panel/ = code, data/ = settings, accounts, keys). /opt/sshplus-panel and /etc/SSHPlus stay as symlinks, and an older install is moved there automatically on re-run. Programs/login shells in /usr/local/bin and systemd units stay where they are.
 - Includes 1.9.29 (MTProto tab) and 1.9.30 (tab order, CK Client link tab).
 
 ## v1.9.30
