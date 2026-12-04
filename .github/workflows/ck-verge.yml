@@ -3,10 +3,9 @@ name: CK Client (Clash Verge based)
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     paths:
       - 'ck-verge/**'
-      - 'ck-client/cmd/ckssh/**'
-      - 'ck-client/ckcore/**'
       - '.github/workflows/ck-verge.yml'
 
 permissions:

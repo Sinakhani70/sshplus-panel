@@ -1,3 +1,4 @@
 __pycache__/
 *.pyc
 ck-client/dist/
+ck-client/rsrc_*.syso

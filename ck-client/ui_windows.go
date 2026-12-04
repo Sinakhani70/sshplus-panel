@@ -695,8 +695,8 @@ func (g *gui) refresh() {
 		g.pv.invalidate()
 	}
 	g.dash.tick(s)
-	if len(s.Logs) != g.logCount {
-		g.logCount = len(s.Logs)
+	if s.LogSeq != g.logCount {
+		g.logCount = s.LogSeq
 		g.logs.SetText(strings.Join(s.Logs, "\r\n"))
 		g.logs.SendMessage(win.EM_SCROLLCARET, 0, 0)
 		n := g.logs.TextLength()
