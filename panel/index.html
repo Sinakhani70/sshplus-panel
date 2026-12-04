@@ -224,17 +224,30 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
 
   <div class="card">
     <h3 style="margin-bottom:.7rem">📦 ساخت دسته‌ای اکانت</h3>
-    <div class="row">
-      <div><label>پیشوند نام</label><input id="bu_pf" placeholder="cust" autocapitalize="none"></div>
-      <div><label>تعداد (۱ تا ۲۰۰)</label><input id="bu_n" type="number" value="10" min="1" max="200"></div>
-      <div><label>شروع شماره</label><input id="bu_s" type="number" value="1" min="0"></div>
-      <div><label>روز اعتبار</label><input id="bu_d" type="number" value="30" min="1"></div>
-      <div><label>حجم (GB | 0=نامحدود)</label><input id="bu_q" type="number" value="0" min="0" step="0.5"></div>
-      <div><label>تعداد IP همزمان</label><input id="bu_l" type="number" value="1" min="1"></div>
-      <div><label><bdi dir="ltr">In</bdi> — به کدام سرور وصل شود</label><select id="bu_en"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select></div>
-      <div><label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="bu_ex"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select></div>
-      <div><label>نوع اتصال</label><select id="bu_cx"><option value="both">معمولی + TLS</option><option value="normal">فقط معمولی</option><option value="tls">فقط TLS</option><option value="game">🎮 Game (پورت جدا)</option><option value="all">🎮 معمولی + TLS + Game</option></select></div>
-      <div><label>رمز (خالی = تصادفی برای هر اکانت)</label><input id="bu_pw" autocapitalize="none"></div>
+    <div class="fsec">
+      <div class="fsec-t">۱ · نام‌گذاری <span class="fsec-s">اکانت‌ها به شکل «پیشوند + شماره» ساخته می‌شوند، مثلاً cust1، cust2، …</span></div>
+      <div class="row">
+        <div><label>پیشوند نام</label><input id="bu_pf" placeholder="cust" autocapitalize="none"></div>
+        <div><label>تعداد (۱ تا ۲۰۰)</label><input id="bu_n" type="number" value="10" min="1" max="200"></div>
+        <div><label>شروع شماره</label><input id="bu_s" type="number" value="1" min="0"></div>
+        <div><label>رمز (خالی = تصادفی برای هر اکانت)</label><input id="bu_pw" autocapitalize="none"></div>
+      </div>
+    </div>
+    <div class="fsec">
+      <div class="fsec-t">۲ · مسیر و اتصال</div>
+      <div class="row">
+        <div><label><bdi dir="ltr">In</bdi> — به کدام سرور وصل شود</label><select id="bu_en"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select></div>
+        <div><label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="bu_ex"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select></div>
+        <div><label>نوع اتصال</label><select id="bu_cx"><option value="both">معمولی + TLS</option><option value="normal">فقط معمولی</option><option value="tls">فقط TLS</option><option value="game">🎮 Game (پورت جدا)</option><option value="all">🎮 معمولی + TLS + Game</option></select></div>
+      </div>
+    </div>
+    <div class="fsec">
+      <div class="fsec-t">۳ · حجم و اعتبار</div>
+      <div class="row">
+        <div><label>حجم (GB | ۰ = نامحدود)</label><input id="bu_q" type="number" value="0" min="0" step="0.5"></div>
+        <div><label>روز اعتبار</label><input id="bu_d" type="number" value="30" min="1"></div>
+        <div><label>تعداد IP همزمان</label><input id="bu_l" type="number" value="1" min="1"></div>
+      </div>
     </div>
     <button class="btn" onclick="doBulk()">ایجاد اکانت‌ها</button>
     <div id="bkRes" style="margin-top:.7rem"></div>

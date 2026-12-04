@@ -12,6 +12,7 @@
 - Cleanup: removed the unreferenced design mockups (`ck-client/mockups`), dead code (`snell_bin_for`, `SNELL_USED`, `AWG_RULE_PRIO`) and two unused test variables; added `docs/ARCHITECTURE.md` (structure and behaviour map).
 - Create-account form tidied: four numbered sections (protocols as pill toggles, account details, route and connection, quota and validity), consistent field widths.
 - Telemt config now lives in /etc/CK.VPN/telemt (/etc/telemt is a symlink) and users.db in /etc/CK.VPN/data (/root/users.db is a symlink); older installs are moved automatically (installer, and the panel itself on start). Backups made before this still restore.
+- Bulk account creation card uses the same three-section layout (naming, route and connection, quota and validity).
 - Includes 1.9.29 (MTProto tab) and 1.9.30 (tab order, CK Client link tab).
 
 ## v1.9.30
