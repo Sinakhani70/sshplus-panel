@@ -21,6 +21,68 @@ LOG=/var/log/sshplus/install.log
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
 
 # ------------------------------------------------------------------------------
+# Step 0: full system update + a kernel new enough for AmneziaWG 3.1 (6.7 or newer). A new kernel only runs after a reboot, so when one was
+# installed the server reboots once and this installer continues by itself (systemd one-shot) with the panel install.
+#   CK_NO_UPGRADE=1  skips this step    CK_NO_REBOOT=1  installs but does not reboot (3.1 then waits for your own reboot)
+#   CK_INSTALL_URL   where the installer is fetched again after the reboot (default: the main branch)
+CK_RESUME_SH=/var/lib/ckvpn-resume.sh
+CK_RESUME_UNIT=/etc/systemd/system/ckvpn-resume.service
+verlt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n1)" = "$1" ]; }
+newest_kernel() { ls /boot/vmlinuz-* 2>/dev/null | sed 's|.*/vmlinuz-||' | sort -V | tail -n1; }
+step0() {
+  if [ -n "$CK_RESUME" ]; then                                   # second run, after the reboot: remove the one-shot and carry on
+    systemctl disable ckvpn-resume.service >/dev/null 2>&1 || true
+    rm -f "$CK_RESUME_UNIT" "$CK_RESUME_SH"; systemctl daemon-reload >/dev/null 2>&1 || true
+    echo ">>> Continuing after the reboot (kernel $(uname -r))"; return 0
+  fi
+  [ "$CK_NO_UPGRADE" = 1 ] && { echo ">>> [0/4] system update skipped (CK_NO_UPGRADE=1)"; return 0; }
+  echo ">>> [0/4] System update + kernel for AmneziaWG 3.1"
+  apt-get update -y >>$LOG 2>&1 || echo "WARN: apt-get update ناموفق بود (لاگ: $LOG)"
+  apt-get install -y curl >>$LOG 2>&1
+  apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade >>$LOG 2>&1 || echo "WARN: upgrade کامل نشد (لاگ: $LOG)"
+  if systemd-detect-virt -c >/dev/null 2>&1 || ! ls /boot/vmlinuz-* >/dev/null 2>&1; then
+    echo "NOTE: container / no own kernel: the kernel cannot be changed here (AmneziaWG 3.1 needs a host kernel 6.7+; otherwise the 2.0 profile is used)"; return 0
+  fi
+  local run new; run=$(uname -r); new=$(newest_kernel)
+  if verlt "${new%%-*}" "6.7"; then                              # still too old: Ubuntu's HWE kernel (22.04 -> 6.8); 24.04 already ships 6.8
+    . /etc/os-release 2>/dev/null
+    if [ "$ID" = ubuntu ]; then
+      echo ">>> installing the HWE kernel (needed for AmneziaWG 3.1)"
+      apt-get install -y "linux-generic-hwe-${VERSION_ID}" >>$LOG 2>&1 || echo "WARN: HWE kernel not available for Ubuntu $VERSION_ID"
+    else echo "NOTE: install a 6.7+ kernel yourself (e.g. Debian backports) for AmneziaWG 3.1"; fi
+    new=$(newest_kernel)
+  fi
+  if [ -n "$new" ] && [ "$new" != "$run" ] && verlt "$run" "$new"; then
+    echo ">>> kernel $new installed (running: $run): a reboot is needed"
+    if [ "$CK_NO_REBOOT" = 1 ]; then echo "NOTE: CK_NO_REBOOT=1: reboot yourself later; AmneziaWG 3.1 works after that"; return 0; fi
+    # the installer must be fetched again after the reboot; if that is impossible do not reboot at all
+    local src="${CK_INSTALL_URL:-https://raw.githubusercontent.com/Sinakhani70/sshplus-panel/main/install.sh}"
+    if [ -f "$0" ] && [ -r "$0" ]; then cp "$0" "$CK_RESUME_SH"; else curl -fsSL --max-time 60 -o "$CK_RESUME_SH" "$src"; fi
+    if [ ! -s "$CK_RESUME_SH" ] || ! bash -n "$CK_RESUME_SH" 2>/dev/null; then
+      echo "WARN: cannot save the installer for after the reboot: continuing without a reboot (reboot later for AmneziaWG 3.1)"; rm -f "$CK_RESUME_SH"; return 0
+    fi
+    cat > "$CK_RESUME_UNIT" <<UNIT
+[Unit]
+Description=CK.VPN installer (continues after the kernel reboot)
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+Environment=CK_RESUME=1
+ExecStart=/bin/bash $CK_RESUME_SH
+StandardOutput=append:$LOG
+StandardError=append:$LOG
+TimeoutStartSec=infinity
+[Install]
+WantedBy=multi-user.target
+UNIT
+    systemctl daemon-reload; systemctl enable ckvpn-resume.service >/dev/null 2>&1
+    echo ">>> Rebooting in 10 s. The panel installs by itself afterwards (progress: tail -f $LOG). Reconnect in a few minutes."
+    sleep 10; systemctl reboot; sleep 60; exit 0
+  fi
+}
+
+# ------------------------------------------------------------------------------
 step1() {
 echo ">>> SSH Plus Panel v$VERSION"
 echo ">>> [1/4] Base system, BBR, BadVPN"
@@ -7012,6 +7074,7 @@ echo "=========================================="
 mkdir -p /var/log/sshplus
 # SSHPLUS_LIB=1 only loads the functions (used for testing)
 if [ -z "$SSHPLUS_LIB" ]; then
+  step0
   step1
   step2
   step3
