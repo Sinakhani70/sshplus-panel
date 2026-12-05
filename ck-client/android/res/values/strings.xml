@@ -25,6 +25,10 @@
     <string name="on">ON</string>
     <string name="off">OFF</string>
     <string name="clip_empty">The clipboard is empty. Copy an account link or the Snell line in the CK.VPN panel first, or use File for a .yaml.</string>
+    <string name="btn_qr">QR</string>
+    <string name="scan_hint">Point the camera at the QR code of the account</string>
+    <string name="scan_denied">Camera permission is needed to scan a QR code</string>
+    <string name="scan_err">Camera error:</string>
     <string name="import_title">Import profile</string>
     <string name="import_paste">Paste a link</string>
     <string name="import_hint">ssh:// link, link list or subscription URL</string>

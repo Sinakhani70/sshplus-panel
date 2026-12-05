@@ -416,6 +416,7 @@ func (g *gui) build() error {
 	}
 	toolbar(pageProfiles, false, []btn{
 		{"Import", cPrim, cPrimDk, 84, g.importClipboard},
+		{"QR", cCard, cPrim, 56, g.scanQR},
 		{"File...", cCard, cPrim, 76, g.importFile},
 		{"New", cCard, cText, 64, func() { g.edit(nil) }},
 	})

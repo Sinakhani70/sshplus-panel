@@ -20,6 +20,14 @@ if [ ! -f "$ANDROID_JAR" ]; then
   curl -fL -o "$ANDROID_JAR" "https://repo.maven.apache.org/maven2/org/robolectric/android-all/$ALL_VER/android-all-$ALL_VER.jar"
 fi
 
+# QR scanning: ZXing core (Apache-2.0, pure Java), downloaded once like android-all
+ZXING_VER=3.5.3
+ZXING_JAR="${ZXING_JAR:-$HOME/.cache/ckclient/zxing-core-$ZXING_VER.jar}"
+if [ ! -f "$ZXING_JAR" ]; then
+  mkdir -p "$(dirname "$ZXING_JAR")"
+  curl -fL -o "$ZXING_JAR" "https://repo.maven.apache.org/maven2/com/google/zxing/core/$ZXING_VER/core-$ZXING_VER.jar"
+fi
+
 VERSION_CODE="${VERSION_CODE:-27}"; VERSION_NAME="${VERSION_NAME:-1.10.1}"
 B="$ROOT/build"; rm -rf "$B"; mkdir -p "$B/gen" "$B/classes" "$B/lib/arm64-v8a" "$B/lib/armeabi-v7a" "$B/lib/x86_64"
 
@@ -39,10 +47,10 @@ aapt package -f -M AndroidManifest.xml -S res -I "$ANDROID_JAR" -J "$B/gen" -F "
 
 echo "== java"
 find src "$B/gen" -name '*.java' > "$B/sources.txt"
-javac -nowarn --release 8 -classpath "$ANDROID_JAR" -d "$B/classes" @"$B/sources.txt"
+javac -nowarn --release 8 -classpath "$ANDROID_JAR:$ZXING_JAR" -d "$B/classes" @"$B/sources.txt"
 
 echo "== dex"
-dx --dex --min-sdk-version=21 --output="$B/classes.dex" "$B/classes"
+dx --dex --min-sdk-version=21 --output="$B/classes.dex" "$B/classes" "$ZXING_JAR"
 
 echo "== package"
 cp "$B/res.apk" "$B/unsigned.apk"

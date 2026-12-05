@@ -18,6 +18,7 @@ Portable use also works: just run `ck-client.exe`.
 1. VPN mode needs `wintun.dll`: the app downloads the official build (SHA-256 checked) on first connect; if that fails, get the amd64 DLL from <https://www.wintun.net> and put it next to `ck-client.exe`.
 2. Run `ck-client.exe` (Windows asks for Administrator – needed to create the adapter and routes).
 3. **Fastest:** in the CK.VPN panel copy an account's link (🔗 / *SSH link*, a list of links, or the *subscription link* `https://HOST:2053/s/<token>`), then press **Import** in CK Client – the profile (server, port, user, password, TLS/SNI) is created automatically. Importing the same account again just updates its password.
+   **QR code:** the **QR** button imports an account from a QR code. Android: the camera opens and reads it. Windows: show the code on screen (panel, chat, image viewer) and CK Client captures all monitors and looks for it, or pick a saved PNG/JPEG image. A QR code carries the same text as the link (`ssh://`, `vless://`, a Snell line). Windows has no live camera scan.
    Or add a profile by hand: server, SSH port, user/password, keep **UDPGW** on with `127.0.0.1:7300` (the panel default), press Connect.
 
 Closing the window while connected hides it to the tray (right-click the tray icon → Exit to quit); exiting restores routes/proxy settings.
@@ -66,7 +67,7 @@ Version 6 is **not** supported yet (a new protocol with modes and traffic profil
 
 ## License
 
-CK Client is licensed under the **GNU GPL v3** (see [LICENSE](LICENSE)). Snell v4/v5 uses the record layer of the [mihomo](https://github.com/MetaCubeX/mihomo) core (GPL-3.0), embedded as a library, so the combined work is GPL-3.0. The rest of the repository (the panel) is a separate project.
+CK Client is licensed under the **GNU GPL v3** (see [LICENSE](LICENSE)). Snell v4/v5 uses the record layer of the [mihomo](https://github.com/MetaCubeX/mihomo) core (GPL-3.0), embedded as a library, so the combined work is GPL-3.0. QR scanning uses [ZXing](https://github.com/zxing/zxing) (Android, Apache-2.0) and [gozxing](https://github.com/makiuchi-d/gozxing) (Windows, Apache-2.0). The rest of the repository (the panel) is a separate project.
 
 ## AmneziaWG (2.0 and 3.1)
 

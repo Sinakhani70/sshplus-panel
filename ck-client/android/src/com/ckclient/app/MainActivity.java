@@ -34,6 +34,7 @@ public class MainActivity extends Activity {
     private static final int Color_VIOLET = android.graphics.Color.parseColor("#8B5CF6");
     private static final int REQ_VPN = 1;
     private static final int REQ_FILE = 2;
+    private static final int REQ_QR = 3;
 
     private Store store;
     private final Handler ui = new Handler();
@@ -176,6 +177,9 @@ public class MainActivity extends Activity {
         btns.addView(smallButton(getString(R.string.btn_import), Ui.PRIMARY, Ui.ON_PRIMARY, new View.OnClickListener() {
             public void onClick(View v) { importFromClipboard(); }
         }), weight());
+        btns.addView(smallButton(getString(R.string.btn_qr), Ui.CARD, Ui.PRIMARY, new View.OnClickListener() {
+            public void onClick(View v) { scanQr(); }
+        }), weight());
         btns.addView(smallButton(getString(R.string.btn_file), Ui.CARD, Ui.PRIMARY, new View.OnClickListener() {
             public void onClick(View v) { pickFile(); }
         }), weight());
@@ -233,6 +237,7 @@ public class MainActivity extends Activity {
             public void deleteSelected() { MainActivity.this.deleteSelected(); }
             public void importClipboard() { importFromClipboard(); }
             public void importFile() { pickFile(); }
+            public void scanQr() { MainActivity.this.scanQr(); }
             public void newProfile() { editProfile(null); }
         });
         pages = new View[]{sv, dashboard.dashView(), profilesPage.view(), dashboard.unlockView()};
@@ -734,6 +739,13 @@ public class MainActivity extends Activity {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) importUri(data.getData());
             return;
         }
+        if (requestCode == REQ_QR) {
+            if (resultCode == RESULT_OK && data != null) {
+                String t = data.getStringExtra(ScanActivity.EXTRA_TEXT);
+                if (t != null && t.trim().length() > 0) runImport(t);
+            }
+            return;
+        }
         if (requestCode == REQ_VPN) {
             if (resultCode == RESULT_OK) startVpn(); else { pendingStart = null; toast(R.string.err_perm); }
         }
@@ -802,6 +814,11 @@ public class MainActivity extends Activity {
                 });
             }
         }, "read-file").start();
+    }
+
+    /** The camera reads the QR code of an account (ssh://, vless://, a Snell line...) and imports it like pasted text. */
+    private void scanQr() {
+        startActivityForResult(new Intent(this, ScanActivity.class), REQ_QR);
     }
 
     private void importFromClipboard() {
