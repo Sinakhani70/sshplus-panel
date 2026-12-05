@@ -25,6 +25,10 @@
     <string name="on">روشن</string>
     <string name="off">خاموش</string>
     <string name="clip_empty">کلیپ‌بورد خالی است. اول لینک اکانت را در پنل CK.VPN کپی کن.</string>
+    <string name="btn_qr">QR</string>
+    <string name="scan_hint">دوربین را روی QR کد اکانت بگیرید</string>
+    <string name="scan_denied">برای اسکن QR دسترسی دوربین لازم است</string>
+    <string name="scan_err">خطای دوربین:</string>
     <string name="import_title">ایمپورت پروفایل</string>
     <string name="import_paste">چسباندن لینک</string>
     <string name="import_hint">لینک ssh://، فهرست لینک یا لینک اشتراک</string>
