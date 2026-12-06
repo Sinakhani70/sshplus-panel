@@ -4547,6 +4547,11 @@ class H(BaseHTTPRequestHandler):
         if r is None: s.js({"err":404},404)
         else: s.raw(r[0].encode(),"text/plain; charset=utf-8",200,{"Content-Disposition":'attachment; filename="%s"'%r[1],"Cache-Control":"no-store"})
         return
+      if p=="/api/wgu/qr":
+        r=wgu_peer_file(parse_qs(urlparse(s.path).query).get("u",[""])[0],"conf",s.headers.get("Host","").split(":")[0])
+        if r is None or not HAVE_QR: s.js({"err":404},404)
+        else: s.raw(qr_svg(r[0]).encode(),"image/svg+xml",200,{"Cache-Control":"no-store"})
+        return
       if p=="/api/mtp": s.js(mtp_state()); return
       if p=="/api/reality": s.js(rl_state()); return
       if p=="/api/reality/file":

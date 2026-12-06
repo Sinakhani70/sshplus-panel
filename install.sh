@@ -5578,6 +5578,11 @@ class H(BaseHTTPRequestHandler):
         if r is None: s.js({"err":404},404)
         else: s.raw(r[0].encode(),"text/plain; charset=utf-8",200,{"Content-Disposition":'attachment; filename="%s"'%r[1],"Cache-Control":"no-store"})
         return
+      if p=="/api/wgu/qr":
+        r=wgu_peer_file(parse_qs(urlparse(s.path).query).get("u",[""])[0],"conf",s.headers.get("Host","").split(":")[0])
+        if r is None or not HAVE_QR: s.js({"err":404},404)
+        else: s.raw(qr_svg(r[0]).encode(),"image/svg+xml",200,{"Cache-Control":"no-store"})
+        return
       if p=="/api/mtp": s.js(mtp_state()); return
       if p=="/api/reality": s.js(rl_state()); return
       if p=="/api/reality/file":
@@ -6290,6 +6295,11 @@ uname -r; modinfo amneziawg | head -3</pre>
     </div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
       <select id="wguFmt" style="width:auto"><option value="conf">WireGuard (.conf)</option><option value="text">Plain details (.txt)</option><option value="json">JSON</option></select></div>
+    <div id="wguBox" style="display:none;margin:.5rem 0;text-align:center">
+      <div id="wguBoxT" style="font-size:.76rem;color:var(--mu);margin-bottom:.3rem"></div>
+      <img id="wguQr" alt="QR" style="width:220px;max-width:100%;background:#fff;padding:6px;border-radius:8px;display:none">
+      <div id="wguLinkRow" style="display:none;gap:.4rem;margin-top:.4rem"><input id="wguLink" readonly style="flex:1;direction:ltr;text-align:left;font-size:.72rem" onclick="this.select()"><button class="btn btn-s" onclick="copyText($('wguLink').value)">📋</button></div>
+    </div>
     <div id="wguPeers" style="margin:.6rem 0;overflow-x:auto"></div>
   </div>
 </div>
@@ -7026,7 +7036,7 @@ async function loadWgu(live){
   if(!live&&document.activeElement!==$("wguPort")) $("wguPort").value=d.port||"";
   window._wguPeers=d.peers||[];
   $("wguPeers").innerHTML=(d.peers||[]).length?`<table style="width:100%;font-size:.76rem;border-collapse:collapse"><tr style="color:var(--mu)"><td>${esc(L("نام","Name"))}</td><td>${esc(L("مصرف","Used"))}</td><td>${esc(L("انقضا","Expiry"))}</td><td>${esc(L("اتصال","Link"))}</td><td></td></tr>`
-    +d.peers.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}${a.en==="B"?` <span style="color:var(--pr)" title="${esc(a.inw?L("سرور ۲ این پورت را نتوانست بردارد؛ پورت را عوض کن","Server 2 could not take this port over; change the port"):L("ورود از سرور ۲","Enters through server 2"))}">In S2${a.inw?" ⚠":""}</span>`:""}${a.tm==="tunnel"?` <span style="color:var(--pr)" title="${esc(L("خروج از سرور ۲ (تانل)","Leaves through server 2 (tunnel)"))}">Out S2</span>`:""}<br><span style="color:var(--mu)">${esc(a.ip)}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.hs==null?esc(L("بدون هندشیک","no handshake")):esc(a.hs+" s")}${a.ep?"<br><span style='color:var(--mu)'>"+esc(a.ep)+"</span>":""}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="wguDl(this.dataset.u)">⬇</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="wguLink(this.dataset.u)" title="${esc(L("لینک برای CK Client","Link for CK Client"))}">🔗</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="wguEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="wguDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>":"";
+    +d.peers.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}${a.en==="B"?` <span style="color:var(--pr)" title="${esc(a.inw?L("سرور ۲ این پورت را نتوانست بردارد؛ پورت را عوض کن","Server 2 could not take this port over; change the port"):L("ورود از سرور ۲","Enters through server 2"))}">In S2${a.inw?" ⚠":""}</span>`:""}${a.tm==="tunnel"?` <span style="color:var(--pr)" title="${esc(L("خروج از سرور ۲ (تانل)","Leaves through server 2 (tunnel)"))}">Out S2</span>`:""}<br><span style="color:var(--mu)">${esc(a.ip)}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.hs==null?esc(L("بدون هندشیک","no handshake")):esc(a.hs+" s")}${a.ep?"<br><span style='color:var(--mu)'>"+esc(a.ep)+"</span>":""}</td><td style="white-space:nowrap"><button class="btn btn-s" data-u="${esc(a.u)}" onclick="wguQr(this.dataset.u)" title="${esc(L("QR کد برای برنامهٔ WireGuard","QR code for the WireGuard app"))}">▦</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="wguDl(this.dataset.u)">⬇</button> <button class="btn btn-s" data-u="${esc(a.u)}" onclick="wguLink(this.dataset.u)" title="${esc(L("لینک برای CK Client","Link for CK Client"))}">🔗</button> <button class="btn btn-s btn-o" data-u="${esc(a.u)}" onclick="wguEdit(this.dataset.u)">✎</button> <button class="btn btn-s btn-d" data-u="${esc(a.u)}" onclick="wguDel(this.dataset.u)">✕</button></td></tr>`).join("")+"</table>":"";
   if(j.run&&!wguPoll) wguPoll=setInterval(loadWgu,3000);
   if(!j.run&&wguPoll){clearInterval(wguPoll); wguPoll=null}
 }
@@ -7044,10 +7054,15 @@ async function wguDl(u){
   const nm=((r.headers.get("Content-Disposition")||"").match(/filename="([^"]+)"/)||[])[1]||("ck-wg-"+u+".conf");
   const bl=await r.blob(), a=document.createElement("a"); a.href=URL.createObjectURL(bl); a.download=nm; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000)
 }
+async function wguQr(u){
+  const r=await fetch("/api/wgu/qr?u="+encodeURIComponent(u),{headers:{"Authorization":"Bearer "+tok}});
+  if(!r.ok){alert(L("QR ساخته نشد (python3-qrcode نصب نیست؟).","QR unavailable (python3-qrcode missing?)."));return}
+  $("wguBoxT").innerText=L("QR کد کانفیگ: ","Config QR code: ")+u; $("wguQr").src=URL.createObjectURL(await r.blob()); $("wguQr").style.display="inline-block"; $("wguLinkRow").style.display="none"; $("wguBox").style.display="block"
+}
 async function wguLink(u){
   const r=await api("/api/bundle","POST",{name:"WG-"+u,items:[{t:"wgu",u}]}); if(!r.ok){alert(r.msg||"Error");return}
   const url=location.origin+"/s/"+r.tok; try{await navigator.clipboard.writeText(url)}catch(x){}
-  prompt(L("لینک CK Client برای این اکانت WireGuard (کپی شد). در CK Client وارد کن:","CK Client link for this WireGuard account (copied). Import it in CK Client:"),url)
+  $("wguBoxT").innerText=L("لینک CK Client (کپی شد): ","CK Client link (copied): ")+u; $("wguLink").value=url; $("wguQr").style.display="none"; $("wguLinkRow").style.display="flex"; $("wguBox").style.display="block"
 }
 function wguEdit(u){
   const a=(window._wguPeers||[]).find(x=>x.u===u); if(!a) return;

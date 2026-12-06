@@ -519,6 +519,11 @@ uname -r; modinfo amneziawg | head -3</pre>
     </div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
       <select id="wguFmt" style="width:auto"><option value="conf">WireGuard (.conf)</option><option value="text">Plain details (.txt)</option><option value="json">JSON</option></select></div>
+    <div id="wguBox" style="display:none;margin:.5rem 0;text-align:center">
+      <div id="wguBoxT" style="font-size:.76rem;color:var(--mu);margin-bottom:.3rem"></div>
+      <img id="wguQr" alt="QR" style="width:220px;max-width:100%;background:#fff;padding:6px;border-radius:8px;display:none">
+      <div id="wguLinkRow" style="display:none;gap:.4rem;margin-top:.4rem"><input id="wguLink" readonly style="flex:1;direction:ltr;text-align:left;font-size:.72rem" onclick="this.select()"><button class="btn btn-s" onclick="copyText($('wguLink').value)">📋</button></div>
+    </div>
     <div id="wguPeers" style="margin:.6rem 0;overflow-x:auto"></div>
   </div>
 </div>

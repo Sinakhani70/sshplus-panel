@@ -1,6 +1,7 @@
 # Changelog
 
 ## v2.1.0
+- WireGuard tab: ▦ shows a QR code of the account config (scan it in the WireGuard app); 🔗 shows the CK Client link in a box with a copy button.
 - New **WireGuard** tab and protocol (plain WireGuard for end users, next to AmneziaWG): one key and one address per account, volume / expiry / In-Out (server 2) like the other protocols, `.conf` / text / JSON downloads, CK Client link (one account per link, like AmneziaWG), a "WireGuard" checkbox in the create-account tab, backup and restore. Own interface `ckwg0`, subnet `10.78.0.0/24`, service `sshplus-wgu`; installed from the system package `wireguard-tools` (no PPA, no DKMS). It is separate from the WireGuard *tunnel* between the two servers. Plain WireGuard has no obfuscation and is reported to be easy for censorship systems to detect: AmneziaWG is the better choice for users inside Iran.
 - The tunnel's peer list is now written by one function for AmneziaWG and WireGuard accounts together (two writers would erase each other's lines). UDP ports are checked across AmneziaWG, WireGuard, the tunnel's WireGuard, Snell and UDPGW in both directions.
 
