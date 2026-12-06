@@ -48,6 +48,9 @@ One-command installer for an SSH tunnel server on Ubuntu: **OpenSSH + Dropbear +
 - UDPGW works on all four combinations; fail-closed when the tunnel is down; automatic reconnect.
 - Port conflict detection/repair on both servers and firewall (ufw / firewalld) updates on both.
 
+**Latency tuning (2.2)**
+- MTProto (Telemt) runs with direct connections instead of Telegram middle-proxies, Xray runs without traffic sniffing, the proxy services (Xray, Snell, stunnel, WireGuard, Hysteria) get a higher CPU priority than the panel, and sensible network sysctl defaults (`/etc/sysctl.d/98-sshplus.conf`: BBR + `fq`, larger buffers, no slow-start after idle) are installed. These remove overhead on the server side only; they were not benchmarked on a real server here, so compare ping before/after on your own server. They cannot improve the client-to-server path.
+
 **Security and operations**
 - HTTPS with automatic self-signed certificate (upload your own in Settings), forced change of the default password at first login, login rate limit (5 failures / 5 minutes).
 - Passwords shown in the panel are encrypted at rest.
@@ -63,7 +66,9 @@ Tabs, in order: **Create account · SSH · Reality · AmneziaWG · WireGuard · 
 - **VLESS Reality (Xray):** per-account UUID, quota, expiry and concurrent-IP limit; link, Clash/Mihomo and Xray formats.
 - **AmneziaWG 3.1 / 2.0:** obfuscated WireGuard, one key and address per account; `.conf`, JSON and text downloads. 3.1 needs Linux kernel 6.7+: the tab shows your kernel and has an **Install kernel 6.7+** button (Ubuntu HWE kernel; it never restarts the server: restart it yourself, then install AmneziaWG). The panel never updates or reboots the system on its own.
 - **WireGuard (plain):** one key and address per account (interface `ckwg0`, subnet 10.78.0.0/24), quota / expiry / In-Out like the others; `.conf`, JSON and text downloads and a CK Client link. Installs from the system package `wireguard-tools`. Plain WireGuard is not obfuscated and is reported to be easy for censorship systems to detect, so prefer AmneziaWG for users inside Iran.
-- **Hysteria 2 (QUIC / UDP):** one `user:password` per account, quota and expiry, In = server 2; `hy2://` link with a QR code, Clash/Mihomo and text downloads. The binary is downloaded from the official GitHub release when you press Install. Self-signed certificate, pinned in the link. No Out = server 2. Salamander obfuscation is on; CK Client reads the link.
+- **Hysteria 2 (QUIC / UDP):** one `user:password` per account, quota and expiry, In = server 2; `hy2://` link with a QR code, Clash/Mihomo and text downloads. The binary is downloaded from the official GitHub release when you press Install. Self-signed certificate, pinned in the link. No Out = server 2. Salamander obfuscation is on (password shown in the tab and put in the link); CK Client reads the link. The UDP port is random by default and can be changed while the service is on (it is applied immediately).
+- **Same buttons in every protocol tab:** ▦ QR, 📋 copy link, ⬇ download, ✎ edit, ✕ delete (and 🔍 where a test exists) look and behave the same for SSH, Reality, AmneziaWG, WireGuard, Hysteria 2, Snell and MTProto.
+- **🔍 Connection test (AmneziaWG, WireGuard, Hysteria 2):** listens for a few seconds on the UDP port and tells you whether any packet from the client arrives. *Nothing arrives* usually means a provider/cloud firewall or the ISP is dropping UDP to that port (open the port in the provider's firewall, try another port or network); *packets arrive but no connection* points at keys, obfuscation or the client app.
 - **Snell (Surge protocol):** one key = one port + PSK; the account is linked to a key. When you create a Snell account the key can be created **automatically**. Versions v1–v6 (v1–v3 are served by the open-source `open-snell`).
 - **MTProto (Telegram, Telemt):** Fake-TLS proxy with per-account quota, expiry and IP limit; `tg://` link.
 - **In / Out for Snell, AmneziaWG, WireGuard and Reality** too (enter through server 2 and/or leave through server 2), same as SSH accounts. Hysteria 2 supports In only.
@@ -228,6 +233,7 @@ Everything the panel owns lives in `/etc/CK.VPN` (`panel/` = code, `data/` = set
 | `Could not get lock /var/lib/dpkg/lock` | Another apt is running (often `unattended-upgrades` on a fresh VPS). Wait a few minutes, or check `ps aux \| grep -E 'apt\|dpkg'`. |
 | `curl: command not found` | `apt-get update && apt-get install -y curl` |
 | AmneziaWG 3.1 asks for a newer kernel | AmneziaWG tab > **Install kernel 6.7+** (Ubuntu), then restart the server yourself, then install AmneziaWG. |
+| WireGuard / AmneziaWG / Hysteria 2: ping works or the service is up but the app cannot connect | These are UDP protocols. Press 🔍 in the tab and connect from the phone: if no packet arrives, open the UDP port in the **provider's** firewall and try another port or another network (Wi-Fi / another operator). If packets arrive, check keys, obfuscation (Salamander password) and the client version. Plain WireGuard is often blocked inside Iran: use AmneziaWG. |
 | Panel does not open | `systemctl status sshplus-panel` and `journalctl -u sshplus-panel -n 50 --no-pager` |
 | Install log | `/var/log/sshplus/install.log` |
 
@@ -316,6 +322,9 @@ Use this software only on servers you own or administer, and in accordance with 
 - UDPGW روی هر چهار ترکیب کار می‌کند؛ با قطع تانل مسیر بسته می‌شود (fail-closed)؛ اتصال مجدد خودکار است.
 - تشخیص و رفع تداخل پورت روی هر دو سرور و به‌روزرسانی فایروال (ufw / firewalld) هر دو.
 
+**کاهش تأخیر (۲.۲)**
+- MTProto (Telemt) مستقیم وصل می‌شود نه از میدل‌پروکسی تلگرام، Xray بدون sniffing اجرا می‌شود، سرویس‌های پروکسی (Xray، Snell، stunnel، WireGuard، Hysteria) اولویت CPU بالاتر از پنل دارند و تنظیمات شبکهٔ مناسب (`/etc/sysctl.d/98-sshplus.conf`: BBR + `fq`، بافر بزرگ‌تر، بدون slow-start بعد از بیکاری) نصب می‌شود. این‌ها فقط سربار سمت سرور را کم می‌کنند؛ روی سرور واقعی بنچمارک نشده‌اند، پس پینگ قبل/بعد را روی سرور خودت مقایسه کن. مسیر کلاینت تا سرور را بهتر نمی‌کنند.
+
 **امنیت و عملیات**
 - HTTPS با گواهی self-signed خودکار (گواهی خودت را در تنظیمات می‌گذاری)، تغییر اجباری رمز پیش‌فرض در اولین ورود، محدودیت تلاش ورود (۵ تلاش ناموفق در ۵ دقیقه).
 - رمزهایی که پنل نشان می‌دهد در حالت ذخیره رمزنگاری می‌شوند.
@@ -331,7 +340,9 @@ Use this software only on servers you own or administer, and in accordance with 
 - **VLESS Reality (Xray):** برای هر اکانت UUID، حجم، انقضا و محدودیت IP همزمان؛ قالب لینک، Clash/Mihomo و Xray.
 - **AmneziaWG نسخهٔ ۳.۱ / ۲.۰:** وایرگارد مبهم‌شده، برای هر اکانت یک کلید و آدرس؛ دانلود `.conf`، JSON و متن. نسخهٔ ۳.۱ کرنل لینوکس ۶.۷ یا بالاتر می‌خواهد: تب کرنل را نشان می‌دهد و دکمهٔ **نصب کرنل ۶.۷+** دارد (کرنل HWE اوبونتو؛ سرور را ری‌استارت نمی‌کند: خودت ری‌استارت کن، بعد AmneziaWG را نصب کن). پنل هیچ‌وقت خودش سیستم را آپدیت یا ری‌استارت نمی‌کند.
 - **WireGuard (ساده):** برای هر اکانت یک کلید و آدرس (اینترفیس `ckwg0`، زیرشبکهٔ 10.78.0.0/24)، حجم، انقضا و In/Out مثل بقیه؛ دانلود `.conf`، JSON و متن، **QR کد** و لینک CK Client. از بستهٔ `wireguard-tools` سیستم نصب می‌شود. WireGuard ساده مبهم‌سازی ندارد و طبق گزارش‌های رایج (تأییدنشده) فیلترینگ آن را راحت تشخیص می‌دهد؛ برای کاربران داخل ایران AmneziaWG بهتر است.
-- **Hysteria 2 (QUIC / UDP):** برای هر اکانت یک `user:password`، حجم و انقضا، فقط In = سرور ۲؛ لینک `hy2://` با **QR کد و دکمهٔ کپی**، دانلود Clash/Mihomo و متن. فایل برنامه با دکمهٔ نصب از انتشار رسمی GitHub دانلود می‌شود. گواهی خودامضا و اثرانگشتش در لینک است. خروج از سرور ۲ (Out) پشتیبانی نمی‌شود. مبهم‌سازی Salamander روشن است و CK Client لینک را می‌خواند.
+- **Hysteria 2 (QUIC / UDP):** برای هر اکانت یک `user:password`، حجم و انقضا، فقط In = سرور ۲؛ لینک `hy2://` با **QR کد و دکمهٔ کپی**، دانلود Clash/Mihomo و متن. فایل برنامه با دکمهٔ نصب از انتشار رسمی GitHub دانلود می‌شود. گواهی خودامضا و اثرانگشتش در لینک است. خروج از سرور ۲ (Out) پشتیبانی نمی‌شود. مبهم‌سازی Salamander روشن است (رمزش در تب نمایش داده می‌شود و در لینک هست) و CK Client لینک را می‌خواند. پورت UDP به‌صورت پیش‌فرض تصادفی است و با روشن بودن سرویس هم قابل تغییر است (فوراً اعمال می‌شود).
+- **دکمه‌های یکسان در همهٔ تب‌های پروتکل:** ▦ QR، 📋 کپی لینک، ⬇ دانلود، ✎ ویرایش، ✕ حذف (و 🔍 جایی که تست دارد) برای SSH، Reality، AmneziaWG، WireGuard، Hysteria 2، Snell و MTProto یک شکل و یک رفتار دارند.
+- **🔍 تست اتصال (AmneziaWG، WireGuard، Hysteria 2):** چند ثانیه روی پورت UDP گوش می‌دهد و می‌گوید پکتی از کلاینت می‌رسد یا نه. *هیچ پکتی نمی‌رسد* معمولاً یعنی فایروال دیتاسنتر/پنل ارائه‌دهنده یا ISP پورت UDP را می‌بندد (پورت را در فایروال ارائه‌دهنده باز کن، پورت یا شبکهٔ دیگری امتحان کن)؛ *پکت می‌رسد ولی وصل نمی‌شود* یعنی مشکل کلید، مبهم‌سازی یا برنامهٔ کلاینت است.
 - **Snell (پروتکل Surge):** هر کلید = یک پورت + PSK؛ اکانت به یک کلید وصل می‌شود. موقع ساخت اکانت Snell کلید می‌تواند **خودکار** ساخته شود. نسخه‌های v1 تا v6 (v1 تا v3 با `open-snell` متن‌باز اجرا می‌شوند).
 - **MTProto (تلگرام، Telemt):** پروکسی Fake-TLS با حجم، انقضا و محدودیت IP برای هر اکانت؛ لینک `tg://`.
 - **In / Out برای Snell، AmneziaWG، WireGuard و Reality** هم هست (ورود از سرور ۲ و/یا خروج از سرور ۲)، مثل اکانت‌های SSH. Hysteria 2 فقط In دارد.
@@ -496,6 +507,7 @@ sysctl net.ipv4.tcp_congestion_control
 | `Could not get lock /var/lib/dpkg/lock` | apt دیگری در حال اجراست (معمولاً `unattended-upgrades` روی VPS تازه). چند دقیقه صبر کن یا با `ps aux \| grep -E 'apt\|dpkg'` ببین. |
 | `curl: command not found` | `apt-get update && apt-get install -y curl` |
 | AmneziaWG نسخهٔ ۳.۱ کرنل جدیدتر می‌خواهد | تب AmneziaWG > **نصب کرنل ۶.۷+** (اوبونتو)، بعد سرور را خودت ری‌استارت کن، بعد AmneziaWG را نصب کن. |
+| WireGuard / AmneziaWG / Hysteria 2: پینگ هست یا سرویس روشن است ولی برنامه وصل نمی‌شود | این‌ها پروتکل UDP هستند. در تب دکمهٔ 🔍 را بزن و از گوشی وصل شو: اگر هیچ پکتی نرسید، پورت UDP را در فایروال **ارائه‌دهنده** باز کن و پورت یا شبکهٔ دیگری (وای‌فای / اپراتور دیگر) امتحان کن. اگر پکت می‌رسد، کلیدها، مبهم‌سازی (رمز Salamander) و نسخهٔ کلاینت را بررسی کن. WireGuard ساده در ایران اغلب بلاک است: AmneziaWG را استفاده کن. |
 | پنل باز نمی‌شود | `systemctl status sshplus-panel` و `journalctl -u sshplus-panel -n 50 --no-pager` |
 | لاگ نصب | `/var/log/sshplus/install.log` |
 
