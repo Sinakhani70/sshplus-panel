@@ -26,6 +26,7 @@ final class ProfilesPage {
         void deleteSelected();
         void importClipboard();
         void importFile();
+        void scanQr();
         void newProfile();
     }
 
@@ -53,6 +54,9 @@ final class ProfilesPage {
         LinearLayout bar = new LinearLayout(a);
         bar.addView(pill(a.getString(R.string.btn_import), true, 0, new View.OnClickListener() {
             public void onClick(View v) { host.importClipboard(); }
+        }), weight());
+        bar.addView(pill(a.getString(R.string.btn_qr), false, Ui.PRIMARY, new View.OnClickListener() {
+            public void onClick(View v) { host.scanQr(); }
         }), weight());
         bar.addView(pill(a.getString(R.string.btn_file), false, Ui.PRIMARY, new View.OnClickListener() {
             public void onClick(View v) { host.importFile(); }

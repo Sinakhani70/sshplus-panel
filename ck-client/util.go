@@ -34,15 +34,24 @@ func pipe(a, b net.Conn) {
 type LogBuf struct {
 	mu    sync.Mutex
 	lines []string
+	seq   int // lines ever added; the UI compares it, because len() stops changing once the buffer is full
 }
 
 func (l *LogBuf) Add(s string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.seq++
 	l.lines = append(l.lines, time.Now().Format("15:04:05 ")+s)
 	if len(l.lines) > 300 {
 		l.lines = l.lines[len(l.lines)-300:]
 	}
+}
+
+// Seq counts every line ever added.
+func (l *LogBuf) Seq() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.seq
 }
 
 func (l *LogBuf) Snapshot() []string {

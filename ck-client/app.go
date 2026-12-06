@@ -168,12 +168,13 @@ type Snapshot struct {
 	PingMs             int64
 	Since              time.Time
 	Logs               []string
+	LogSeq             int
 }
 
 func (a *App) Snapshot() Snapshot {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s := Snapshot{PingMs: -1, State: a.state, Err: a.errMsg, Active: a.active, Since: a.started, Logs: a.logs.Snapshot()}
+	s := Snapshot{PingMs: -1, State: a.state, Err: a.errMsg, Active: a.active, Since: a.started, Logs: a.logs.Snapshot(), LogSeq: a.logs.Seq()}
 	if a.tunnel != nil {
 		s.Up, s.Down = a.tunnel.Counters()
 		s.Link, s.PingMs = a.tunnel.Connected(), a.tunnel.PingMs()

@@ -9,7 +9,7 @@ name: CK Client release
 on:
   workflow_dispatch:
   push:
-    branches: [main, 'claude/**']
+    branches: [main]
     paths:
       - 'ck-client/**'
       - '.github/workflows/ck-client-release.yml'
