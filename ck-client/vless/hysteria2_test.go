@@ -215,3 +215,45 @@ func TestHysteria2Pin(t *testing.T) {
 		t.Log(err)
 	}
 }
+
+type slowEcho struct{}
+
+func (slowEcho) HandleTCPConn(c net.Conn, _ *C.Metadata) {
+	buf := make([]byte, 1)
+	if _, err := io.ReadFull(c, buf); err == nil {
+		time.Sleep(120 * time.Millisecond) // the answer comes 120 ms after the request
+		c.Write(buf)
+	}
+	c.Close()
+}
+func (slowEcho) HandleUDPPacket(C.UDPPacket, *C.Metadata) {}
+func (slowEcho) NatTable() C.NatTable                     { return nil }
+
+// The ping must follow the server's real answer time (it showed 1 ms before: the stream is opened lazily).
+func TestHysteria2RoundTripIsReal(t *testing.T) {
+	cert, key := hy2SelfSigned(t, t.TempDir())
+	pc, _ := net.ListenPacket("udp", "127.0.0.1:0")
+	addr := pc.LocalAddr().String()
+	pc.Close()
+	_, port, _ := net.SplitHostPort(addr)
+	srv, err := hyl.New(LC.Hysteria2Server{Enable: true, Listen: addr, Users: map[string]string{"u": "pw"}, Certificate: cert, PrivateKey: key}, lcfg{}, slowEcho{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	l, _ := ParseHy2Link("hysteria2://pw@127.0.0.1:" + port + "/?insecure=1&sni=hy2.test")
+	c, err := NewHysteria2(l.Map, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	d, err := c.RoundTrip(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d < 110*time.Millisecond || d > 2*time.Second {
+		t.Fatalf("round trip %v, the server answered after 120 ms", d)
+	}
+}
