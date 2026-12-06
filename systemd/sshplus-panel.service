@@ -9,5 +9,6 @@ WorkingDirectory=/opt/sshplus-panel
 ExecStart=/usr/bin/python3 /opt/sshplus-panel/app.py
 Restart=always
 RestartSec=2
+Nice=10
 [Install]
 WantedBy=multi-user.target

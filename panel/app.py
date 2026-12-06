@@ -1558,8 +1558,7 @@ def rl_xray_config(c,today=None,tun_ok=True):
     "policy":{"levels":{"0":{"statsUserUplink":True,"statsUserDownlink":True}},"system":{"statsInboundUplink":True,"statsInboundDownlink":True}},
     "inbounds":[{"tag":"api","listen":"127.0.0.1","port":RL_API_PORT,"protocol":"dokodemo-door","settings":{"address":"127.0.0.1"}},
       {"tag":"reality-in","listen":"0.0.0.0","port":c["port"],"protocol":"vless","settings":{"clients":cl,"decryption":"none"},
-       "streamSettings":{"network":"tcp","security":"reality","realitySettings":{"show":False,"dest":c["sni"]+":443","xver":0,"serverNames":[c["sni"]],"privateKey":dec(c["priv"]),"shortIds":[c["sid"]]}},
-       "sniffing":{"enabled":True,"destOverride":["http","tls","quic"]}}],
+       "streamSettings":{"network":"tcp","security":"reality","realitySettings":{"show":False,"dest":c["sni"]+":443","xver":0,"serverNames":[c["sni"]],"privateKey":dec(c["priv"]),"shortIds":[c["sid"]]}}}],
     "outbounds":[{"protocol":"freedom","tag":"direct"},{"protocol":"blackhole","tag":"block"}]
       +([{"protocol":"freedom","tag":"tunnel","settings":{"domainStrategy":"UseIPv4"},"streamSettings":{"sockopt":{"mark":TUN_MARK_DEC}}}] if tun else []),
     "routing":{"rules":[{"type":"field","inboundTag":["api"],"outboundTag":"api"}]+([{"type":"field","user":tun,"outboundTag":"tunnel"}] if tun else [])}}
@@ -2614,10 +2613,16 @@ def wgu_dump():
 def wgu_peer_row(x,dump,now=None):
   r=awg_peer_row(x,dump,now); r["inw"]=in_skipped(x.get("en"),wgu_cfg()["port"]); return r
 
+_WGSUP={"t":0,"v":""}
+def wgu_support():
+  # wg_local_support() creates and deletes a test interface: once a minute at most, not on every refresh of the tab
+  if time.time()-_WGSUP["t"]>60: _WGSUP.update(t=time.time(),v=wg_local_support())
+  return _WGSUP["v"]
+
 def wgu_state():
   c=wgu_cfg(); dump=wgu_dump(); up=cmd(["ip","link","show",WGU_DEV])[0]==0 if wgu_bin() else False
   with WGUL: job=json.loads(json.dumps(WGUS))
-  return {"installed":bool(wgu_bin()),"support":wg_local_support() if wgu_bin() else "","kernel":cmd(["uname","-r"])[1],"on":c["on"],"up":up,"port":c["port"],
+  return {"installed":bool(wgu_bin()),"support":wgu_support() if wgu_bin() else "","kernel":cmd(["uname","-r"])[1],"on":c["on"],"up":up,"port":c["port"],
           "fw":fw_kind(),"job":job,"net":WGU_NET+"0/24","mtu":WGU_MTU,"peers":[wgu_peer_row(x,dump) for x in c["peers"]]}
 
 def wgu_install_job():
@@ -3337,8 +3342,10 @@ def mtp_save(c):
 
 def mtp_exp_str(days): return (datetime(1970,1,1)+timedelta(days=days)).strftime("%Y-%m-%dT00:00:00Z")
 
+MTP_MIDDLE=False                                      # True = through Telegram's middle-end relays (an extra hop = higher ping); False = straight to the data centres
+
 def mtp_toml(c,host=""):
-  t=['[general]','use_middle_proxy = true','log_level = "normal"','','[general.modes]','classic = false','secure = false','tls = true','',
+  t=['[general]','use_middle_proxy = %s'%('true' if MTP_MIDDLE else 'false'),'log_level = "normal"','','[general.modes]','classic = false','secure = false','tls = true','',
      '[general.links]','show = "*"']
   if host: t.append('public_host = "%s"'%host)
   t+=['','[server]','port = %d'%c["port"],'','[server.api]','enabled = true','listen = "127.0.0.1:9091"','whitelist = ["127.0.0.1/32", "::1/128"]',
@@ -3362,8 +3369,19 @@ def mtp_write(c):
 
 def mtp_unit_text():
   return ("[Unit]\nDescription=Telemt (Telegram MTProto proxy) for CK.VPN\nAfter=network-online.target\nWants=network-online.target\n[Service]\nType=simple\nUser=telemt\nGroup=telemt\n"
-          "WorkingDirectory=%s\nExecStart=%s %s\nRestart=on-failure\nRestartSec=3\nLimitNOFILE=65536\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n"
+          "WorkingDirectory=%s\nExecStart=%s %s\nRestart=on-failure\nRestartSec=3\nLimitNOFILE=65536\nNice=-5\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n"
           "CapabilityBoundingSet=CAP_NET_BIND_SERVICE\nNoNewPrivileges=true\n[Install]\nWantedBy=multi-user.target\n")%(MTP_HOME,MTP_BIN,MTP_CONF)
+
+def mtp_latency_migrate():
+  # an earlier version wrote use_middle_proxy = true and a unit without Nice: bring a running install to the current settings once (idempotent)
+  if not mtp_cfg()["on"] or not os.path.exists(MTP_CONF): return
+  try: t=open(MTP_CONF).read()
+  except OSError: return
+  want="use_middle_proxy = %s"%("true" if MTP_MIDDLE else "false"); cur=re.search(r"^use_middle_proxy = (true|false)$",t,re.M)
+  unit=open(MTP_SVC).read() if os.path.exists(MTP_SVC) else ""
+  if (cur and cur.group(0)!=want) or unit!=mtp_unit_text():
+    if cur and cur.group(0)!=want: open(MTP_CONF,"w").write(t.replace(cur.group(0),want,1))
+    open(MTP_SVC,"w").write(mtp_unit_text()); cmd(["systemctl","daemon-reload"]); cmd(["systemctl","restart",MTP_UNIT],60)
 
 def mtp_api(method,path,body=None):
   # Telemt's control API (127.0.0.1 only); returns (http status, json or None)
@@ -4941,6 +4959,7 @@ if __name__=="__main__":
   threading.Thread(target=awg_loop,daemon=True).start()
   threading.Thread(target=wgu_loop,daemon=True).start()
   threading.Thread(target=hy_loop,daemon=True).start()
+  threading.Thread(target=lambda: mtp_latency_migrate(),daemon=True).start()
   threading.Thread(target=rl_loop,daemon=True).start()
   threading.Thread(target=tg_poll,daemon=True).start()
   c=rjson(CFG,{})

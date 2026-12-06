@@ -1,5 +1,10 @@
 # Changelog
 
+## v2.2.1
+- Lower latency: Telemt (Telegram proxy) now connects straight to the Telegram data centres (`use_middle_proxy = false`; the middle-end relays are an extra hop), and a running install is migrated once at panel start. Xray no longer sniffs the first bytes of every new connection (routing is by user only). The proxies (Xray, Snell, stunnel, Hysteria 2, Telemt) run with `Nice=-5` like Dropbear and UDPGW, and the panel with `Nice=10`, so its background loops cannot delay packets on a one-core VPS. Sysctl defaults: `tcp_notsent_lowat=131072`, `tcp_fastopen=3`, UDP buffers `rmem_max`/`wmem_max` 16 MB (applied by the installer).
+- WireGuard tab: the kernel-support probe (creates and deletes a test interface) runs at most once a minute instead of on every refresh.
+- Not measured on a real server: these are the causes found by reading the code.
+
 ## v2.2.0
 - New **Hysteria 2** tab and protocol (QUIC over UDP): install from the official apernet/hysteria release (SHA-256 checked against its hashes.txt when readable), self-signed certificate whose SHA-256 pin is in the account link, one user:password per account, volume counted from Hysteria's own traffic API, expiry, In = server 2, `hy2://` link, Clash/Mihomo and text downloads, ▦ shows link + QR code with copy, a checkbox in the create-account tab, backup and restore. Service `sshplus-hy2`. Not supported: Out = server 2 (one process cannot route per user) and CK Client (it does not know the protocol). Not tested against a real client or server yet.
 - UDP port checks are one function now (AmneziaWG, WireGuard, Hysteria 2, Snell, UDPGW and other listeners); this also fixes re-enabling WireGuard on its own saved port after turning it off.
