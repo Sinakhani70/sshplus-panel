@@ -574,7 +574,7 @@ def snell_ports_used():
 
 def snell_port_taken(pt):
   pc=rjson(PORTS,{})
-  if pt==awg_cfg()["port"] and awg_cfg()["on"]: return True                    # the AmneziaWG UDP port (Snell v5 also listens on UDP)
+  if any(pt==x["port"] and x["on"] for x in (awg_cfg(),wgu_cfg())): return True   # the AmneziaWG / WireGuard UDP ports (Snell v5 also listens on UDP)
   return pt in {22,2053}|set(sshd_ports())|{to_port(x) for k in ("db","tdb","gdb") for x in pc.get(k,[])}|set(tls_taken())|snell_ports_used()
 
 def snell_toggle(d):
@@ -1166,15 +1166,7 @@ def awg_tun_ok(c):
 
 def awg_blocked(x,tun_ok): return x.get("tm")=="tunnel" and not tun_ok          # fail-closed: a tunnel account never leaves through this server's own address
 
-def awg_tun_sync(c):
-  # the tunnel script keeps one `ip rule from <peer> lookup 100` per tunnel peer
-  want="".join(x["ip"]+"\n" for x in c["peers"] if x.get("tm")=="tunnel")
-  try:
-    if (open(AWG_TUNLIST).read() if os.path.exists(AWG_TUNLIST) else "")==want: return
-  except OSError: pass
-  try: open(AWG_TUNLIST,"w").write(want)
-  except OSError: return
-  if os.path.exists(TNET): cmd([TNET,"sync"])
+def awg_tun_sync(c): tun_list_sync(c)
 
 def awg_server_conf(c,today=None,tun_ok=True):
   # for `awg setconf`; accounts that are over their volume / date are left out (no handshake is possible for them)
@@ -1310,8 +1302,9 @@ def awg_udp_listeners():
   return s
 
 def awg_port_taken(pt,own=0):
-  # UDP: Snell v5 listens on UDP next to its TCP port (QUIC mode), UDPGW uses 7300/7301 (loopback), and any other UDP listener
-  return pt in snell_ports_used() or pt in (7300,7301) or (pt in awg_udp_listeners() and pt!=own)
+  # UDP: Snell v5 listens on UDP next to its TCP port (QUIC mode), UDPGW uses 7300/7301 (loopback), the WireGuard tab's port, and any other UDP listener
+  wp=wgu_cfg()
+  return (bool(wp["port"]) and pt==wp["port"] and pt!=own) or pt in snell_ports_used() or pt in (7300,7301) or (pt in awg_udp_listeners() and pt!=own)
 
 def awg_random_port():
   import random
@@ -2538,6 +2531,250 @@ def tun_probe(force=False):
     except Exception: pass
   _TP["t"]=time.time(); _TP["v"]=v; return v
 
+# ---- WireGuard for end users (plain WireGuard, tab "WireGuard"): own interface / subnet / service, separate from the tunnel's WireGuard (wg_*) and from AmneziaWG (awg_*)
+WGUF="/etc/SSHPlus/wgu.json"; WGU_CONF="/etc/SSHPlus/wgu0.conf"; WGU_ENV="/etc/SSHPlus/wgu.env"; WGU_DEV="ckwg0"; WGU_NET="10.78.0."
+WGU_MTU=1280
+WGUS={"run":False,"steps":[],"ok":None}; WGUL=threading.Lock(); WGU_LOCK=threading.RLock(); WGU_LASTC={}
+WGU_FORMATS={"conf":("conf","WireGuard config"),"text":("txt","Plain details"),"json":("json","JSON")}
+
+def wgu_cfg():
+  d=rjson(WGUF,{}); peers=[]
+  for x in d.get("peers",[]):
+    if not isinstance(x,dict) or not AWG_NAME_RE.match(str(x.get("name",""))) or not AWG_B64_RE.match(str(x.get("pub",""))): continue
+    if not re.match(r"^10\.78\.0\.\d{1,3}\Z",str(x.get("ip",""))): continue
+    try: peers.append({"name":x["name"],"pub":x["pub"],"priv":str(x.get("priv","")),"ip":x["ip"],"q":max(0.0,float(x.get("q",0) or 0)),
+                       "exp":int(x.get("exp",0) or 0),"used":int(x.get("used",0) or 0),"tm":tm_norm(x.get("tm")),"en":en_norm(x.get("en"))})
+    except (ValueError,TypeError): continue
+  return {"port":to_port(d.get("port")),"on":bool(d.get("on")),"spub":str(d.get("spub","")),"spriv":str(d.get("spriv","")),"peers":peers}
+
+def wgu_save(c): wjson(WGUF,{"port":c["port"],"on":c["on"],"spub":c["spub"],"spriv":c["spriv"],"peers":c["peers"]})
+
+def wgu_bin(): return shutil.which("wg",path=ENV["PATH"]) or ""
+
+def wgu_keypair():
+  rc,pr,_=_run(["wg","genkey"])
+  if rc!=0 or not AWG_B64_RE.match(pr): return "","","wg genkey failed"
+  rc,pub,_=_run(["wg","pubkey"],inp=pr+"\n")
+  if rc!=0 or not AWG_B64_RE.match(pub): return "","","wg pubkey failed"
+  return pr,pub,""
+
+def wgu_ip_next(peers):
+  used={x.get("ip") for x in peers}
+  for i in range(2,254):
+    if WGU_NET+str(i) not in used: return WGU_NET+str(i)
+  return ""
+
+def wgu_tun_ok(c): return True if not any(x.get("tm")=="tunnel" for x in c["peers"]) else (tun_conf_ok() and tun_table_ok())
+
+def tun_list_sync(a=None):
+  # ONE writer for the tunnel's peer list (AmneziaWG + WireGuard accounts that leave through server 2); the tunnel script keeps one `ip rule from <peer> lookup 100` per line
+  want="".join(x["ip"]+"\n" for c in (a or awg_cfg(),wgu_cfg()) for x in c["peers"] if x.get("tm")=="tunnel")
+  try:
+    if (open(AWG_TUNLIST).read() if os.path.exists(AWG_TUNLIST) else "")==want: return
+  except OSError: pass
+  try: open(AWG_TUNLIST,"w").write(want)
+  except OSError: return
+  if os.path.exists(TNET): cmd([TNET,"sync"])
+
+def wgu_server_conf(c,today=None,tun_ok=True):
+  t="[Interface]\nPrivateKey = %s\nListenPort = %d\n"%(dec(c["spriv"]),c["port"])
+  for x in c["peers"]:
+    if not awg_over(x,today) and not awg_blocked(x,tun_ok): t+="\n[Peer]\n# %s\nPublicKey = %s\nAllowedIPs = %s/32\n"%(x["name"],x["pub"],x["ip"])
+  return t
+
+def wgu_client_conf(c,x,host):
+  return ("[Interface]\nPrivateKey = %s\nAddress = %s/32\nDNS = 1.1.1.1, 8.8.8.8\nMTU = %d\n"%(dec(x["priv"]),x["ip"],WGU_MTU)
+          +"\n[Peer]\nPublicKey = %s\nEndpoint = %s:%d\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 25\n"%(c["spub"],host,c["port"]))
+
+def wgu_write(c):
+  old=os.umask(0o077)
+  try:
+    open(WGU_CONF,"w").write(wgu_server_conf(c,tun_ok=wgu_tun_ok(c)))
+    open(WGU_ENV,"w").write("WGU_PORT=%d\nWGU_MTU=%d\nWGU_NET=%s\n"%(c["port"],WGU_MTU,WGU_NET+"0/24"))
+  finally: os.umask(old)
+
+def wgu_dump():
+  # pub -> {"ep","hs","rx","tx"}; None when the interface does not exist
+  if not wgu_bin(): return None
+  rc,o,_=cmd(["wg","show",WGU_DEV,"dump"],10)
+  if rc!=0: return None
+  rows={}
+  for i,l in enumerate(o.splitlines()):
+    f=l.split("\t")
+    if i==0 or len(f)<8: continue
+    ep=f[2].rpartition(":")[0].strip("[]") if f[2] not in ("(none)","") else ""
+    try: rows[f[0]]={"ep":ep,"hs":int(f[4]),"rx":int(f[5]),"tx":int(f[6])}
+    except ValueError: continue
+  return rows
+
+def wgu_peer_row(x,dump,now=None):
+  r=awg_peer_row(x,dump,now); r["inw"]=in_skipped(x.get("en"),wgu_cfg()["port"]); return r
+
+def wgu_state():
+  c=wgu_cfg(); dump=wgu_dump(); up=cmd(["ip","link","show",WGU_DEV])[0]==0 if wgu_bin() else False
+  with WGUL: job=json.loads(json.dumps(WGUS))
+  return {"installed":bool(wgu_bin()),"support":wg_local_support() if wgu_bin() else "","kernel":cmd(["uname","-r"])[1],"on":c["on"],"up":up,"port":c["port"],
+          "fw":fw_kind(),"job":job,"net":WGU_NET+"0/24","mtu":WGU_MTU,"peers":[wgu_peer_row(x,dump) for x in c["peers"]]}
+
+def wgu_install_job():
+  env=dict(ENV,DEBIAN_FRONTEND="noninteractive")
+  def step(label,ok,txt=""):
+    with WGUL: WGUS["steps"].append({"t":label,"ok":ok,"x":txt[-300:]})
+  try:
+    if not shutil.which("apt-get"): step("apt-get not found (Ubuntu/Debian only)",False); return
+    for label,c,t in (("apt-get update",["apt-get","update","-qq"],300),("install wireguard-tools",["apt-get","install","-y","-qq","wireguard-tools"],900)):
+      try: r=subprocess.run(c,capture_output=True,text=True,timeout=t,env=env); ok=r.returncode==0; out=r.stdout+r.stderr
+      except Exception as e: ok=False; out=str(e)
+      step(label,ok,out)
+      if not ok: return
+    cmd(["modprobe","wireguard"])
+    if not wgu_bin(): step("the wg command is still missing after the install",False); return
+    sup=wg_local_support()
+    step("WireGuard is installed (%s)"%({"kernel":"kernel module","go":"wireguard-go"}.get(sup,"")) if sup else "no WireGuard support on this server (no kernel module and no wireguard-go)",bool(sup))
+  finally:
+    with WGUL: WGUS["run"]=False; WGUS["ok"]=bool(WGUS["steps"]) and all(s["ok"] for s in WGUS["steps"])
+
+def wgu_install():
+  with WGUL:
+    if WGUS["run"]: return 200,{"ok":1,"running":True}
+    WGUS.update(run=True,steps=[],ok=None)
+  threading.Thread(target=wgu_install_job,daemon=True).start()
+  return 200,{"ok":1}
+
+def wgu_port_taken(pt,own=0):
+  # UDP: the AmneziaWG port, the tunnel's WireGuard port, Snell v5, UDPGW and any other UDP listener
+  ac=awg_cfg()
+  return (pt==ac["port"] and bool(ac["port"])) or pt in (51820,51821,to_port(tconf().get("WG_PORT",51820))) or awg_port_taken(pt,own)
+
+def wgu_random_port():
+  import random
+  for _ in range(200):
+    p=random.SystemRandom().randint(10000,59999)
+    if not wgu_port_taken(p) and not snell_port_taken(p): return p
+  return 0
+
+def wgu_toggle(d):
+  with WGU_LOCK: return _wgu_toggle_impl(d)
+
+def _wgu_toggle_impl(d):
+  c=wgu_cfg()
+  if not d.get("on"):
+    cmd(["systemctl","disable","--now","sshplus-wgu"],60)
+    if c["on"] and c["port"]: awg_fw(c["port"],False)
+    c["on"]=False; wgu_save(c); return 200,dict(wgu_state(),ok=1)
+  if not wgu_bin(): return 400,{"ok":0,"msg":"WireGuard is not installed (press Install first)"}
+  if not wg_local_support(): return 400,{"ok":0,"msg":"This server has no WireGuard support (kernel module or wireguard-go)"}
+  pt=to_port(d.get("port")) or c["port"] or wgu_random_port()
+  if not pt: return 400,{"ok":0,"msg":"No free UDP port found"}
+  if pt<1024 or wgu_port_taken(pt,c["port"] if c["on"] else 0): return 400,{"ok":0,"msg":"Port must be 1024 or higher and not used by another UDP listener, AmneziaWG, Snell or UDPGW"}
+  if c["on"] and pt!=c["port"]: awg_fw(c["port"],False)
+  c["port"]=pt
+  if not c["spriv"]:
+    pr,pub,er=wgu_keypair()
+    if er: return 500,{"ok":0,"msg":er}
+    c["spriv"]=enc(pr); c["spub"]=pub
+  c["on"]=True; wgu_save(c); wgu_write(c); awg_fw(pt,True)
+  cmd(["systemctl","enable","sshplus-wgu"]); cmd(["systemctl","restart","sshplus-wgu"],60); time.sleep(2)
+  if cmd(["systemctl","is-active","sshplus-wgu"])[0]!=0:
+    _,j,_=cmd(["journalctl","-u","sshplus-wgu","-n","6","--no-pager","-o","cat"])
+    return 500,dict(wgu_state(),ok=0,msg="WireGuard did not start: "+j[-250:])
+  return 200,dict(wgu_state(),ok=1)
+
+def wgu_peer_apply(c,x):
+  if not wgu_bin() or cmd(["ip","link","show",WGU_DEV])[0]!=0: return
+  if awg_over(x) or awg_blocked(x,wgu_tun_ok(c)): cmd(["wg","set",WGU_DEV,"peer",x["pub"],"remove"])
+  else: cmd(["wg","set",WGU_DEV,"peer",x["pub"],"allowed-ips",x["ip"]+"/32"])
+
+def wgu_peer_save(d):
+  with WGU_LOCK: return _wgu_peer_save_impl(d)
+
+def _wgu_peer_save_impl(d):
+  c=wgu_cfg(); n=str(d.get("u","")).strip(); edit=bool(d.get("edit")); x=next((y for y in c["peers"] if y["name"]==n),None)
+  if not wgu_bin(): return 400,{"ok":0,"msg":"WireGuard is not installed (WireGuard tab > Install)"}
+  if not c["spub"]: return 400,{"ok":0,"msg":"Enable WireGuard once first (WireGuard tab)"}
+  if edit and not x: return 404,{"ok":0,"msg":"Not found"}
+  if not edit:
+    if not AWG_NAME_RE.match(n): return 400,{"ok":0,"msg":"Name: letters, digits, _ and - (starts with a letter, max 24)"}
+    if x: return 400,{"ok":0,"msg":"An account with this name exists"}
+    ip=wgu_ip_next(c["peers"])
+    if not ip: return 400,{"ok":0,"msg":"No free address left"}
+    pr,pub,er=wgu_keypair()
+    if er: return 500,{"ok":0,"msg":er}
+    x={"name":n,"pub":pub,"priv":enc(pr),"ip":ip,"q":0.0,"exp":0,"used":0,"tm":"direct","en":"A"}; c["peers"].append(x)
+  elif d.get("newkey"):
+    pr,pub,er=wgu_keypair()
+    if er: return 500,{"ok":0,"msg":er}
+    if cmd(["ip","link","show",WGU_DEV])[0]==0: cmd(["wg","set",WGU_DEV,"peer",x["pub"],"remove"])
+    x["pub"]=pub; x["priv"]=enc(pr); WGU_LASTC.pop(n,None)
+  if "tm" in d:
+    if tm_norm(d["tm"])=="tunnel" and not tun_conf_ok(): return 400,{"ok":0,"msg":TUN_NEED_MSG}
+    x["tm"]=tm_norm(d["tm"])
+  old_en=x.get("en","A"); new_en,er=en_check(d,old_en)
+  if er: return er
+  x["en"]=new_en
+  try:
+    if str(d.get("q","")).strip()!="": x["q"]=min(max(float(d["q"]),0.0),100000.0)
+    days=int(float(d.get("d") or 0))
+  except (ValueError,TypeError): return 400,{"ok":0,"msg":"Invalid number"}
+  if not edit and days<=0: days=30
+  if days>0: x["exp"]=int(time.time()//86400)+min(days,36500)
+  if edit and d.get("never"): x["exp"]=0
+  if d.get("rst"): x["used"]=0; WGU_LASTC.pop(n,None)
+  wgu_save(c); wgu_write(c); tun_list_sync(); wgu_peer_apply(c,x)
+  if new_en!=old_en: rev_resync()
+  return 200,{"ok":1,"u":n}
+
+def wgu_peer_del(d):
+  with WGU_LOCK:
+    c=wgu_cfg(); x=next((y for y in c["peers"] if y["name"]==str(d.get("u",""))),None)
+    if not x: return 404,{"ok":0,"msg":"Not found"}
+    c["peers"].remove(x); wgu_save(c); wgu_write(c); tun_list_sync(); WGU_LASTC.pop(x["name"],None)
+    if wgu_bin() and cmd(["ip","link","show",WGU_DEV])[0]==0: cmd(["wg","set",WGU_DEV,"peer",x["pub"],"remove"])
+    return 200,{"ok":1}
+
+def wgu_peer_file(name,fmt,host):
+  c=wgu_cfg(); x=next((y for y in c["peers"] if y["name"]==name),None)
+  if not x or not c["spub"] or fmt not in WGU_FORMATS: return None
+  h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else (pub_ip()[0] or "SERVER_IP")
+  h,_pt=in_ep(x.get("en"),c["port"],h,True)
+  if fmt=="conf": t=wgu_client_conf(c,x,h)
+  elif fmt=="json":
+    t=json.dumps({"name":"CK-"+name,"server":h,"port":c["port"],"address":x["ip"]+"/32","mtu":WGU_MTU,"private_key":dec(x["priv"]),"server_public_key":c["spub"]},indent=2)+"\n"
+  else: t="CK.VPN WireGuard account %s\nServer : %s\nUDP port: %d\nAddress: %s/32\nMTU    : %d\nImport the .conf file in any WireGuard app\n"%(name,h,c["port"],x["ip"],WGU_MTU)
+  return t,"ck-wg-%s%s.%s"%(name,"" if fmt=="conf" else "-"+fmt,WGU_FORMATS[fmt][0])
+
+def wgu_loop_once():
+  c=wgu_cfg()
+  if not c["on"] or not c["peers"] or not wgu_bin(): return
+  dump=wgu_dump()
+  if dump is None: return
+  today=int(time.time()//86400); deltas={}; tok=wgu_tun_ok(c)
+  tun_list_sync()
+  for x in c["peers"]:
+    r=dump.get(x["pub"]); d=0
+    if r:
+      b=r["rx"]+r["tx"]; prv=WGU_LASTC.get(x["name"]); WGU_LASTC[x["name"]]=b
+      d=(b-prv if b>=prv else b) if prv is not None else 0
+      if d>0: deltas[x["name"]]=d
+    else: WGU_LASTC.pop(x["name"],None)
+    blk=awg_over(dict(x,used=x["used"]+d),today) or awg_blocked(x,tok)
+    if blk and r: cmd(["wg","set",WGU_DEV,"peer",x["pub"],"remove"])
+    elif not blk and not r: cmd(["wg","set",WGU_DEV,"peer",x["pub"],"allowed-ips",x["ip"]+"/32"])
+  with WGU_LOCK:
+    c=wgu_cfg()
+    if deltas:
+      for x in c["peers"]: x["used"]+=deltas.get(x["name"],0)
+      wgu_save(c)
+    try:
+      if open(WGU_CONF).read()!=wgu_server_conf(c,tun_ok=tok): wgu_write(c)
+    except OSError: pass
+
+def wgu_loop():
+  while True:
+    try: wgu_loop_once()
+    except Exception: pass
+    time.sleep(USAGE_TICK)
+
 WGPRIV="/etc/SSHPlus/wg_private"; WGPUB="/etc/SSHPlus/wg_public"
 def wg_local_support():
   # "kernel" (module in the kernel), "go" (userspace wireguard-go on /dev/net/tun) or "" (not possible here)
@@ -2747,8 +2984,8 @@ def rev_extra_tcp():
 def rev_udp_ports():
   # UDP: Snell's UDP relay (same port as its TCP) and the AmneziaWG port
   out=[a["port"] for a in snell_accts() if a.get("en")=="B"]
-  ac=awg_cfg()
-  if ac["port"] and any(x.get("en")=="B" for x in ac["peers"]): out.append(ac["port"])
+  for ac in (awg_cfg(),wgu_cfg()):
+    if ac["port"] and any(x.get("en")=="B" for x in ac["peers"]): out.append(ac["port"])
   return sorted({v for v in out if v and v!=22})
 
 def ports_autofix():
@@ -3081,6 +3318,12 @@ def tun_accounts_to_direct():
       if x.get("en")=="B": x["en"]="A"; k+=1
       if x.get("tm")=="tunnel": x["tm"]="direct"; k+=1
     if k: awg_save(c); awg_write(c); awg_tun_sync(c); n+=k
+  with WGU_LOCK:
+    c=wgu_cfg(); k=0
+    for x in c["peers"]:
+      if x.get("en")=="B": x["en"]="A"; k+=1
+      if x.get("tm")=="tunnel": x["tm"]="direct"; k+=1
+    if k: wgu_save(c); wgu_write(c); tun_list_sync(); n+=k
   with RL_LOCK:
     c=rl_cfg(); k=0
     for x in c["peers"]:
@@ -3679,7 +3922,7 @@ def cert_reload_check():
 
 # ---- 2) encrypted backup / restore
 BK_MAGIC=b"CKBK1"
-BK_FILES=[CFG,PORTS,BV,META,TCONF,TKEY,TKEY+".pub",TKH,SECRETK,DB,TGC,TPL,HIST,CERT,CKEY,TLSC,WGPRIV,WGPUB,SNELLF,AWGF,RLF]
+BK_FILES=[CFG,PORTS,BV,META,TCONF,TKEY,TKEY+".pub",TKH,SECRETK,DB,TGC,TPL,HIST,CERT,CKEY,TLSC,WGPRIV,WGPUB,SNELLF,AWGF,WGUF,RLF]
 
 def bk_key(pw,salt): return base64.urlsafe_b64encode(hashlib.pbkdf2_hmac("sha256",pw.encode(),salt,200000,32))
 
@@ -3920,7 +4163,7 @@ def user_bulk(d):
 
 # ---------- CK Client bundle link: one subscription URL that adds the chosen SSH / Reality / Snell accounts to CK Client
 BUNDLES_F="/etc/SSHPlus/bundles.json"; BUNDLE_LOCK=threading.Lock()
-BUNDLE_KINDS=("ssh","rl","snell","awg")      # awg: only alone (CK Client takes an AmneziaWG .conf as one profile, never mixed with other lines)
+BUNDLE_KINDS=("ssh","rl","snell","awg","wgu")      # awg: only alone (CK Client takes an AmneziaWG .conf as one profile, never mixed with other lines)
 def bundle_load(): return rjson(BUNDLES_F,{})
 def bundle_find(tok):
   if not re.match(r"^[0-9a-f]{24}\Z",str(tok)): return None
@@ -3932,11 +4175,11 @@ def bundle_save(d):
   for it in d.get("items") or []:
     if isinstance(it,dict) and it.get("t") in BUNDLE_KINDS and isinstance(it.get("u"),str) and it["u"] and {"t":it["t"],"u":it["u"]} not in items: items.append({"t":it["t"],"u":it["u"]})
   if not items: return 400,{"ok":0,"msg":"Pick at least one account"}
-  if any(i["t"]=="awg" for i in items) and len(items)!=1: return 400,{"ok":0,"msg":"An AmneziaWG link holds one account only"}
+  if any(i["t"] in ("awg","wgu") for i in items) and len(items)!=1: return 400,{"ok":0,"msg":"An AmneziaWG / WireGuard link holds one account only"}
   if len(items)>200: return 400,{"ok":0,"msg":"At most 200 accounts per link"}
   with BUNDLE_LOCK:
     b=bundle_load()
-    if items[0]["t"]=="awg":                                              # one stable link per AmneziaWG account
+    if items[0]["t"] in ("awg","wgu"):                                    # one stable link per AmneziaWG / WireGuard account
       old=next((t for t,v in b.items() if v.get("items")==items),None)
       if old: return 200,{"ok":1,"tok":old}
     tok=secrets.token_hex(12)
@@ -3953,8 +4196,8 @@ def bundle_del(tok):
 def bundle_body(bd,hosthdr):
   # plain text CK Client reads: ssh:// and vless:// links and Surge-style Snell lines, one per line (AmneziaWG and MTProto cannot be part of it)
   host=re.sub(r":\d+$","",hosthdr or ""); out=[]
-  if len(bd["items"])==1 and bd["items"][0]["t"]=="awg":                 # the whole body is the .conf: CK Client then imports it as one AmneziaWG profile
-    r=awg_peer_file(bd["items"][0]["u"],"conf",host)
+  if len(bd["items"])==1 and bd["items"][0]["t"] in ("awg","wgu"):       # the whole body is the .conf: CK Client then imports it as one AmneziaWG / WireGuard profile
+    r=(awg_peer_file if bd["items"][0]["t"]=="awg" else wgu_peer_file)(bd["items"][0]["u"],"conf",host)
     return r[0] if r else "\n"
   for it in bd["items"]:
     try:
@@ -4298,6 +4541,12 @@ class H(BaseHTTPRequestHandler):
         if r is None: s.js({"err":404},404)
         else: s.raw(r[0].encode(),"text/plain; charset=utf-8",200,{"Content-Disposition":'attachment; filename="%s"'%r[1],"Cache-Control":"no-store"})
         return
+      if p=="/api/wgu": s.js(wgu_state()); return
+      if p=="/api/wgu/file":
+        q=parse_qs(urlparse(s.path).query); r=wgu_peer_file(q.get("u",[""])[0],q.get("fmt",["conf"])[0],s.headers.get("Host","").split(":")[0])
+        if r is None: s.js({"err":404},404)
+        else: s.raw(r[0].encode(),"text/plain; charset=utf-8",200,{"Content-Disposition":'attachment; filename="%s"'%r[1],"Cache-Control":"no-store"})
+        return
       if p=="/api/mtp": s.js(mtp_state()); return
       if p=="/api/reality": s.js(rl_state()); return
       if p=="/api/reality/file":
@@ -4392,6 +4641,10 @@ class H(BaseHTTPRequestHandler):
       elif p=="/api/awg": c,r=awg_toggle(d); s.js(r,c)
       elif p=="/api/awg/peer": c,r=awg_peer_save(d); s.js(r,c)
       elif p=="/api/awg/peer/del": c,r=awg_peer_del(d); s.js(r,c)
+      elif p=="/api/wgu/install": c,r=wgu_install(); s.js(r,c)
+      elif p=="/api/wgu": c,r=wgu_toggle(d); s.js(r,c)
+      elif p=="/api/wgu/peer": c,r=wgu_peer_save(d); s.js(r,c)
+      elif p=="/api/wgu/peer/del": c,r=wgu_peer_del(d); s.js(r,c)
       elif p=="/api/awg/regen": c,r=awg_params_regen(); s.js(r,c)
       elif p=="/api/awg/capture": c,r=awg_capture(str(d.get("u","")),d.get("secs",10)); s.js(r,c)
       elif p=="/api/bundle": c,r=bundle_save(d); s.js(r,c)
@@ -4465,6 +4718,7 @@ if __name__=="__main__":
   threading.Thread(target=netmon_loop,daemon=True).start()
   threading.Thread(target=snell_loop,daemon=True).start()
   threading.Thread(target=awg_loop,daemon=True).start()
+  threading.Thread(target=wgu_loop,daemon=True).start()
   threading.Thread(target=rl_loop,daemon=True).start()
   threading.Thread(target=tg_poll,daemon=True).start()
   c=rjson(CFG,{})
