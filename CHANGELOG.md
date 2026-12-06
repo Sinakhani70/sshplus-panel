@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.2.3
+- WireGuard and Hysteria 2 tabs: new 🔍 connection test (like the AmneziaWG one): records the UDP packets that reach the port for 10 s while you connect, reads the peer's handshake and the service log, and says whether the packets never arrive (provider firewall / ISP / censorship), arrive without a handshake (key mismatch or blocked reply) or reach the server (Hysteria: check user, password, pin, SNI).
+- Hysteria 2: account names are quoted in the generated YAML (a name such as `no` or `on` would be read as a boolean), and the default UDP port is a random free port instead of 443 (QUIC on UDP 443 is the most commonly throttled UDP traffic; unconfirmed for the reporter's ISP).
+
 ## v2.2.2
 - Hysteria 2 tab: the version line showed the block-character logo `hysteria version` prints before its "Version:" line (garbled squares on phones); only the version number is shown now.
 - Every protocol tab (SSH, Reality, AmneziaWG, WireGuard, Hysteria 2, Snell, MTProto) now has the same five buttons per account, in the same order: ▦ QR code, 📋 copy link, ⬇ download file, ✎ edit, ✕ delete (plus 🔍 listen test where it existed). One shared QR/link window (`POST /api/qrtext` makes the QR of any text). Link = SSH subscription link, Reality / Hysteria 2 URI, Snell Surge line, MTProto `tg://` link, CK Client link for AmneziaWG / WireGuard (their QR holds the whole config, which is what those apps scan). SSH: the old 📋 "copy account details" moved into the ▦ window and ⬇ downloads the same text.

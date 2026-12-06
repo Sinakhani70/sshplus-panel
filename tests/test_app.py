@@ -1986,7 +1986,7 @@ class Hysteria2Tests(unittest.TestCase):
 
     def test_yaml_lists_only_active_accounts_and_never_an_empty_user_list(self):
         t = app.hy_yaml(self.cfg(self.P("ali"), self.P("bob", q=1.0, used=2 * 1073741824)))
-        self.assertIn('ali: "pw-ali"', t); self.assertNotIn("bob", t)
+        self.assertIn('"ali": "pw-ali"', t); self.assertNotIn("bob", t)
         t0 = app.hy_yaml(self.cfg(self.P("bob", q=1.0, used=2 * 1073741824)))
         self.assertIn("nobody-", t0); self.assertNotIn("pw-bob", t0)
         self.assertIn("listen: :443", t); self.assertIn("127.0.0.1:%d" % app.HY_API, t)

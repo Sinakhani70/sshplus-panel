@@ -544,6 +544,7 @@ uname -r; modinfo amneziawg | head -3</pre>
     </div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
       <select id="wguFmt" style="width:auto"><option value="conf">WireGuard (.conf)</option><option value="text">Plain details (.txt)</option><option value="json">JSON</option></select></div>
+    <pre id="wguCapOut" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;margin:.4rem 0"></pre>
     <div id="wguPeers" style="margin:.6rem 0;overflow-x:auto"></div>
   </div>
 </div>
@@ -556,11 +557,12 @@ uname -r; modinfo amneziawg | head -3</pre>
     <div id="hyJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.5rem">
       <button class="btn btn-s" id="hyInst" onclick="hyInstall()">نصب Hysteria 2</button>
-      <input id="hyPort" type="number" min="1" max="65535" style="width:6.5rem" placeholder="UDP (443)">
+      <input id="hyPort" type="number" min="1" max="65535" style="width:6.5rem" placeholder="UDP (auto)">
       <button class="btn btn-s" id="hyTog" onclick="hyToggle()">فعال‌سازی</button>
     </div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
       <select id="hyFmt" style="width:auto"><option value="link">hy2:// link</option><option value="clash">Clash / Mihomo</option><option value="text">Plain details (.txt)</option></select></div>
+    <pre id="hyCapOut" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;margin:.4rem 0"></pre>
     <div id="hyPeers" style="margin:.6rem 0;overflow-x:auto"></div>
   </div>
 </div>

@@ -15,7 +15,7 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="2.2.2"
+VERSION="2.2.3"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
@@ -2520,13 +2520,11 @@ def awg_loop():
     except Exception: pass
     time.sleep(USAGE_TICK)
 
-def awg_capture(name,secs=10):
-  # records the UDP packets to the AmneziaWG port (headers only) while the client connects, and reads the peer's state from `awg show dump`
-  c=awg_cfg(); x=next((y for y in c["peers"] if y["name"]==name),None)
-  if not x or not c["port"]: return 404,{"ok":0,"msg":"Not found"}
+def udp_sniff(port,secs):
+  # records the UDP packets to `port` (headers only) for `secs` seconds: [{"ip","in","out","bin","bout"}] busiest first, or an error string
   secs=min(max(int(secs),3),20); local=local_addrs()
   try: s=socket.socket(socket.AF_PACKET,socket.SOCK_RAW,socket.htons(3)); s.settimeout(0.4)
-  except Exception as e: return 500,{"ok":0,"msg":"Packet capture is not available: "+str(e)[:80]}
+  except Exception as e: return None,"Packet capture is not available: "+str(e)[:80]
   agg={}; end=time.time()+secs
   try:
     while time.time()<end:
@@ -2536,14 +2534,33 @@ def awg_capture(name,secs=10):
       r=parse_udp_frame(buf,a[3],a[1],a[2],local)
       if not r: continue
       dr,rip,rp,lp,ln=r
-      if lp!=c["port"]: continue
+      if lp!=port: continue
       e=agg.setdefault(rip,{"in":0,"out":0,"bin":0,"bout":0}); e[dr]+=1; e["b"+dr]+=ln
   finally: s.close()
-  dump=awg_dump() or {}; row=dump.get(x["pub"],{}); now=int(time.time())
   rows=[dict(ip=k,**v) for k,v in agg.items()]; rows.sort(key=lambda r:-(r["in"]+r["out"]))
+  return rows[:20],""
+
+def awg_capture(name,secs=10):
+  # records the UDP packets to the AmneziaWG port while the client connects, and reads the peer's state from `awg show dump`
+  c=awg_cfg(); x=next((y for y in c["peers"] if y["name"]==name),None)
+  if not x or not c["port"]: return 404,{"ok":0,"msg":"Not found"}
+  rows,er=udp_sniff(c["port"],secs)
+  if er: return 500,{"ok":0,"msg":er}
+  dump=awg_dump() or {}; row=dump.get(x["pub"],{}); now=int(time.time())
   hs=(now-row["hs"]) if row.get("hs") else None
-  return 200,{"ok":1,"secs":secs,"rows":rows[:20],"hs":hs,"ep":row.get("ep",""),"rx":row.get("rx",0),"tx":row.get("tx",0),"present":bool(row),
+  return 200,{"ok":1,"secs":min(max(int(secs),3),20),"rows":rows,"hs":hs,"ep":row.get("ep",""),"rx":row.get("rx",0),"tx":row.get("tx",0),"present":bool(row),
               "verdict":awg_verdict(sum(r["in"] for r in rows),bool(row),row.get("ep",""),hs,awg_over(x))}
+
+def wgu_capture(name,secs=10):
+  c=wgu_cfg(); x=next((y for y in c["peers"] if y["name"]==name),None)
+  if not x or not c["port"]: return 404,{"ok":0,"msg":"Not found"}
+  rows,er=udp_sniff(c["port"],secs)
+  if er: return 500,{"ok":0,"msg":er}
+  dump=wgu_dump() or {}; row=dump.get(x["pub"],{}); now=int(time.time()); hs=(now-row["hs"]) if row.get("hs") else None; pin=sum(r["in"] for r in rows)
+  v="over" if awg_over(x) else "ok" if hs is not None and hs<=180 else "none" if pin==0 else "handshake"
+  _,j,_=cmd(["journalctl","-u","sshplus-wgu","-n","5","--no-pager","-o","cat"])
+  return 200,{"ok":1,"secs":min(max(int(secs),3),20),"rows":rows,"hs":hs,"ep":row.get("ep",""),"rx":row.get("rx",0),"tx":row.get("tx",0),"present":bool(row),"verdict":v,"log":j[-400:],
+              "up":cmd(["ip","link","show",WGU_DEV])[0]==0}
 
 def awg_verdict(pk_in,present,ep,hs,over):
   # plain reading of a capture (an interpretation; the rules come from the installer documentation for AmneziaWG 3.1)
@@ -3869,7 +3886,7 @@ def hy_active(x,today=None): return not awg_over(x,today)
 def hy_yaml(c,today=None):
   act=[x for x in c["peers"] if hy_active(x,today)]
   t="listen: :%d\ntls:\n  cert: %s\n  key: %s\nauth:\n  type: userpass\n  userpass:\n"%(c["port"],HY_CRT,HY_KEY)
-  t+="".join('    %s: "%s"\n'%(x["name"],dec(x["pw"])) for x in act) or '    nobody-%s: "%s"\n'%(c["secret"][:6],c["secret"])           # an empty list is refused by Hysteria: one account nobody has the password of
+  t+="".join('    "%s": "%s"\n'%(x["name"],dec(x["pw"])) for x in act) or '    "nobody-%s": "%s"\n'%(c["secret"][:6],c["secret"])           # an empty list is refused by Hysteria: one account nobody has the password of
   return t+"trafficStats:\n  listen: 127.0.0.1:%d\n  secret: %s\nmasquerade:\n  type: proxy\n  proxy:\n    url: https://%s/\n    rewriteHost: true\n"%(HY_API,c["secret"],c["sni"])
 
 def hy_write(c):
@@ -3968,7 +3985,7 @@ def _hy_toggle_impl(d):
     if c["on"] and c["port"]: awg_fw(c["port"],False)
     c["on"]=False; hy_save(c); return 200,dict(hy_state(),ok=1)
   if not os.path.exists(HY_BIN): return 400,{"ok":0,"msg":"Hysteria is not installed (press Install first)"}
-  pt=to_port(d.get("port")) or c["port"] or (443 if not hy_port_taken(443) else hy_random_port())
+  pt=to_port(d.get("port")) or c["port"] or hy_random_port()                # not 443 by default: QUIC on UDP 443 is the most commonly throttled UDP traffic
   if not pt: return 400,{"ok":0,"msg":"No free UDP port found"}
   if hy_port_taken(pt,c["port"] if c["on"] else 0): return 400,{"ok":0,"msg":"This UDP port is used by another listener, AmneziaWG, WireGuard, Snell or UDPGW"}
   if c["on"] and pt!=c["port"]: awg_fw(c["port"],False)
@@ -4023,6 +4040,15 @@ def hy_peer_del(d):
     c=hy_cfg(); x=next((y for y in c["peers"] if y["name"]==str(d.get("u",""))),None)
     if not x: return 404,{"ok":0,"msg":"Not found"}
     c["peers"].remove(x); hy_save(c); hy_restart_if_changed(c); return 200,{"ok":1}
+
+def hy_capture(secs=10):
+  c=hy_cfg()
+  if not c["port"]: return 404,{"ok":0,"msg":"Enable Hysteria 2 first"}
+  rows,er=udp_sniff(c["port"],secs)
+  if er: return 500,{"ok":0,"msg":er}
+  _,j,_=cmd(["journalctl","-u",HY_UNIT,"-n","8","--no-pager","-o","cat"])
+  up=cmd(["systemctl","is-active",HY_UNIT])[0]==0; pin=sum(r["in"] for r in rows)
+  return 200,{"ok":1,"secs":min(max(int(secs),3),20),"rows":rows,"up":up,"log":j[-600:],"verdict":"down" if not up else "none" if pin==0 else "seen"}
 
 def hy_loop_once():
   c=hy_cfg()
@@ -5941,6 +5967,8 @@ class H(BaseHTTPRequestHandler):
         t=str(d.get("text",""))
         if not HAVE_QR or not t or len(t)>3000: s.js({"err":404},404)
         else: s.raw(qr_svg(t).encode(),"image/svg+xml",200,{"Cache-Control":"no-store"})
+      elif p=="/api/hy2/capture": c,r=hy_capture(d.get("secs",10)); s.js(r,c)
+      elif p=="/api/wgu/capture": c,r=wgu_capture(str(d.get("u","")),d.get("secs",10)); s.js(r,c)
       elif p=="/api/hy2/install": c,r=hy_install(); s.js(r,c)
       elif p=="/api/hy2": c,r=hy_toggle(d); s.js(r,c)
       elif p=="/api/hy2/peer": c,r=hy_peer_save(d); s.js(r,c)
@@ -6590,6 +6618,7 @@ uname -r; modinfo amneziawg | head -3</pre>
     </div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
       <select id="wguFmt" style="width:auto"><option value="conf">WireGuard (.conf)</option><option value="text">Plain details (.txt)</option><option value="json">JSON</option></select></div>
+    <pre id="wguCapOut" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;margin:.4rem 0"></pre>
     <div id="wguPeers" style="margin:.6rem 0;overflow-x:auto"></div>
   </div>
 </div>
@@ -6602,11 +6631,12 @@ uname -r; modinfo amneziawg | head -3</pre>
     <div id="hyJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.5rem">
       <button class="btn btn-s" id="hyInst" onclick="hyInstall()">نصب Hysteria 2</button>
-      <input id="hyPort" type="number" min="1" max="65535" style="width:6.5rem" placeholder="UDP (443)">
+      <input id="hyPort" type="number" min="1" max="65535" style="width:6.5rem" placeholder="UDP (auto)">
       <button class="btn btn-s" id="hyTog" onclick="hyToggle()">فعال‌سازی</button>
     </div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
       <select id="hyFmt" style="width:auto"><option value="link">hy2:// link</option><option value="clash">Clash / Mihomo</option><option value="text">Plain details (.txt)</option></select></div>
+    <pre id="hyCapOut" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;margin:.4rem 0"></pre>
     <div id="hyPeers" style="margin:.6rem 0;overflow-x:auto"></div>
   </div>
 </div>
@@ -7064,7 +7094,7 @@ async function saveAdm(){
 }
 // ---- the same five actions for every protocol: QR, copy link, download, edit, delete (+ the protocol's own "listen" test)
 const PROTO={ssh:{edit:"editU",del:"delU"},rl:{edit:"rlEdit",del:"rlDel",cap:"rlCap",dl:"rlDl"},snell:{edit:"snellEdit",del:"snellDel",cap:"snellCap",dl:"snellDl"},
-  awg:{edit:"awgEdit",del:"awgDel",cap:"awgCap",dl:"awgDl"},wgu:{edit:"wguEdit",del:"wguDel",dl:"wguDl"},hy2:{edit:"hyEdit",del:"hyDel",dl:"hyDl"},mtp:{edit:"mtpEdit",del:"mtpDel"}};
+  awg:{edit:"awgEdit",del:"awgDel",cap:"awgCap",dl:"awgDl"},wgu:{edit:"wguEdit",del:"wguDel",dl:"wguDl",cap:"wguCap"},hy2:{edit:"hyEdit",del:"hyDel",dl:"hyDl",cap:"hyCap"},mtp:{edit:"mtpEdit",del:"mtpDel"}};
 function acts(p,u){
   const b=(fn,t,txt,cls)=>`<button class="btn btn-s${cls?" "+cls:""}" data-p="${p}" data-u="${esc(u)}" onclick="${fn}(this.dataset.p,this.dataset.u)" title="${esc(t)}">${txt}</button>`;
   const c=PROTO[p].cap?`<button class="btn btn-s" data-u="${esc(u)}" onclick="${PROTO[p].cap}(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت وصل شو","Listens for 10 s; connect in the client meanwhile"))}">🔍</button> `:"";
@@ -7376,6 +7406,26 @@ async function loadWgu(live){
     +d.peers.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}${a.en==="B"?` <span style="color:var(--pr)" title="${esc(a.inw?L("سرور ۲ این پورت را نتوانست بردارد؛ پورت را عوض کن","Server 2 could not take this port over; change the port"):L("ورود از سرور ۲","Enters through server 2"))}">In S2${a.inw?" ⚠":""}</span>`:""}${a.tm==="tunnel"?` <span style="color:var(--pr)" title="${esc(L("خروج از سرور ۲ (تانل)","Leaves through server 2 (tunnel)"))}">Out S2</span>`:""}<br><span style="color:var(--mu)">${esc(a.ip)}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.hs==null?esc(L("بدون هندشیک","no handshake")):esc(a.hs+" s")}${a.ep?"<br><span style='color:var(--mu)'>"+esc(a.ep)+"</span>":""}</td><td style="white-space:nowrap">${acts("wgu",a.u)}</td></tr>`).join("")+"</table>":"";
   if(j.run&&!wguPoll) wguPoll=setInterval(loadWgu,3000);
   if(!j.run&&wguPoll){clearInterval(wguPoll); wguPoll=null}
+}
+async function udpCapShow(out,r,msgs){
+  const e=$(out); if(!r.ok){e.innerText=r.msg||"Error";return}
+  e.innerText=msgs[r.verdict]+"\n"+L("(تفسیر، نه اثبات)","(an interpretation, not proof)")+"\n"+(r.rows||[]).map(x=>`${x.ip}  → ${x.in} pk / ${x.bin} B   ← ${x.out} pk / ${x.bout} B`).join("\n")
+    +(r.rx!==undefined?`\nrx ${r.rx} B · tx ${r.tx} B · endpoint ${r.ep||"-"} · handshake ${r.hs==null?"-":r.hs+" s ago"}`:"")+(r.log?"\n--- log ---\n"+r.log:"")
+}
+async function wguCap(u){
+  const e=$("wguCapOut"); e.style.display="block"; e.innerText=L("۱۰ ثانیه گوش می‌دهم… الان در برنامهٔ WireGuard وصل شو.","Listening for 10 s… connect in the WireGuard app now.");
+  const r=await api("/api/wgu/capture","POST",{u,secs:10});
+  udpCapShow("wguCapOut",r,{ok:L("هندشیک موفق است: کلاینت وصل است. اگر اینترنت نمی‌آید مشکل از مسیر برگشت/NAT سرور است.","Handshake is fresh: the client is connected. If there is no internet, the problem is the return path / NAT on the server."),
+    none:L("هیچ بستهٔ UDP به این پورت نرسید: پورت در فایروال هاست/سرور بسته است یا ISP یا فیلترینگ بسته را نمی‌رساند (WireGuard ساده را فیلترینگ ایران معمولاً می‌بندد؛ AmneziaWG را امتحان کن).","No UDP packet reached the port: the port is closed in the provider/server firewall, or the ISP / censorship drops it (plain WireGuard is commonly blocked in Iran; try AmneziaWG)."),
+    handshake:L("بسته می‌رسد ولی هندشیک کامل نشد: کلید این اکانت با کانفیگ کلاینت یکی نیست (کانفیگ را دوباره دانلود کن) یا پاسخ سرور به کلاینت نمی‌رسد (بستهٔ برگشتی فیلتر می‌شود).","Packets arrive but no handshake completed: the client's key is not this account's (download the config again) or the server's reply never reaches the client (filtered)."),
+    over:L("این اکانت حجم یا تاریخش تمام شده.","This account is over its volume or date.")})
+}
+async function hyCap(){
+  const e=$("hyCapOut"); e.style.display="block"; e.innerText=L("۱۰ ثانیه گوش می‌دهم… الان در کلاینت Hysteria وصل شو.","Listening for 10 s… connect in the Hysteria client now.");
+  const r=await api("/api/hy2/capture","POST",{secs:10});
+  udpCapShow("hyCapOut",r,{down:L("سرویس Hysteria روشن نیست؛ لاگ پایین را ببین.","The Hysteria service is not running; see the log below."),
+    none:L("هیچ بستهٔ UDP به این پورت نرسید: پورت در فایروال هاست/سرور بسته است یا ISP/فیلترینگ UDP یا QUIC را می‌بندد. پورت دیگری (بالای ۱۰۰۰۰) امتحان کن.","No UDP packet reached the port: the port is closed in the provider/server firewall, or the ISP / censorship drops UDP or QUIC. Try another port (above 10000)."),
+    seen:L("بسته‌ها به سرور می‌رسند: مشکل از احراز هویت/گواهی است. نام کاربری و رمز لینک، pinSHA256 و SNI را در کلاینت چک کن و لاگ پایین را ببین.","Packets reach the server: the problem is authentication / the certificate. Check the user name and password, pinSHA256 and SNI in the client, and see the log below.")})
 }
 async function wguInstall(){
   if(!confirm(L("بستهٔ wireguard-tools از مخزن رسمی سیستم نصب می‌شود. SSH، Dropbear و Snell تغییری نمی‌کنند. ادامه؟","The wireguard-tools package will be installed from the system repository. SSH, Dropbear and Snell are not changed. Continue?"))) return;
