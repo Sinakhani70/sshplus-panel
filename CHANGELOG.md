@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.2.5
+- Hysteria 2: Salamander obfuscation is on (server `obfs`, `obfs=salamander&obfs-password=` in the link, Clash and text formats). Plain QUIC packets are fingerprinted and dropped by many ISPs; a test from a phone on LTE got no packet at the server on UDP 443 and 23654. An existing install gets an obfuscation password at the next background tick: take the links / QR codes again. Not confirmed to fix that report.
+- CK Client link tab: Hysteria 2 accounts can be ticked together with SSH / Reality / Snell (CK Client now reads `hy2://` lines).
+
 ## v2.2.4
 - WireGuard / Hysteria 2 tabs: typing a different UDP port while the service is on and pressing the button now applies the new port (it used to turn the service off). Colour escape codes in the shown service log are removed.
 
