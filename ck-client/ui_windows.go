@@ -623,9 +623,14 @@ func profileTag(p *Profile) string {
 			return l.Tag()
 		}
 		return "VLESS"
+	case p.isHY2():
+		if l, err := vless.ParseHy2Link(p.Link); err == nil {
+			return vless.Hy2Tag(l)
+		}
+		return "Hysteria2"
 	case p.isAWG():
 		if c, err := awg.Parse(p.Conf); err == nil {
-			return "AmneziaWG " + c.Version()
+			return c.Protocol()
 		}
 		return "AmneziaWG"
 	case p.isSnell():
@@ -821,8 +826,12 @@ func (g *gui) edit(p *Profile) {
 		walk.MsgBox(g.mw, appName, "VLESS accounts come from their link. To change one, delete it and import the new vless:// link (Import from the clipboard).", walk.MsgBoxIconInformation)
 		return
 	}
+	if p != nil && p.isHY2() {
+		walk.MsgBox(g.mw, appName, "Hysteria2 accounts come from their link. To change one, delete it and import the new hysteria2:// link (Import from the clipboard).", walk.MsgBoxIconInformation)
+		return
+	}
 	if p != nil && p.isAWG() {
-		walk.MsgBox(g.mw, appName, "AmneziaWG profiles come from the panel's .conf file. To change one, delete it and import the new file (Profiles > File... or Import from the clipboard).", walk.MsgBoxIconInformation)
+		walk.MsgBox(g.mw, appName, "WireGuard / AmneziaWG profiles come from their .conf file. To change one, delete it and import the new file (Profiles > File... or Import from the clipboard).", walk.MsgBoxIconInformation)
 		return
 	}
 	isNew := p == nil

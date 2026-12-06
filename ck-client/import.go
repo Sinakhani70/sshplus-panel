@@ -92,8 +92,8 @@ func ParseLinks(text string) ([]*Profile, error) {
 			out = append(out, snellProfile(sp))
 		}
 	}
-	if !strings.Contains(text, "ssh://") && !strings.Contains(text, "vless://") && len(out) == 0 {
-		if dec, ok := decodeB64(text); ok && (strings.Contains(dec, "ssh://") || strings.Contains(dec, "vless://")) {
+	if !strings.Contains(text, "ssh://") && !strings.Contains(text, "vless://") && !strings.Contains(text, "hysteria2://") && !strings.Contains(text, "hy2://") && len(out) == 0 {
+		if dec, ok := decodeB64(text); ok && (strings.Contains(dec, "ssh://") || strings.Contains(dec, "vless://") || strings.Contains(dec, "hysteria2://") || strings.Contains(dec, "hy2://")) {
 			text = dec
 		}
 	}
@@ -108,6 +108,19 @@ func ParseLinks(text string) ([]*Profile, error) {
 				continue
 			}
 			p := &Profile{Type: "vless", Name: l.Name, Host: l.Server, Port: l.Port, Link: line, Mode: "vpn"}
+			p.applyDefaults()
+			out = append(out, p)
+			continue
+		}
+		if vless.IsHy2Link(line) {
+			l, err := vless.ParseHy2Link(line)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			p := &Profile{Type: "hy2", Name: l.Name, Host: l.Server, Port: l.Port, Link: line, Mode: "vpn"}
 			p.applyDefaults()
 			out = append(out, p)
 			continue
@@ -128,7 +141,7 @@ func ParseLinks(text string) ([]*Profile, error) {
 		if firstErr != nil {
 			return nil, firstErr
 		}
-		return nil, errors.New("no ssh:// or vless:// link, Snell line or Snell YAML found - copy the account link (or the Snell line) from the panel, or open a .yaml file")
+		return nil, errors.New("no ssh://, vless:// or hysteria2:// link, Snell line or Snell YAML found - copy the account link (or the Snell line) from the panel, or open a .yaml file")
 	}
 	return out, nil
 }

@@ -35,6 +35,14 @@ final class Profile {
     /** VLESS: "password" holds the vless:// link (it contains the account id; Store encrypts it). */
     boolean isVless() { return "vless".equals(type); }
 
+    /** Hysteria 2: "password" holds the hysteria2:// link (it contains the password; Store encrypts it). */
+    boolean isHy2() { return "hy2".equals(type); }
+
+    /** "WireGuard" for a .conf without obfuscation keys, otherwise "AmneziaWG" (the same engine runs both). */
+    String awgName() {
+        return java.util.regex.Pattern.compile("(?im)^\\s*(jc|jmin|jmax|s[1-4]|h[1-4]|i[1-5]|headerprotectionkey|contentpaddingaddition)\\s*=").matcher(password).find() ? "AmneziaWG" : "WireGuard";
+    }
+
     JSONObject toJson(boolean withPassword) throws JSONException {
         JSONObject o = new JSONObject();
         o.put("name", name);
@@ -46,7 +54,7 @@ final class Profile {
         o.put("port", port);
         o.put("user", user);
         // for a Snell profile the secret is the PSK
-        if (withPassword) o.put(isSnell() ? "psk" : (isAwg() ? "conf" : (isVless() ? "link" : "password")), password);
+        if (withPassword) o.put(isSnell() ? "psk" : (isAwg() ? "conf" : ((isVless() || isHy2()) ? "link" : "password")), password);
         o.put("address", address);
         o.put("mtu", mtu);
         o.put("transport", transport);
@@ -79,7 +87,7 @@ final class Profile {
         p.password = o.optString("password", "");
         if (p.isSnell()) p.password = o.optString("psk", p.password);
         if (p.isAwg()) p.password = o.optString("conf", p.password);
-        if (p.isVless()) p.password = o.optString("link", p.password);
+        if (p.isVless() || p.isHy2()) p.password = o.optString("link", p.password);
         p.address = o.optString("address", "");
         p.mtu = o.optInt("mtu", 0);
         p.transport = o.optString("transport", "direct");

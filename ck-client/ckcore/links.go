@@ -91,6 +91,17 @@ func vlessProfile(link string) (*profile, error) {
 	return p, nil
 }
 
+// hy2Profile builds a profile from a hysteria2:// (hy2://) share link.
+func hy2Profile(link string) (*profile, error) {
+	l, err := vless.ParseHy2Link(link)
+	if err != nil {
+		return nil, err
+	}
+	p := &profile{Type: "hy2", Name: l.Name, Host: l.Server, Port: l.Port, Link: link}
+	p.applyDefaults()
+	return p, nil
+}
+
 func snellProfile(sp snell.Proxy) *profile {
 	p := &profile{Type: "snell", Name: sp.Name, Host: sp.Host, Port: sp.Port, PSK: sp.PSK, Obfs: sp.Obfs, ObfsHost: sp.ObfsHost, SnellVersion: sp.Version}
 	p.applyDefaults()
@@ -114,8 +125,8 @@ func parseLinks(text string) ([]*profile, error) {
 			out = append(out, snellProfile(sp))
 		}
 	}
-	if !strings.Contains(text, "ssh://") && !strings.Contains(text, "vless://") && len(out) == 0 {
-		if dec, ok := decodeB64(text); ok && (strings.Contains(dec, "ssh://") || strings.Contains(dec, "vless://")) {
+	if !strings.Contains(text, "ssh://") && !strings.Contains(text, "vless://") && !strings.Contains(text, "hysteria2://") && !strings.Contains(text, "hy2://") && len(out) == 0 {
+		if dec, ok := decodeB64(text); ok && (strings.Contains(dec, "ssh://") || strings.Contains(dec, "vless://") || strings.Contains(dec, "hysteria2://") || strings.Contains(dec, "hy2://")) {
 			text = dec
 		}
 	}
@@ -123,6 +134,17 @@ func parseLinks(text string) ([]*profile, error) {
 	for _, line := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' || r == ' ' || r == '\t' }) {
 		if vless.IsLink(line) {
 			p, err := vlessProfile(line)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			out = append(out, p)
+			continue
+		}
+		if vless.IsHy2Link(line) {
+			p, err := hy2Profile(line)
 			if err != nil {
 				if firstErr == nil {
 					firstErr = err
@@ -148,7 +170,7 @@ func parseLinks(text string) ([]*profile, error) {
 		if firstErr != nil {
 			return nil, firstErr
 		}
-		return nil, errors.New("no ssh:// or vless:// link, Snell line or Snell YAML found - copy the account link (or the Snell line) from the panel, or open a .yaml file")
+		return nil, errors.New("no ssh://, vless:// or hysteria2:// link, Snell line or Snell YAML found - copy the account link (or the Snell line) from the panel, or open a .yaml file")
 	}
 	return out, nil
 }

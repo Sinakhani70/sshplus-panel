@@ -195,13 +195,15 @@ final class ProfilesPage {
 
     static String tag(Profile p) {
         if (p.isVless()) return "VLESS";
-        if (p.isAwg()) return "AmneziaWG";
+        if (p.isHy2()) return "Hysteria2";
+        if (p.isAwg()) return p.awgName();
         if (p.isSnell()) return "Snell v" + ((p.snellVersion >= 1 && p.snellVersion <= 5) ? p.snellVersion : 5) + (p.obfs.length() > 0 ? " " + p.obfs : "");
         return p.isTls() ? "SSH + TLS" : "SSH";
     }
 
     static int color(Profile p) {
         if (p.isVless()) return android.graphics.Color.parseColor("#10B981");
+        if (p.isHy2()) return android.graphics.Color.parseColor("#F59E0B");
         if (p.isAwg()) return android.graphics.Color.parseColor("#EC4899");
         if (p.isSnell()) return android.graphics.Color.parseColor("#8B5CF6");
         return Ui.PRIMARY;
@@ -218,6 +220,14 @@ final class ProfilesPage {
             add(f, "SNI", u.getQueryParameter("sni"));
             add(f, "Fingerprint", u.getQueryParameter("fp"));
             add(f, "Flow", u.getQueryParameter("flow"));
+        } else if (p.isHy2()) {
+            Uri u = Uri.parse(p.password);
+            f.add(new String[]{"Transport", "QUIC / UDP"});
+            add(f, "SNI", u.getQueryParameter("sni"));
+            add(f, "Obfuscation", u.getQueryParameter("obfs"));
+            add(f, "Port hopping", u.getQueryParameter("mport"));
+            if ("1".equals(u.getQueryParameter("insecure"))) f.add(new String[]{"Certificate", "not verified (insecure)"});
+            else if (u.getQueryParameter("pinSHA256") != null) f.add(new String[]{"Certificate", "pinned"});
         } else if (p.isAwg()) {
             add(f, "Address", p.address);
             if (p.mtu > 0) add(f, "MTU", String.valueOf(p.mtu));
