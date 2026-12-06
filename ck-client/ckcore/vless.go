@@ -152,13 +152,11 @@ func (o *vlessOut) rtt(timeout time.Duration) (int64, error) {
 	if o.hy2 {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		start := time.Now()
-		c, err := o.c.DialTCP(ctx, "1.1.1.1:80")
+		d, err := o.c.RoundTrip(ctx)
 		if err != nil {
 			return -1, err
 		}
-		c.Close()
-		return max(time.Since(start).Milliseconds(), 1), nil
+		return max(d.Milliseconds(), 1), nil
 	}
 	start := time.Now()
 	c, err := net.DialTimeout("tcp", o.addr, timeout)
