@@ -2822,15 +2822,16 @@ def hy_cfg():
     try: peers.append({"name":x["name"],"pw":str(x["pw"]),"q":max(0.0,float(x.get("q",0) or 0)),"exp":int(x.get("exp",0) or 0),"used":int(x.get("used",0) or 0),"en":en_norm(x.get("en"))})
     except (ValueError,TypeError): continue
   sni=str(d.get("sni","")); pin=str(d.get("pin",""))
-  return {"on":bool(d.get("on")),"port":to_port(d.get("port")),"sni":sni if HY_SNI_RE.match(sni) else "","pin":pin if HY_PIN_RE.match(pin) else "","secret":str(d.get("secret","")),"peers":peers}
+  return {"on":bool(d.get("on")),"port":to_port(d.get("port")),"sni":sni if HY_SNI_RE.match(sni) else "","pin":pin if HY_PIN_RE.match(pin) else "","secret":str(d.get("secret","")),"obf":re.sub(r"[^A-Za-z0-9_-]","",str(d.get("obf","")))[:64],"peers":peers}
 
-def hy_save(c): wjson(HYF,{k:c[k] for k in ("on","port","sni","pin","secret","peers")})
+def hy_save(c): wjson(HYF,{k:c.get(k,"") for k in ("on","port","sni","pin","secret","obf","peers")})
 def hy_active(x,today=None): return not awg_over(x,today)
 
 def hy_yaml(c,today=None):
   act=[x for x in c["peers"] if hy_active(x,today)]
   t="listen: :%d\ntls:\n  cert: %s\n  key: %s\nauth:\n  type: userpass\n  userpass:\n"%(c["port"],HY_CRT,HY_KEY)
   t+="".join('    "%s": "%s"\n'%(x["name"],dec(x["pw"])) for x in act) or '    "nobody-%s": "%s"\n'%(c["secret"][:6],c["secret"])           # an empty list is refused by Hysteria: one account nobody has the password of
+  if c.get("obf"): t+="obfs:\n  type: salamander\n  salamander:\n    password: %s\n"%c["obf"]                # scrambles the QUIC packets: plain QUIC is dropped by many ISPs
   return t+"trafficStats:\n  listen: 127.0.0.1:%d\n  secret: %s\nmasquerade:\n  type: proxy\n  proxy:\n    url: https://%s/\n    rewriteHost: true\n"%(HY_API,c["secret"],c["sni"])
 
 def hy_write(c):
@@ -2859,7 +2860,8 @@ def hy_traffic():
 
 def hy_uri(c,x,host,port):
   from urllib.parse import quote
-  return "hy2://%s:%s@%s:%d/?sni=%s&insecure=1&pinSHA256=%s#%s"%(quote(x["name"],safe=""),quote(dec(x["pw"]),safe=""),host,port,c["sni"],c["pin"],quote("CK-"+x["name"]))
+  ob="&obfs=salamander&obfs-password=%s"%c["obf"] if c.get("obf") else ""
+  return "hy2://%s:%s@%s:%d/?sni=%s&insecure=1&pinSHA256=%s%s#%s"%(quote(x["name"],safe=""),quote(dec(x["pw"]),safe=""),host,port,c["sni"],c["pin"],ob,quote("CK-"+x["name"]))
 
 def hy_peer_file(name,fmt,host):
   c=hy_cfg(); x=next((y for y in c["peers"] if y["name"]==name),None)
@@ -2868,8 +2870,8 @@ def hy_peer_file(name,fmt,host):
   h,pt=in_ep(x.get("en"),c["port"],h,True)
   if fmt=="link": t=hy_uri(c,x,h,pt)+"\n"
   elif fmt=="clash":
-    t="proxies:\n  - name: CK-%s\n    type: hysteria2\n    server: %s\n    port: %d\n    password: \"%s:%s\"\n    sni: %s\n    skip-cert-verify: true\n"%(name,h,pt,x["name"],dec(x["pw"]),c["sni"])
-  else: t="CK.VPN Hysteria 2 account %s\nServer : %s\nUDP port: %d\nAuth   : %s:%s\nSNI    : %s\nCertificate pin (SHA-256): %s\nUse a Hysteria 2 client (insecure=1 with the pin, because the certificate is self-signed)\n"%(name,h,pt,x["name"],dec(x["pw"]),c["sni"],c["pin"])
+    t="proxies:\n  - name: CK-%s\n    type: hysteria2\n    server: %s\n    port: %d\n    password: \"%s:%s\"\n    sni: %s\n    skip-cert-verify: true\n"%(name,h,pt,x["name"],dec(x["pw"]),c["sni"])+("    obfs: salamander\n    obfs-password: %s\n"%c["obf"] if c.get("obf") else "")
+  else: t="CK.VPN Hysteria 2 account %s\nServer : %s\nUDP port: %d\nAuth   : %s:%s\nSNI    : %s\nCertificate pin (SHA-256): %s\nObfuscation: %s\nUse a Hysteria 2 client (insecure=1 with the pin, because the certificate is self-signed)\n"%(name,h,pt,x["name"],dec(x["pw"]),c["sni"],c["pin"],("salamander, password "+c["obf"]) if c.get("obf") else "none")
   return t,"ck-hy2-%s%s.%s"%(name,"" if fmt=="link" else "-"+fmt,HY_FORMATS[fmt][0])
 
 def hy_version():
@@ -2938,6 +2940,7 @@ def _hy_toggle_impl(d):
     if er: return 500,{"ok":0,"msg":er}
     c["pin"]=pin
   if not c["secret"]: c["secret"]=secrets.token_hex(16)
+  if not c["obf"]: c["obf"]=secrets.token_hex(8)
   c["port"]=pt; c["on"]=True; hy_save(c); hy_write(c); awg_fw(pt,True)
   cmd(["systemctl","enable",HY_UNIT]); cmd(["systemctl","restart",HY_UNIT],60); time.sleep(2)
   if cmd(["systemctl","is-active",HY_UNIT])[0]!=0:
@@ -3001,6 +3004,7 @@ def hy_loop_once():
   t=hy_traffic()
   with HY_LOCK:
     c=hy_cfg()
+    if not c["obf"]: c["obf"]=secrets.token_hex(8); hy_save(c)                 # an install from before v2.2.5: obfuscation on, links must be taken again
     if t:
       for x in c["peers"]: x["used"]+=t.get(x["name"],0)
       hy_save(c)
@@ -4418,7 +4422,7 @@ def user_bulk(d):
 
 # ---------- CK Client bundle link: one subscription URL that adds the chosen SSH / Reality / Snell accounts to CK Client
 BUNDLES_F="/etc/SSHPlus/bundles.json"; BUNDLE_LOCK=threading.Lock()
-BUNDLE_KINDS=("ssh","rl","snell","awg","wgu")      # awg: only alone (CK Client takes an AmneziaWG .conf as one profile, never mixed with other lines)
+BUNDLE_KINDS=("ssh","rl","snell","hy2","awg","wgu")      # awg: only alone (CK Client takes an AmneziaWG .conf as one profile, never mixed with other lines)
 def bundle_load(): return rjson(BUNDLES_F,{})
 def bundle_find(tok):
   if not re.match(r"^[0-9a-f]{24}\Z",str(tok)): return None
@@ -4464,6 +4468,9 @@ def bundle_body(bd,hosthdr):
         if r: out.append(r[0].strip())
       elif it["t"]=="snell":
         r=snell_acct_file(it["u"],"line",host)
+        if r: out.append(r[0].strip())
+      elif it["t"]=="hy2":
+        r=hy_peer_file(it["u"],"link",host)
         if r: out.append(r[0].strip())
     except Exception: continue
   return "\n".join(out)+"\n"

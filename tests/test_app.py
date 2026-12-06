@@ -2024,3 +2024,15 @@ class Hysteria2VersionTests(unittest.TestCase):
         out = "░█░█░█░█░█▀▀░▀█▀░█▀▀░█▀▄░▀█▀░█▀█\n░█▀█░░█░░▀▀█░░█░░█▀▀░█▀▄░░█░░█▀█\n\nVersion:\tv2.6.2\nBuildDate:\t2025-01-01\n"
         with mock.patch.object(app, "cmd", return_value=(0, out, "")): self.assertEqual(app.hy_version(), "v2.6.2")
         with mock.patch.object(app, "cmd", return_value=(0, "garbage", "")): self.assertEqual(app.hy_version(), "")
+
+
+class Hysteria2ObfsTests(unittest.TestCase):
+    def test_salamander_in_server_yaml_link_and_clash(self):
+        c = {"on": True, "port": 40000, "sni": "www.bing.com", "pin": ":".join(["AB"] * 32), "secret": "s" * 32, "obf": "abc123", "peers": [{"name": "ali", "pw": app.enc("pw"), "q": 0.0, "exp": 0, "used": 0, "en": "A"}]}
+        t = app.hy_yaml(c); self.assertIn("type: salamander", t); self.assertIn("password: abc123", t)
+        self.assertIn("&obfs=salamander&obfs-password=abc123", app.hy_uri(c, c["peers"][0], "h", 40000))
+        self.assertNotIn("obfs", app.hy_yaml(dict(c, obf="")))
+
+    def test_hy2_lines_mix_into_a_ck_client_bundle(self):
+        self.assertIn("hy2", app.BUNDLE_KINDS)
+        self.assertEqual(app.bundle_save({"items": [{"t": "hy2", "u": "a"}, {"t": "ssh", "u": "b"}]})[0], 200)
