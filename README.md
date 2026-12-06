@@ -57,11 +57,13 @@ One-command installer for an SSH tunnel server on Ubuntu: **OpenSSH + Dropbear +
 
 ### More protocols and panel tabs (2.0)
 
-Tabs, in order: **Create account · SSH · Reality · AmneziaWG · Snell · MTProto · TLS & Domain · Tunnel · Stats · Settings · CK Client link**.
+Tabs, in order: **Create account · SSH · Reality · AmneziaWG · WireGuard · Hysteria 2 · Snell · MTProto · TLS & Domain · Tunnel · Stats · Settings · CK Client link**.
 
-- **Create account (first tab):** tick one or more protocols (SSH, Reality, AmneziaWG, Snell, MTProto); one click creates the account in each of them under the same name. Bulk creation (SSH) is below it. SSH connection types: Normal + TLS, Normal only, TLS only, Game, and **Normal + TLS + Game** (direct only: one account that works on the plain, TLS and game ports).
+- **Create account (first tab):** tick one or more protocols (SSH, Reality, AmneziaWG, WireGuard, Hysteria 2, Snell, MTProto); one click creates the account in each of them under the same name. Bulk creation (SSH) is below it. SSH connection types: Normal + TLS, Normal only, TLS only, Game, and **Normal + TLS + Game** (direct only: one account that works on the plain, TLS and game ports).
 - **VLESS Reality (Xray):** per-account UUID, quota, expiry and concurrent-IP limit; link, Clash/Mihomo and Xray formats.
 - **AmneziaWG 3.1 / 2.0:** obfuscated WireGuard, one key and address per account; `.conf`, JSON and text downloads. 3.1 needs Linux kernel 6.7+: the tab shows your kernel and has an **Install kernel 6.7+** button (Ubuntu HWE kernel; it never restarts the server: restart it yourself, then install AmneziaWG). The panel never updates or reboots the system on its own.
+- **WireGuard (plain):** one key and address per account (interface `ckwg0`, subnet 10.78.0.0/24), quota / expiry / In-Out like the others; `.conf`, JSON and text downloads and a CK Client link. Installs from the system package `wireguard-tools`. Plain WireGuard is not obfuscated and is reported to be easy for censorship systems to detect, so prefer AmneziaWG for users inside Iran.
+- **Hysteria 2 (QUIC / UDP):** one `user:password` per account, quota and expiry, In = server 2; `hy2://` link with a QR code, Clash/Mihomo and text downloads. The binary is downloaded from the official GitHub release when you press Install. Self-signed certificate, pinned in the link. No Out = server 2 and no CK Client support.
 - **Snell (Surge protocol):** one key = one port + PSK; the account is linked to a key. When you create a Snell account the key can be created **automatically**. Versions v1–v6 (v1–v3 are served by the open-source `open-snell`).
 - **MTProto (Telegram, Telemt):** Fake-TLS proxy with per-account quota, expiry and IP limit; `tg://` link.
 - **In / Out for Snell, AmneziaWG and Reality** too (enter through server 2 and/or leave through server 2), same as SSH accounts.
@@ -92,7 +94,7 @@ Tunnel:    not set up (Panel -> Tunnel tab, or: sshplus-tunnel-setup EXIT_IP)
 BadVPN:    active   (tunnel instance: active)
 SSH:       active
 BBR:       bbr / fq
-Version:   2.0.0
+Version:   2.1.0
 Panel URL: https://YOUR_SERVER_IP:2053  (first login: admin / admin, you must change it)
 ```
 
@@ -196,7 +198,7 @@ Everything the panel owns lives in `/etc/CK.VPN` (`panel/` = code, `data/` = set
 | `/opt/sshplus-panel/` | panel (`app.py`, `index.html`) |
 | `/etc/SSHPlus/panel.json` | panel login and port |
 | `/etc/SSHPlus/users.db` | SSH account list (`/root/users.db` is a symlink to it) |
-| `/etc/SSHPlus/awg.json`, `reality.json`, `snell.json`, `mtp.json`, `bundles.json` | AmneziaWG, Reality, Snell, MTProto accounts and settings; CK Client links |
+| `/etc/SSHPlus/awg.json`, `wgu.json`, `hy2.json`, `reality.json`, `snell.json`, `mtp.json`, `bundles.json` | AmneziaWG, Reality, Snell, MTProto accounts and settings; CK Client links |
 | `/etc/CK.VPN/telemt/` | MTProto (Telemt) config (`/etc/telemt` is a symlink to it) |
 | `/etc/SSHPlus/ports.json`, `badvpn.conf` | SSH / Dropbear / tunnel-Dropbear / game-Dropbear ports, UDPGW settings |
 | `/etc/SSHPlus/meta.json` | per-account data (encrypted passwords, quota, usage, subscription token) |
@@ -358,7 +360,7 @@ Tunnel:    not set up (Panel -> Tunnel tab, or: sshplus-tunnel-setup EXIT_IP)
 BadVPN:    active   (tunnel instance: active)
 SSH:       active
 BBR:       bbr / fq
-Version:   2.0.0
+Version:   2.1.0
 Panel URL: https://YOUR_SERVER_IP:2053  (first login: admin / admin, you must change it)
 ```
 
@@ -462,7 +464,7 @@ sysctl net.ipv4.tcp_congestion_control
 | `/opt/sshplus-panel/` | پنل (`app.py` و `index.html`) |
 | `/etc/SSHPlus/panel.json` | ورود و پورت پنل |
 | `/etc/SSHPlus/users.db` | فهرست اکانت‌های SSH (`/root/users.db` symlink به آن است) |
-| `/etc/SSHPlus/awg.json` و `reality.json` و `snell.json` و `mtp.json` و `bundles.json` | اکانت‌ها و تنظیمات AmneziaWG، Reality، Snell، MTProto و لینک‌های CK Client |
+| `/etc/SSHPlus/awg.json` و `wgu.json` و `hy2.json` و `reality.json` و `snell.json` و `mtp.json` و `bundles.json` | اکانت‌ها و تنظیمات AmneziaWG، Reality، Snell، MTProto و لینک‌های CK Client |
 | `/etc/CK.VPN/telemt/` | کانفیگ MTProto (Telemt)؛ `/etc/telemt` symlink به آن است |
 | `/etc/SSHPlus/ports.json` و `badvpn.conf` | پورت‌های SSH / Dropbear / Dropbear تانل و تنظیمات UDPGW |
 | `/etc/SSHPlus/meta.json` | اطلاعات هر اکانت (رمز رمزنگاری‌شده، حجم، مصرف، توکن اشتراک) |

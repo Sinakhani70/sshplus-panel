@@ -89,6 +89,33 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <div style="display:flex;gap:.5rem"><button class="btn" style="flex:1" onclick="awgSave()">ذخیره</button><button class="btn btn-e" onclick="$('awEdit').classList.add('hid')">بستن</button></div>
 </div></div>
 
+<div id="wgEdit" class="modal hid"><div class="card" style="width:100%;max-width:420px">
+  <h3 id="wgETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت WireGuard</h3>
+  <input type="hidden" id="wgEu">
+  <label><bdi dir="ltr">In</bdi> — به کدام سرور وصل شود</label><select id="wgEen"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
+  <label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="wgEex"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
+  <label>حجم (GB | 0=نامحدود)</label><input id="wgEq" type="number" step="0.5" min="0">
+  <label>تمدید: اعتبار از امروز (روز) — خالی/۰ = بدون تغییر</label><input id="wgEd" type="number" min="0" placeholder="0">
+  <div id="wgEexp" style="font-size:.76rem;color:var(--mu);margin:-.2rem 0 .5rem"></div>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.4rem"><input type="checkbox" id="wgEnever" style="width:auto;margin:0"> بدون انقضا</label>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.4rem;color:var(--wn)"><input type="checkbox" id="wgErst" style="width:auto;margin:0"> صفر کردن ترافیک مصرفی</label>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.8rem;color:var(--wn)"><input type="checkbox" id="wgEkey" style="width:auto;margin:0"> کلید جدید برای دستگاه (کانفیگ باید دوباره وارد شود)</label>
+  <div style="display:flex;gap:.5rem"><button class="btn" style="flex:1" onclick="wguSave()">ذخیره</button><button class="btn btn-e" onclick="$('wgEdit').classList.add('hid')">بستن</button></div>
+</div></div>
+
+<div id="hyEdit" class="modal hid"><div class="card" style="width:100%;max-width:420px">
+  <h3 id="hyETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت Hysteria 2</h3>
+  <input type="hidden" id="hyEu">
+  <label><bdi dir="ltr">In</bdi> — به کدام سرور وصل شود</label><select id="hyEen"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
+  <label>حجم (GB | 0=نامحدود)</label><input id="hyEq" type="number" step="0.5" min="0">
+  <label>تمدید: اعتبار از امروز (روز) — خالی/۰ = بدون تغییر</label><input id="hyEd" type="number" min="0" placeholder="0">
+  <div id="hyEexp" style="font-size:.76rem;color:var(--mu);margin:-.2rem 0 .5rem"></div>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.4rem"><input type="checkbox" id="hyEnever" style="width:auto;margin:0"> بدون انقضا</label>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.4rem;color:var(--wn)"><input type="checkbox" id="hyErst" style="width:auto;margin:0"> صفر کردن ترافیک مصرفی</label>
+  <label style="display:flex;align-items:center;gap:.4rem;margin-bottom:.8rem;color:var(--wn)"><input type="checkbox" id="hyEkey" style="width:auto;margin:0"> رمز جدید (لینک باید دوباره وارد شود)</label>
+  <div style="display:flex;gap:.5rem"><button class="btn" style="flex:1" onclick="hySave()">ذخیره</button><button class="btn btn-e" onclick="$('hyEdit').classList.add('hid')">بستن</button></div>
+</div></div>
+
 <div id="mtEdit" class="modal hid"><div class="card" style="width:100%;max-width:420px">
   <h3 id="mtETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت MTProto</h3>
   <input type="hidden" id="mtEu">
@@ -170,6 +197,8 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <button id="bTabU" class="tab-btn" onclick="swTab('u')">👥 SSH</button>
   <button id="bTabR" class="tab-btn" onclick="swTab('r')">🔮 Reality</button>
   <button id="bTabW" class="tab-btn" onclick="swTab('w')">🛡️ AmneziaWG</button>
+  <button id="bTabG" class="tab-btn" onclick="swTab('g')">🔑 WireGuard</button>
+  <button id="bTabY" class="tab-btn" onclick="swTab('y')">🚀 Hysteria 2</button>
   <button id="bTabN" class="tab-btn" onclick="swTab('n')">🐚 Snell</button>
   <button id="bTabM" class="tab-btn" onclick="swTab('m')">✈️ MTProto</button>
   <button id="bTabL" class="tab-btn" onclick="swTab('l')">🔒 TLS و دامنه</button>
@@ -190,7 +219,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
     </div>
     <div class="fsec">
       <div class="fsec-t">۱ · پروتکل‌ها <span class="fsec-s">هر چندتا که می‌خواهی تیک بزن؛ با یک بار ساخت، همه با همین نام ساخته می‌شوند</span></div>
-      <div id="ntp" class="pchips"><label class="pchip"><input type="checkbox" data-p="ssh" checked onchange="ntypeSw()"><span>SSH</span></label><label class="pchip"><input type="checkbox" data-p="rl"  onchange="ntypeSw()"><span>🔮 VLESS Reality</span></label><label class="pchip"><input type="checkbox" data-p="awg"  onchange="ntypeSw()"><span>🛡️ AmneziaWG</span></label><label class="pchip"><input type="checkbox" data-p="snell"  onchange="ntypeSw()"><span>🐚 Snell</span></label><label class="pchip"><input type="checkbox" data-p="mtp"  onchange="ntypeSw()"><span>✈️ MTProto تلگرام</span></label></div>
+      <div id="ntp" class="pchips"><label class="pchip"><input type="checkbox" data-p="ssh" checked onchange="ntypeSw()"><span>SSH</span></label><label class="pchip"><input type="checkbox" data-p="rl"  onchange="ntypeSw()"><span>🔮 VLESS Reality</span></label><label class="pchip"><input type="checkbox" data-p="awg"  onchange="ntypeSw()"><span>🛡️ AmneziaWG</span></label><label class="pchip"><input type="checkbox" data-p="wgu"  onchange="ntypeSw()"><span>🔑 WireGuard</span></label><label class="pchip"><input type="checkbox" data-p="hy2"  onchange="ntypeSw()"><span>🚀 Hysteria 2</span></label><label class="pchip"><input type="checkbox" data-p="snell"  onchange="ntypeSw()"><span>🐚 Snell</span></label><label class="pchip"><input type="checkbox" data-p="mtp"  onchange="ntypeSw()"><span>✈️ MTProto تلگرام</span></label></div>
     </div>
     <div class="fsec">
       <div class="fsec-t">۲ · مشخصات اکانت</div>
@@ -488,6 +517,50 @@ uname -r; modinfo amneziawg | head -3</pre>
       <select id="awgFmt" style="width:auto"><option value="conf">AmneziaWG / WireGuard (.conf)</option><option value="text">Plain details (.txt)</option><option value="json">JSON</option></select></div>
     <pre id="awgCapOut" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;margin:.4rem 0"></pre>
     <div id="awgPeers" style="margin:.6rem 0;overflow-x:auto"></div>
+  </div>
+</div>
+
+<div id="secG" class="hid">
+  <div class="card" id="wguCard">
+    <h3 style="margin-bottom:.6rem;color:var(--pr)">🔑 WireGuard (VPN کامل روی UDP)</h3>
+    <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">WireGuard استاندارد، با هر برنامهٔ WireGuard کار می‌کند. هر اکانت یک کلید و یک آدرس خودش را دارد و حجم و تاریخ انقضایش شمرده می‌شود؛ هر کلید فقط برای یک دستگاه است. توجه: WireGuard ساده مبهم‌سازی ندارد و فیلترینگ آن را راحت تشخیص می‌دهد؛ برای کاربران داخل ایران AmneziaWG مناسب‌تر است. نصب فقط با فشردن دکمه انجام می‌شود و به SSH، Dropbear و Snell دست نمی‌زند.</div>
+    <div id="wguStatus" style="font-size:.8rem;line-height:1.9;margin-bottom:.5rem"></div>
+    <div id="wguJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.5rem">
+      <button class="btn btn-s" id="wguInst" onclick="wguInstall()">نصب WireGuard</button>
+      <input id="wguPort" type="number" min="1024" max="65535" style="width:6.5rem" placeholder="UDP (auto)">
+      <button class="btn btn-s" id="wguTog" onclick="wguToggle()">فعال‌سازی</button>
+    </div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
+      <select id="wguFmt" style="width:auto"><option value="conf">WireGuard (.conf)</option><option value="text">Plain details (.txt)</option><option value="json">JSON</option></select></div>
+    <div id="wguBox" style="display:none;margin:.5rem 0;text-align:center">
+      <div id="wguBoxT" style="font-size:.76rem;color:var(--mu);margin-bottom:.3rem"></div>
+      <img id="wguQr" alt="QR" style="width:220px;max-width:100%;background:#fff;padding:6px;border-radius:8px;display:none">
+      <div id="wguLinkRow" style="display:none;gap:.4rem;margin-top:.4rem"><input id="wguLink" readonly style="flex:1;direction:ltr;text-align:left;font-size:.72rem" onclick="this.select()"><button class="btn btn-s" onclick="copyText($('wguLink').value)">📋</button></div>
+    </div>
+    <div id="wguPeers" style="margin:.6rem 0;overflow-x:auto"></div>
+  </div>
+</div>
+
+<div id="secY" class="hid">
+  <div class="card" id="hyCard">
+    <h3 style="margin-bottom:.6rem;color:var(--pr)">🚀 Hysteria 2 (پروکسی سریع روی UDP / QUIC)</h3>
+    <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">پروتکل QUIC با کنترل ازدحام سریع، مناسب خطوط پرتلفات؛ ترافیک شبیه HTTP/3 است و برای هر اکانت یک نام کاربری و رمز جدا دارد. حجم و تاریخ انقضا شمرده می‌شود. گواهی خودامضا ساخته می‌شود و لینک اکانت اثرانگشت آن را دارد (بدون ایمن‌نبودن اتصال). محدودیت: خروج از سرور ۲ (Out) برای این پروتکل پشتیبانی نمی‌شود، چون یک پروسه است و مسیر هر کاربر را جدا نمی‌کند؛ ورود از سرور ۲ (In) هست. کلاینت باید Hysteria 2 باشد (مثلاً v2rayN، NekoBox، Hiddify، Clash Meta). CK Client هنوز این پروتکل را نمی‌شناسد. نصب فقط با فشردن دکمه انجام می‌شود (فایل از GitHub دانلود و با SHA-256 چک می‌شود).</div>
+    <div id="hyStatus" style="font-size:.8rem;line-height:1.9;margin-bottom:.5rem"></div>
+    <div id="hyJob" style="font-size:.74rem;line-height:1.8;direction:ltr;text-align:left;margin-bottom:.5rem"></div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.5rem">
+      <button class="btn btn-s" id="hyInst" onclick="hyInstall()">نصب Hysteria 2</button>
+      <input id="hyPort" type="number" min="1" max="65535" style="width:6.5rem" placeholder="UDP (443)">
+      <button class="btn btn-s" id="hyTog" onclick="hyToggle()">فعال‌سازی</button>
+    </div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
+      <select id="hyFmt" style="width:auto"><option value="link">hy2:// link</option><option value="clash">Clash / Mihomo</option><option value="text">Plain details (.txt)</option></select></div>
+    <div id="hyBox" style="display:none;margin:.5rem 0;text-align:center">
+      <div id="hyBoxT" style="font-size:.76rem;color:var(--mu);margin-bottom:.3rem"></div>
+      <img id="hyQr" alt="QR" style="width:220px;max-width:100%;background:#fff;padding:6px;border-radius:8px">
+      <div style="display:flex;gap:.4rem;margin-top:.4rem"><input id="hyLink" readonly style="flex:1;direction:ltr;text-align:left;font-size:.72rem" onclick="this.select()"><button class="btn btn-s" onclick="copyText($('hyLink').value)">📋</button></div>
+    </div>
+    <div id="hyPeers" style="margin:.6rem 0;overflow-x:auto"></div>
   </div>
 </div>
 

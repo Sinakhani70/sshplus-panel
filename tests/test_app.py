@@ -1927,3 +1927,79 @@ class AwgKernelTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WireguardUserTests(unittest.TestCase):
+    @staticmethod
+    def P(n, ip, tm="direct", **k): return dict({"name": n, "pub": n[0].upper() * 43 + "=", "priv": "", "ip": ip, "q": 0.0, "exp": 0, "used": 0, "tm": tm, "en": "A"}, **k)
+
+    def cfg(self, *peers, port=40000):
+        return {"port": port, "on": True, "spub": "S" * 43 + "=", "spriv": app.enc("k"), "peers": list(peers)}
+
+    def test_server_conf_leaves_out_over_limit_and_blocked_peers(self):
+        a = self.P("ali", "10.78.0.2"); b = self.P("bob", "10.78.0.3", "tunnel"); c = self.P("cy", "10.78.0.4", q=1.0, used=2 * 1073741824)
+        t = app.wgu_server_conf(self.cfg(a, b, c))
+        self.assertIn("10.78.0.2/32", t); self.assertIn("10.78.0.3/32", t); self.assertNotIn("10.78.0.4/32", t)
+        self.assertNotIn("10.78.0.3/32", app.wgu_server_conf(self.cfg(a, b, c), tun_ok=False))
+        self.assertNotIn("Jc", t); self.assertNotIn("H1", t)
+
+    def test_client_conf_is_plain_wireguard(self):
+        t = app.wgu_client_conf(self.cfg(), dict(self.P("ali", "10.78.0.2"), priv=app.enc("PRIV")), "h.example")
+        self.assertIn("Address = 10.78.0.2/32", t); self.assertIn("Endpoint = h.example:40000", t)
+        for k in ("Jc", "Jmin", "S1", "H1", "HeaderProtectionKey"): self.assertNotIn(k + " =", t)
+
+    def test_ports_conflict_in_both_directions(self):
+        with mock.patch.object(app, "awg_udp_listeners", return_value=set()), mock.patch.object(app, "snell_ports_used", return_value=set()), \
+             mock.patch.object(app, "tconf", return_value={"WG_PORT": "51830"}):
+            with mock.patch.object(app, "awg_cfg", return_value={"port": 41000, "on": False}), mock.patch.object(app, "wgu_cfg", return_value={"port": 42000, "on": False}):
+                self.assertTrue(app.wgu_port_taken(41000)); self.assertTrue(app.wgu_port_taken(51830)); self.assertTrue(app.wgu_port_taken(51820))
+                self.assertTrue(app.awg_port_taken(42000)); self.assertFalse(app.awg_port_taken(43000)); self.assertFalse(app.wgu_port_taken(43000))
+                self.assertFalse(app.wgu_port_taken(42000, own=42000))
+
+    def test_one_tunnel_list_holds_both_protocols(self):
+        import tempfile
+        d = tempfile.mkdtemp(); keep = (app.AWG_TUNLIST, app.TNET)
+        app.AWG_TUNLIST = d + "/awg-tun.list"; app.TNET = "/nonexistent"
+        try:
+            a = {"peers": [self.P("a", "10.77.0.2", "tunnel"), self.P("b", "10.77.0.3")]}
+            with mock.patch.object(app, "wgu_cfg", return_value={"peers": [self.P("w", "10.78.0.2", "tunnel")]}):
+                app.tun_list_sync(a)
+            self.assertEqual(open(app.AWG_TUNLIST).read(), "10.77.0.2\n10.78.0.2\n")
+        finally: app.AWG_TUNLIST, app.TNET = keep
+
+    def test_cfg_ignores_bad_rows_and_bundle_holds_one_wg_account(self):
+        import tempfile
+        keep = app.WGUF; app.WGUF = tempfile.mkdtemp() + "/wgu.json"
+        try:
+            app.wjson(app.WGUF, {"port": 40000, "on": True, "peers": [self.P("ok", "10.78.0.2"), self.P("bad", "10.77.0.2"), self.P("1x", "10.78.0.3")]})
+            self.assertEqual([x["name"] for x in app.wgu_cfg()["peers"]], ["ok"])
+        finally: app.WGUF = keep
+        self.assertEqual(app.bundle_save({"items": [{"t": "wgu", "u": "a"}, {"t": "ssh", "u": "b"}]})[0], 400)
+
+
+class Hysteria2Tests(unittest.TestCase):
+    @staticmethod
+    def P(n, **k): return dict({"name": n, "pw": app.enc("pw-" + n), "q": 0.0, "exp": 0, "used": 0, "en": "A"}, **k)
+
+    def cfg(self, *peers):
+        return {"on": True, "port": 443, "sni": "www.bing.com", "pin": ":".join(["AB"] * 32), "secret": "s" * 32, "peers": list(peers)}
+
+    def test_yaml_lists_only_active_accounts_and_never_an_empty_user_list(self):
+        t = app.hy_yaml(self.cfg(self.P("ali"), self.P("bob", q=1.0, used=2 * 1073741824)))
+        self.assertIn('ali: "pw-ali"', t); self.assertNotIn("bob", t)
+        t0 = app.hy_yaml(self.cfg(self.P("bob", q=1.0, used=2 * 1073741824)))
+        self.assertIn("nobody-", t0); self.assertNotIn("pw-bob", t0)
+        self.assertIn("listen: :443", t); self.assertIn("127.0.0.1:%d" % app.HY_API, t)
+
+    def test_link_carries_pin_and_in_s2_port(self):
+        c = self.cfg(self.P("ali"))
+        u = app.hy_uri(c, c["peers"][0], "h.example", 443)
+        self.assertTrue(u.startswith("hy2://ali:pw-ali@h.example:443/?sni=www.bing.com&insecure=1&pinSHA256=AB:AB"))
+        self.assertTrue(u.endswith("#CK-ali"))
+
+    def test_udp_ports_are_shared_by_all_four_udp_protocols(self):
+        with mock.patch.object(app, "awg_udp_listeners", return_value=set()), mock.patch.object(app, "snell_ports_used", return_value=set()), \
+             mock.patch.object(app, "awg_cfg", return_value={"port": 41000}), mock.patch.object(app, "wgu_cfg", return_value={"port": 42000}), \
+             mock.patch.object(app, "hy_cfg", return_value={"port": 443}):
+            self.assertTrue(app.hy_port_taken(41000)); self.assertTrue(app.hy_port_taken(42000)); self.assertFalse(app.hy_port_taken(443))
+            self.assertTrue(app.awg_port_taken(443)); self.assertTrue(app.wgu_port_taken(443)); self.assertFalse(app.wgu_port_taken(42000))

@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.2.0
+- New **Hysteria 2** tab and protocol (QUIC over UDP): install from the official apernet/hysteria release (SHA-256 checked against its hashes.txt when readable), self-signed certificate whose SHA-256 pin is in the account link, one user:password per account, volume counted from Hysteria's own traffic API, expiry, In = server 2, `hy2://` link, Clash/Mihomo and text downloads, ▦ shows link + QR code with copy, a checkbox in the create-account tab, backup and restore. Service `sshplus-hy2`. Not supported: Out = server 2 (one process cannot route per user) and CK Client (it does not know the protocol). Not tested against a real client or server yet.
+- UDP port checks are one function now (AmneziaWG, WireGuard, Hysteria 2, Snell, UDPGW and other listeners); this also fixes re-enabling WireGuard on its own saved port after turning it off.
+
+## v2.1.0
+- WireGuard tab: ▦ shows a QR code of the account config (scan it in the WireGuard app); 🔗 shows the CK Client link in a box with a copy button.
+- New **WireGuard** tab and protocol (plain WireGuard for end users, next to AmneziaWG): one key and one address per account, volume / expiry / In-Out (server 2) like the other protocols, `.conf` / text / JSON downloads, CK Client link (one account per link, like AmneziaWG), a "WireGuard" checkbox in the create-account tab, backup and restore. Own interface `ckwg0`, subnet `10.78.0.0/24`, service `sshplus-wgu`; installed from the system package `wireguard-tools` (no PPA, no DKMS). It is separate from the WireGuard *tunnel* between the two servers. Plain WireGuard has no obfuscation and is reported to be easy for censorship systems to detect: AmneziaWG is the better choice for users inside Iran.
+- The tunnel's peer list is now written by one function for AmneziaWG and WireGuard accounts together (two writers would erase each other's lines). UDP ports are checked across AmneziaWG, WireGuard, the tunnel's WireGuard, Snell and UDPGW in both directions.
+
 ## v2.0.0
 - Create-account tab: protocol checkboxes (SSH, Reality, AmneziaWG, Snell, MTProto). One click creates the account in every ticked protocol under the same name; failures are listed per protocol.
 - Snell: the key choice now defaults to "Automatic": a new key is made and linked to the account, so no key has to be created first (you can still pick a free key).

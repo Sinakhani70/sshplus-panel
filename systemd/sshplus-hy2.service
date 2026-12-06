@@ -1,0 +1,12 @@
+[Unit]
+Description=SSH Plus Hysteria 2 server (QUIC / UDP proxy for end users)
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/hysteria server -c /etc/SSHPlus/hy2.yaml
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65535
+[Install]
+WantedBy=multi-user.target
