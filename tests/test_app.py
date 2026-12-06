@@ -2003,3 +2003,24 @@ class Hysteria2Tests(unittest.TestCase):
              mock.patch.object(app, "hy_cfg", return_value={"port": 443}):
             self.assertTrue(app.hy_port_taken(41000)); self.assertTrue(app.hy_port_taken(42000)); self.assertFalse(app.hy_port_taken(443))
             self.assertTrue(app.awg_port_taken(443)); self.assertTrue(app.wgu_port_taken(443)); self.assertFalse(app.wgu_port_taken(42000))
+
+
+class LatencyTests(unittest.TestCase):
+    def test_telemt_goes_straight_to_the_data_centres_and_xray_does_not_sniff(self):
+        c = {"port": 443, "domain": "www.microsoft.com", "users": [], "on": True}
+        self.assertIn("use_middle_proxy = false", app.mtp_toml(c, "203.0.113.5"))
+        self.assertIn("Nice=-5", app.mtp_unit_text())
+        x = {"on": True, "port": 443, "sni": "www.microsoft.com", "fp": "chrome", "priv": app.enc("k"), "pbk": "p", "sid": "ab", "tests": [], "peers": []}
+        self.assertNotIn("sniffing", json.dumps(app.rl_xray_config(x)))
+
+    def test_proxies_run_before_the_panel(self):
+        d = os.path.join(os.path.dirname(__file__), "..", "systemd")
+        for f in ("sshplus-xray.service", "sshplus-snell@.service", "sshplus-stunnel.service", "sshplus-hy2.service"): self.assertIn("Nice=-5", open(os.path.join(d, f)).read(), f)
+        self.assertIn("Nice=10", open(os.path.join(d, "sshplus-panel.service")).read())
+
+
+class Hysteria2VersionTests(unittest.TestCase):
+    def test_version_skips_the_ascii_logo(self):
+        out = "░█░█░█░█░█▀▀░▀█▀░█▀▀░█▀▄░▀█▀░█▀█\n░█▀█░░█░░▀▀█░░█░░█▀▀░█▀▄░░█░░█▀█\n\nVersion:\tv2.6.2\nBuildDate:\t2025-01-01\n"
+        with mock.patch.object(app, "cmd", return_value=(0, out, "")): self.assertEqual(app.hy_version(), "v2.6.2")
+        with mock.patch.object(app, "cmd", return_value=(0, "garbage", "")): self.assertEqual(app.hy_version(), "")
