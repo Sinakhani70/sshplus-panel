@@ -8,5 +8,6 @@ ExecStart=/usr/local/bin/hysteria server -c /etc/SSHPlus/hy2.yaml
 Restart=on-failure
 RestartSec=5
 LimitNOFILE=65535
+Nice=-5
 [Install]
 WantedBy=multi-user.target

@@ -66,8 +66,8 @@ Tabs, in order: **Create account · SSH · Reality · AmneziaWG · WireGuard · 
 - **Hysteria 2 (QUIC / UDP):** one `user:password` per account, quota and expiry, In = server 2; `hy2://` link with a QR code, Clash/Mihomo and text downloads. The binary is downloaded from the official GitHub release when you press Install. Self-signed certificate, pinned in the link. No Out = server 2 and no CK Client support.
 - **Snell (Surge protocol):** one key = one port + PSK; the account is linked to a key. When you create a Snell account the key can be created **automatically**. Versions v1–v6 (v1–v3 are served by the open-source `open-snell`).
 - **MTProto (Telegram, Telemt):** Fake-TLS proxy with per-account quota, expiry and IP limit; `tg://` link.
-- **In / Out for Snell, AmneziaWG and Reality** too (enter through server 2 and/or leave through server 2), same as SSH accounts.
-- **CK Client link tab:** tick accounts (SSH, Reality, Snell) and get **one** link that CK Client imports in one go; AmneziaWG accounts get their own link each (the client takes an AmneziaWG config only as a single profile; the 🔗 button in the AmneziaWG tab gives the same link). MTProto is not supported by CK Client.
+- **In / Out for Snell, AmneziaWG, WireGuard and Reality** too (enter through server 2 and/or leave through server 2), same as SSH accounts. Hysteria 2 supports In only.
+- **CK Client link tab:** tick accounts (SSH, Reality, Snell) and get **one** link that CK Client imports in one go; AmneziaWG and WireGuard accounts get their own link each (the client takes such a config only as a single profile; the 🔗 button in their tabs gives the same link). Hysteria 2 is not supported by CK Client: use its `hy2://` link or QR code in another client. MTProto is not supported by CK Client.
 - Details per protocol: [`docs/`](docs/); structure and behaviour map: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ### Requirements
@@ -198,7 +198,7 @@ Everything the panel owns lives in `/etc/CK.VPN` (`panel/` = code, `data/` = set
 | `/opt/sshplus-panel/` | panel (`app.py`, `index.html`) |
 | `/etc/SSHPlus/panel.json` | panel login and port |
 | `/etc/SSHPlus/users.db` | SSH account list (`/root/users.db` is a symlink to it) |
-| `/etc/SSHPlus/awg.json`, `wgu.json`, `hy2.json`, `reality.json`, `snell.json`, `mtp.json`, `bundles.json` | AmneziaWG, Reality, Snell, MTProto accounts and settings; CK Client links |
+| `/etc/SSHPlus/awg.json`, `wgu.json`, `hy2.json`, `reality.json`, `snell.json`, `mtp.json`, `bundles.json` | AmneziaWG, WireGuard, Hysteria 2, Reality, Snell, MTProto accounts and settings; CK Client links |
 | `/etc/CK.VPN/telemt/` | MTProto (Telemt) config (`/etc/telemt` is a symlink to it) |
 | `/etc/SSHPlus/ports.json`, `badvpn.conf` | SSH / Dropbear / tunnel-Dropbear / game-Dropbear ports, UDPGW settings |
 | `/etc/SSHPlus/meta.json` | per-account data (encrypted passwords, quota, usage, subscription token) |
@@ -325,15 +325,17 @@ Use this software only on servers you own or administer, and in accordance with 
 
 ### پروتکل‌ها و تب‌های بیشتر (نسخهٔ ۲)
 
-ترتیب تب‌ها: **ساخت اکانت · SSH · Reality · AmneziaWG · Snell · MTProto · TLS و دامنه · تانل · آمار · تنظیمات سرور · لینک CK Client**.
+ترتیب تب‌ها: **ساخت اکانت · SSH · Reality · AmneziaWG · WireGuard · Hysteria 2 · Snell · MTProto · TLS و دامنه · تانل · آمار · تنظیمات سرور · لینک CK Client**.
 
-- **ساخت اکانت (تب اول):** یک یا چند پروتکل را تیک بزن (SSH، Reality، AmneziaWG، Snell، MTProto)؛ با یک کلیک اکانت با همان نام در همه‌شان ساخته می‌شود. ساخت دسته‌ای (SSH) زیر آن است. نوع اتصال SSH: معمولی + TLS، فقط معمولی، فقط TLS، Game و **معمولی + TLS + Game** (فقط مستقیم: یک اکانت که روی پورت‌های معمولی، TLS و Game کار می‌کند).
+- **ساخت اکانت (تب اول):** یک یا چند پروتکل را تیک بزن (SSH، Reality، AmneziaWG، WireGuard، Hysteria 2، Snell، MTProto)؛ با یک کلیک اکانت با همان نام در همه‌شان ساخته می‌شود. ساخت دسته‌ای (SSH) زیر آن است. نوع اتصال SSH: معمولی + TLS، فقط معمولی، فقط TLS، Game و **معمولی + TLS + Game** (فقط مستقیم: یک اکانت که روی پورت‌های معمولی، TLS و Game کار می‌کند).
 - **VLESS Reality (Xray):** برای هر اکانت UUID، حجم، انقضا و محدودیت IP همزمان؛ قالب لینک، Clash/Mihomo و Xray.
 - **AmneziaWG نسخهٔ ۳.۱ / ۲.۰:** وایرگارد مبهم‌شده، برای هر اکانت یک کلید و آدرس؛ دانلود `.conf`، JSON و متن. نسخهٔ ۳.۱ کرنل لینوکس ۶.۷ یا بالاتر می‌خواهد: تب کرنل را نشان می‌دهد و دکمهٔ **نصب کرنل ۶.۷+** دارد (کرنل HWE اوبونتو؛ سرور را ری‌استارت نمی‌کند: خودت ری‌استارت کن، بعد AmneziaWG را نصب کن). پنل هیچ‌وقت خودش سیستم را آپدیت یا ری‌استارت نمی‌کند.
+- **WireGuard (ساده):** برای هر اکانت یک کلید و آدرس (اینترفیس `ckwg0`، زیرشبکهٔ 10.78.0.0/24)، حجم، انقضا و In/Out مثل بقیه؛ دانلود `.conf`، JSON و متن، **QR کد** و لینک CK Client. از بستهٔ `wireguard-tools` سیستم نصب می‌شود. WireGuard ساده مبهم‌سازی ندارد و طبق گزارش‌های رایج (تأییدنشده) فیلترینگ آن را راحت تشخیص می‌دهد؛ برای کاربران داخل ایران AmneziaWG بهتر است.
+- **Hysteria 2 (QUIC / UDP):** برای هر اکانت یک `user:password`، حجم و انقضا، فقط In = سرور ۲؛ لینک `hy2://` با **QR کد و دکمهٔ کپی**، دانلود Clash/Mihomo و متن. فایل برنامه با دکمهٔ نصب از انتشار رسمی GitHub دانلود می‌شود. گواهی خودامضا و اثرانگشتش در لینک است. خروج از سرور ۲ (Out) و CK Client پشتیبانی نمی‌شود.
 - **Snell (پروتکل Surge):** هر کلید = یک پورت + PSK؛ اکانت به یک کلید وصل می‌شود. موقع ساخت اکانت Snell کلید می‌تواند **خودکار** ساخته شود. نسخه‌های v1 تا v6 (v1 تا v3 با `open-snell` متن‌باز اجرا می‌شوند).
 - **MTProto (تلگرام، Telemt):** پروکسی Fake-TLS با حجم، انقضا و محدودیت IP برای هر اکانت؛ لینک `tg://`.
-- **In / Out برای Snell، AmneziaWG و Reality** هم هست (ورود از سرور ۲ و/یا خروج از سرور ۲)، مثل اکانت‌های SSH.
-- **تب لینک CK Client:** اکانت‌ها (SSH، Reality، Snell) را تیک بزن و **یک** لینک بگیر که CK Client یکجا وارد می‌کند؛ اکانت‌های AmneziaWG هرکدام لینک جدا می‌گیرند (کلاینت کانفیگ AmneziaWG را فقط تک‌پروفایل می‌پذیرد؛ دکمهٔ 🔗 در تب AmneziaWG همین لینک را می‌دهد). MTProto را CK Client پشتیبانی نمی‌کند.
+- **In / Out برای Snell، AmneziaWG، WireGuard و Reality** هم هست (ورود از سرور ۲ و/یا خروج از سرور ۲)، مثل اکانت‌های SSH. Hysteria 2 فقط In دارد.
+- **تب لینک CK Client:** اکانت‌ها (SSH، Reality، Snell) را تیک بزن و **یک** لینک بگیر که CK Client یکجا وارد می‌کند؛ اکانت‌های AmneziaWG و WireGuard هرکدام لینک جدا می‌گیرند (کلاینت چنین کانفیگی را فقط تک‌پروفایل می‌پذیرد؛ دکمهٔ 🔗 در تبشان همین لینک را می‌دهد). MTProto و Hysteria 2 را CK Client پشتیبانی نمی‌کند (برای Hysteria 2 از لینک `hy2://` یا QR در کلاینت دیگر استفاده کن).
 - جزئیات هر پروتکل: [`docs/`](docs/)؛ نقشهٔ ساختار و رفتار: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ### پیش‌نیازها
@@ -464,7 +466,7 @@ sysctl net.ipv4.tcp_congestion_control
 | `/opt/sshplus-panel/` | پنل (`app.py` و `index.html`) |
 | `/etc/SSHPlus/panel.json` | ورود و پورت پنل |
 | `/etc/SSHPlus/users.db` | فهرست اکانت‌های SSH (`/root/users.db` symlink به آن است) |
-| `/etc/SSHPlus/awg.json` و `wgu.json` و `hy2.json` و `reality.json` و `snell.json` و `mtp.json` و `bundles.json` | اکانت‌ها و تنظیمات AmneziaWG، Reality، Snell، MTProto و لینک‌های CK Client |
+| `/etc/SSHPlus/awg.json` و `wgu.json` و `hy2.json` و `reality.json` و `snell.json` و `mtp.json` و `bundles.json` | اکانت‌ها و تنظیمات AmneziaWG، WireGuard، Hysteria 2، Reality، Snell، MTProto و لینک‌های CK Client |
 | `/etc/CK.VPN/telemt/` | کانفیگ MTProto (Telemt)؛ `/etc/telemt` symlink به آن است |
 | `/etc/SSHPlus/ports.json` و `badvpn.conf` | پورت‌های SSH / Dropbear / Dropbear تانل و تنظیمات UDPGW |
 | `/etc/SSHPlus/meta.json` | اطلاعات هر اکانت (رمز رمزنگاری‌شده، حجم، مصرف، توکن اشتراک) |
