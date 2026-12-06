@@ -1,12 +1,15 @@
 package vless
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/metacubex/mihomo/adapter/outbound"
 	"github.com/metacubex/mihomo/common/structure"
@@ -150,6 +153,42 @@ func NewHysteria2(node map[string]any, dialAddr string) (*Client, error) {
 		return nil, fmt.Errorf("Hysteria2: %w", err)
 	}
 	return &Client{a: a, addr: net.JoinHostPort(fmt.Sprint(m["server"]), fmt.Sprint(m["port"]))}, nil
+}
+
+// RoundTrip is the latency through the server: a tiny HTTP request to a public address, timed from the
+// write to the first byte of the answer. (Timing the TCP "connect" through Hysteria 2 shows ~1 ms: the
+// stream is opened lazily, nothing is sent until the first write.) The QUIC session is set up before the
+// clock starts, so the number is the round trip, not the handshake; it includes the server's own hop to
+// the target, which is a few ms for an anycast address.
+func (c *Client) RoundTrip(ctx context.Context) (time.Duration, error) {
+	var lastErr error
+	for _, target := range []string{"1.1.1.1:80", "1.0.0.1:80"} {
+		conn, err := c.DialTCP(ctx, target)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		d, err := func() (time.Duration, error) {
+			defer conn.Close()
+			if dl, ok := ctx.Deadline(); ok {
+				conn.SetDeadline(dl)
+			}
+			start := time.Now()
+			if _, err := conn.Write([]byte("HEAD / HTTP/1.1\r\nHost: " + target + "\r\nConnection: close\r\n\r\n")); err != nil {
+				return 0, err
+			}
+			var b [1]byte
+			if _, err := io.ReadFull(conn, b[:]); err != nil {
+				return 0, err
+			}
+			return time.Since(start), nil
+		}()
+		if err == nil {
+			return d, nil
+		}
+		lastErr = err
+	}
+	return 0, lastErr
 }
 
 // ExplainHy2 turns the usual Hysteria 2 failures into advice.
