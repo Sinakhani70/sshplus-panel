@@ -1975,3 +1975,31 @@ class WireguardUserTests(unittest.TestCase):
             self.assertEqual([x["name"] for x in app.wgu_cfg()["peers"]], ["ok"])
         finally: app.WGUF = keep
         self.assertEqual(app.bundle_save({"items": [{"t": "wgu", "u": "a"}, {"t": "ssh", "u": "b"}]})[0], 400)
+
+
+class Hysteria2Tests(unittest.TestCase):
+    @staticmethod
+    def P(n, **k): return dict({"name": n, "pw": app.enc("pw-" + n), "q": 0.0, "exp": 0, "used": 0, "en": "A"}, **k)
+
+    def cfg(self, *peers):
+        return {"on": True, "port": 443, "sni": "www.bing.com", "pin": ":".join(["AB"] * 32), "secret": "s" * 32, "peers": list(peers)}
+
+    def test_yaml_lists_only_active_accounts_and_never_an_empty_user_list(self):
+        t = app.hy_yaml(self.cfg(self.P("ali"), self.P("bob", q=1.0, used=2 * 1073741824)))
+        self.assertIn('ali: "pw-ali"', t); self.assertNotIn("bob", t)
+        t0 = app.hy_yaml(self.cfg(self.P("bob", q=1.0, used=2 * 1073741824)))
+        self.assertIn("nobody-", t0); self.assertNotIn("pw-bob", t0)
+        self.assertIn("listen: :443", t); self.assertIn("127.0.0.1:%d" % app.HY_API, t)
+
+    def test_link_carries_pin_and_in_s2_port(self):
+        c = self.cfg(self.P("ali"))
+        u = app.hy_uri(c, c["peers"][0], "h.example", 443)
+        self.assertTrue(u.startswith("hy2://ali:pw-ali@h.example:443/?sni=www.bing.com&insecure=1&pinSHA256=AB:AB"))
+        self.assertTrue(u.endswith("#CK-ali"))
+
+    def test_udp_ports_are_shared_by_all_four_udp_protocols(self):
+        with mock.patch.object(app, "awg_udp_listeners", return_value=set()), mock.patch.object(app, "snell_ports_used", return_value=set()), \
+             mock.patch.object(app, "awg_cfg", return_value={"port": 41000}), mock.patch.object(app, "wgu_cfg", return_value={"port": 42000}), \
+             mock.patch.object(app, "hy_cfg", return_value={"port": 443}):
+            self.assertTrue(app.hy_port_taken(41000)); self.assertTrue(app.hy_port_taken(42000)); self.assertFalse(app.hy_port_taken(443))
+            self.assertTrue(app.awg_port_taken(443)); self.assertTrue(app.wgu_port_taken(443)); self.assertFalse(app.wgu_port_taken(42000))

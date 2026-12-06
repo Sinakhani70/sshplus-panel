@@ -574,7 +574,7 @@ def snell_ports_used():
 
 def snell_port_taken(pt):
   pc=rjson(PORTS,{})
-  if any(pt==x["port"] and x["on"] for x in (awg_cfg(),wgu_cfg())): return True   # the AmneziaWG / WireGuard UDP ports (Snell v5 also listens on UDP)
+  if any(pt==x["port"] and x["on"] for x in (awg_cfg(),wgu_cfg(),hy_cfg())): return True   # the AmneziaWG / WireGuard / Hysteria UDP ports (Snell v5 also listens on UDP)
   return pt in {22,2053}|set(sshd_ports())|{to_port(x) for k in ("db","tdb","gdb") for x in pc.get(k,[])}|set(tls_taken())|snell_ports_used()
 
 def snell_toggle(d):
@@ -1301,10 +1301,14 @@ def awg_udp_listeners():
     if len(f)>=4 and f[3].rpartition(":")[2].isdigit(): s.add(int(f[3].rpartition(":")[2]))
   return s
 
-def awg_port_taken(pt,own=0):
-  # UDP: Snell v5 listens on UDP next to its TCP port (QUIC mode), UDPGW uses 7300/7301 (loopback), the WireGuard tab's port, and any other UDP listener
-  wp=wgu_cfg()
-  return (bool(wp["port"]) and pt==wp["port"] and pt!=own) or pt in snell_ports_used() or pt in (7300,7301) or (pt in awg_udp_listeners() and pt!=own)
+def udp_taken(pt,mine,own=0):
+  # UDP: the saved ports of the other UDP protocols (AmneziaWG / WireGuard / Hysteria 2; `mine` = the asking one, its own saved port is fine), Snell v5 (QUIC next to its TCP port),
+  # UDPGW (7300/7301, loopback) and any other UDP listener (`own` = the port the asking protocol currently listens on)
+  for k,f in (("awg",awg_cfg),("wgu",wgu_cfg),("hy2",hy_cfg)):
+    if k!=mine and f()["port"]==pt: return True
+  return pt in snell_ports_used() or pt in (7300,7301) or (pt in awg_udp_listeners() and pt!=own)
+
+def awg_port_taken(pt,own=0): return udp_taken(pt,"awg",own)
 
 def awg_random_port():
   import random
@@ -2642,9 +2646,17 @@ def wgu_install():
   return 200,{"ok":1}
 
 def wgu_port_taken(pt,own=0):
-  # UDP: the AmneziaWG port, the tunnel's WireGuard port, Snell v5, UDPGW and any other UDP listener
-  ac=awg_cfg()
-  return (pt==ac["port"] and bool(ac["port"])) or pt in (51820,51821,to_port(tconf().get("WG_PORT",51820))) or awg_port_taken(pt,own)
+  # also the tunnel's own WireGuard port and the usual defaults
+  return pt in (51820,51821,to_port(tconf().get("WG_PORT",51820))) or udp_taken(pt,"wgu",own)
+
+def hy_port_taken(pt,own=0): return udp_taken(pt,"hy2",own)
+
+def hy_random_port():
+  import random
+  for _ in range(200):
+    p=random.SystemRandom().randint(10000,59999)
+    if not hy_port_taken(p) and not snell_port_taken(p): return p
+  return 0
 
 def wgu_random_port():
   import random
@@ -2772,6 +2784,194 @@ def wgu_loop_once():
 def wgu_loop():
   while True:
     try: wgu_loop_once()
+    except Exception: pass
+    time.sleep(USAGE_TICK)
+
+# ---- Hysteria 2 (QUIC / UDP proxy, tab "Hysteria 2"): one process, user:password accounts, volume counted from its traffic-stats API. No Out = server 2 (one process cannot route per user)
+HYF="/etc/SSHPlus/hy2.json"; HY_CONF="/etc/SSHPlus/hy2.yaml"; HY_CRT="/etc/SSHPlus/hy2.crt"; HY_KEY="/etc/SSHPlus/hy2.key"; HY_BIN="/usr/local/bin/hysteria"; HY_UNIT="sshplus-hy2"; HY_API=10086
+HYS={"run":False,"steps":[],"ok":None}; HYL=threading.Lock(); HY_LOCK=threading.RLock()
+HY_SNI_RE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,251}\.[A-Za-z]{2,}\Z"); HY_PIN_RE=re.compile(r"^([0-9A-F]{2}:){31}[0-9A-F]{2}\Z")
+HY_FORMATS={"link":("txt","hy2:// link"),"clash":("yaml","Clash / Mihomo"),"text":("txt","Plain details")}
+
+def hy_cfg():
+  d=rjson(HYF,{}); peers=[]
+  for x in d.get("peers",[]):
+    if not isinstance(x,dict) or not AWG_NAME_RE.match(str(x.get("name",""))) or not x.get("pw"): continue
+    try: peers.append({"name":x["name"],"pw":str(x["pw"]),"q":max(0.0,float(x.get("q",0) or 0)),"exp":int(x.get("exp",0) or 0),"used":int(x.get("used",0) or 0),"en":en_norm(x.get("en"))})
+    except (ValueError,TypeError): continue
+  sni=str(d.get("sni","")); pin=str(d.get("pin",""))
+  return {"on":bool(d.get("on")),"port":to_port(d.get("port")),"sni":sni if HY_SNI_RE.match(sni) else "","pin":pin if HY_PIN_RE.match(pin) else "","secret":str(d.get("secret","")),"peers":peers}
+
+def hy_save(c): wjson(HYF,{k:c[k] for k in ("on","port","sni","pin","secret","peers")})
+def hy_active(x,today=None): return not awg_over(x,today)
+
+def hy_yaml(c,today=None):
+  act=[x for x in c["peers"] if hy_active(x,today)]
+  t="listen: :%d\ntls:\n  cert: %s\n  key: %s\nauth:\n  type: userpass\n  userpass:\n"%(c["port"],HY_CRT,HY_KEY)
+  t+="".join('    %s: "%s"\n'%(x["name"],dec(x["pw"])) for x in act) or '    nobody-%s: "%s"\n'%(c["secret"][:6],c["secret"])           # an empty list is refused by Hysteria: one account nobody has the password of
+  return t+"trafficStats:\n  listen: 127.0.0.1:%d\n  secret: %s\nmasquerade:\n  type: proxy\n  proxy:\n    url: https://%s/\n    rewriteHost: true\n"%(HY_API,c["secret"],c["sni"])
+
+def hy_write(c):
+  old=os.umask(0o077)
+  try: open(HY_CONF,"w").write(hy_yaml(c))
+  finally: os.umask(old)
+
+def hy_cert(sni):
+  # self-signed ECDSA certificate for the SNI; clients pin its SHA-256 (the link carries it). returns (pin, error)
+  rc,_,er=_run(["openssl","req","-x509","-newkey","ec","-pkeyopt","ec_paramgen_curve:prime256v1","-nodes","-days","3650","-subj","/CN="+sni,"-keyout",HY_KEY,"-out",HY_CRT])
+  if rc!=0: return "",er or "openssl failed"
+  os.chmod(HY_KEY,0o600)
+  rc,o,er=_run(["openssl","x509","-noout","-fingerprint","-sha256","-in",HY_CRT])
+  pin=o.partition("=")[2].strip().upper()
+  return (pin,"") if rc==0 and HY_PIN_RE.match(pin) else ("",er or "fingerprint failed")
+
+def hy_traffic():
+  # {name: bytes up+down since the last read}; None when the API does not answer
+  import urllib.request
+  c=hy_cfg()
+  try:
+    rq=urllib.request.Request("http://127.0.0.1:%d/traffic?clear=1"%HY_API,headers={"Authorization":c["secret"]})
+    d=json.loads(urllib.request.urlopen(rq,timeout=5).read().decode())
+    return {k:int(v.get("tx",0))+int(v.get("rx",0)) for k,v in d.items() if isinstance(v,dict)}
+  except Exception: return None
+
+def hy_uri(c,x,host,port):
+  from urllib.parse import quote
+  return "hy2://%s:%s@%s:%d/?sni=%s&insecure=1&pinSHA256=%s#%s"%(quote(x["name"],safe=""),quote(dec(x["pw"]),safe=""),host,port,c["sni"],c["pin"],quote("CK-"+x["name"]))
+
+def hy_peer_file(name,fmt,host):
+  c=hy_cfg(); x=next((y for y in c["peers"] if y["name"]==name),None)
+  if not x or not c["pin"] or fmt not in HY_FORMATS: return None
+  h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else (pub_ip()[0] or "SERVER_IP")
+  h,pt=in_ep(x.get("en"),c["port"],h,True)
+  if fmt=="link": t=hy_uri(c,x,h,pt)+"\n"
+  elif fmt=="clash":
+    t="proxies:\n  - name: CK-%s\n    type: hysteria2\n    server: %s\n    port: %d\n    password: \"%s:%s\"\n    sni: %s\n    skip-cert-verify: true\n"%(name,h,pt,x["name"],dec(x["pw"]),c["sni"])
+  else: t="CK.VPN Hysteria 2 account %s\nServer : %s\nUDP port: %d\nAuth   : %s:%s\nSNI    : %s\nCertificate pin (SHA-256): %s\nUse a Hysteria 2 client (insecure=1 with the pin, because the certificate is self-signed)\n"%(name,h,pt,x["name"],dec(x["pw"]),c["sni"],c["pin"])
+  return t,"ck-hy2-%s%s.%s"%(name,"" if fmt=="link" else "-"+fmt,HY_FORMATS[fmt][0])
+
+def hy_state():
+  c=hy_cfg(); now=int(time.time()); dump_ok=os.path.exists(HY_BIN)
+  with HYL: job=json.loads(json.dumps(HYS))
+  ver=((cmd([HY_BIN,"version"])[1].splitlines() or [""])[0][:60]) if dump_ok else ""
+  rows=[{"u":x["name"],"q":x["q"],"ugb":fmt_traffic(x["used"]),"exp":(datetime(1970,1,1)+timedelta(days=x["exp"])).strftime("%Y-%m-%d") if x["exp"] else "Never",
+         "dl":max(0,x["exp"]-int(now//86400)) if x["exp"] else 0,"over":awg_over(x),"en":x.get("en","A"),"inw":in_skipped(x.get("en"),c["port"])} for x in c["peers"]]
+  return {"installed":dump_ok,"ver":ver,"on":c["on"],"up":cmd(["systemctl","is-active",HY_UNIT])[0]==0,"port":c["port"],"sni":c["sni"],"fw":fw_kind(),"job":job,"peers":rows}
+
+def hy_install_job():
+  def step(label,ok,txt=""):
+    with HYL: HYS["steps"].append({"t":label,"ok":ok,"x":txt[-300:]})
+  def run(label,c,t=300):
+    try: r=subprocess.run(c,capture_output=True,text=True,timeout=t,env=ENV); ok=r.returncode==0; out=r.stdout+r.stderr
+    except Exception as e: ok=False; out=str(e)
+    step(label,ok,out); return ok
+  import tempfile
+  try:
+    asset={"x86_64":"hysteria-linux-amd64","amd64":"hysteria-linux-amd64","aarch64":"hysteria-linux-arm64","arm64":"hysteria-linux-arm64"}.get(cmd(["uname","-m"])[1])
+    if not asset: step("unsupported CPU: "+cmd(["uname","-m"])[1],False); return
+    tmp=tempfile.mkdtemp(prefix="hy2")
+    try:
+      base="https://github.com/apernet/hysteria/releases/latest/download/"; f=tmp+"/hysteria"
+      if not run("download "+asset+" (latest Hysteria 2 release)",["curl","-fsSL","--max-time","180","-o",f,base+asset],200): return
+      rc,hs,_=cmd(["curl","-fsSL","--max-time","30",base+"hashes.txt"],40)
+      m=re.search(r"([0-9a-fA-F]{64})\s+\S*%s\s*$"%re.escape(asset),hs,re.M) if rc==0 else None
+      real=hashlib.sha256(open(f,"rb").read()).hexdigest()
+      if m and m.group(1).lower()!=real: step("checksum MISMATCH: the download is not the published file",False,"expected %s got %s"%(m.group(1),real)); return
+      step("checksum "+("verified (SHA-256 matches hashes.txt)" if m else "NOT verified: hashes.txt could not be read"),True)
+      os.chmod(f,0o755); shutil.copy(f,HY_BIN+".new"); os.replace(HY_BIN+".new",HY_BIN)
+    finally: shutil.rmtree(tmp,ignore_errors=True)
+    v=cmd([HY_BIN,"version"])[1].splitlines()[:1]
+    step("Hysteria installed: "+(v[0][:60] if v else "?"),bool(v))
+  finally:
+    with HYL: HYS["run"]=False; HYS["ok"]=bool(HYS["steps"]) and all(s["ok"] for s in HYS["steps"])
+
+def hy_install():
+  with HYL:
+    if HYS["run"]: return 200,{"ok":1,"running":True}
+    HYS.update(run=True,steps=[],ok=None)
+  threading.Thread(target=hy_install_job,daemon=True).start()
+  return 200,{"ok":1}
+
+def hy_toggle(d):
+  with HY_LOCK: return _hy_toggle_impl(d)
+
+def _hy_toggle_impl(d):
+  c=hy_cfg()
+  if not d.get("on"):
+    cmd(["systemctl","disable","--now",HY_UNIT],60)
+    if c["on"] and c["port"]: awg_fw(c["port"],False)
+    c["on"]=False; hy_save(c); return 200,dict(hy_state(),ok=1)
+  if not os.path.exists(HY_BIN): return 400,{"ok":0,"msg":"Hysteria is not installed (press Install first)"}
+  pt=to_port(d.get("port")) or c["port"] or (443 if not hy_port_taken(443) else hy_random_port())
+  if not pt: return 400,{"ok":0,"msg":"No free UDP port found"}
+  if hy_port_taken(pt,c["port"] if c["on"] else 0): return 400,{"ok":0,"msg":"This UDP port is used by another listener, AmneziaWG, WireGuard, Snell or UDPGW"}
+  if c["on"] and pt!=c["port"]: awg_fw(c["port"],False)
+  if not c["pin"] or not (os.path.exists(HY_CRT) and os.path.exists(HY_KEY)):
+    c["sni"]=c["sni"] or "www.bing.com"; pin,er=hy_cert(c["sni"])
+    if er: return 500,{"ok":0,"msg":er}
+    c["pin"]=pin
+  if not c["secret"]: c["secret"]=secrets.token_hex(16)
+  c["port"]=pt; c["on"]=True; hy_save(c); hy_write(c); awg_fw(pt,True)
+  cmd(["systemctl","enable",HY_UNIT]); cmd(["systemctl","restart",HY_UNIT],60); time.sleep(2)
+  if cmd(["systemctl","is-active",HY_UNIT])[0]!=0:
+    _,j,_=cmd(["journalctl","-u",HY_UNIT,"-n","6","--no-pager","-o","cat"])
+    return 500,dict(hy_state(),ok=0,msg="Hysteria did not start: "+j[-250:])
+  return 200,dict(hy_state(),ok=1)
+
+def hy_restart_if_changed(c):
+  try: cur=open(HY_CONF).read()
+  except OSError: cur=""
+  if cur!=hy_yaml(c):
+    hy_write(c)
+    if c["on"]: cmd(["systemctl","restart",HY_UNIT],60)
+
+def hy_peer_save(d):
+  with HY_LOCK: return _hy_peer_save_impl(d)
+
+def _hy_peer_save_impl(d):
+  c=hy_cfg(); n=str(d.get("u","")).strip(); edit=bool(d.get("edit")); x=next((y for y in c["peers"] if y["name"]==n),None)
+  if not os.path.exists(HY_BIN) or not c["pin"]: return 400,{"ok":0,"msg":"Enable Hysteria 2 once first (Hysteria 2 tab)"}
+  if edit and not x: return 404,{"ok":0,"msg":"Not found"}
+  if not edit:
+    if not AWG_NAME_RE.match(n): return 400,{"ok":0,"msg":"Name: letters, digits, _ and - (starts with a letter, max 24)"}
+    if x: return 400,{"ok":0,"msg":"An account with this name exists"}
+    x={"name":n,"pw":enc(secrets.token_urlsafe(16)),"q":0.0,"exp":0,"used":0,"en":"A"}; c["peers"].append(x)
+  elif d.get("newkey"): x["pw"]=enc(secrets.token_urlsafe(16))
+  old_en=x.get("en","A"); new_en,er=en_check(d,old_en)
+  if er: return er
+  x["en"]=new_en
+  try:
+    if str(d.get("q","")).strip()!="": x["q"]=min(max(float(d["q"]),0.0),100000.0)
+    days=int(float(d.get("d") or 0))
+  except (ValueError,TypeError): return 400,{"ok":0,"msg":"Invalid number"}
+  if not edit and days<=0: days=30
+  if days>0: x["exp"]=int(time.time()//86400)+min(days,36500)
+  if edit and d.get("never"): x["exp"]=0
+  if d.get("rst"): x["used"]=0
+  hy_save(c); hy_restart_if_changed(c)
+  if new_en!=old_en: rev_resync()
+  return 200,{"ok":1,"u":n}
+
+def hy_peer_del(d):
+  with HY_LOCK:
+    c=hy_cfg(); x=next((y for y in c["peers"] if y["name"]==str(d.get("u",""))),None)
+    if not x: return 404,{"ok":0,"msg":"Not found"}
+    c["peers"].remove(x); hy_save(c); hy_restart_if_changed(c); return 200,{"ok":1}
+
+def hy_loop_once():
+  c=hy_cfg()
+  if not c["on"] or not os.path.exists(HY_BIN) or not c["pin"]: return
+  t=hy_traffic()
+  with HY_LOCK:
+    c=hy_cfg()
+    if t:
+      for x in c["peers"]: x["used"]+=t.get(x["name"],0)
+      hy_save(c)
+    hy_restart_if_changed(c)
+
+def hy_loop():
+  while True:
+    try: hy_loop_once()
     except Exception: pass
     time.sleep(USAGE_TICK)
 
@@ -2984,7 +3184,7 @@ def rev_extra_tcp():
 def rev_udp_ports():
   # UDP: Snell's UDP relay (same port as its TCP) and the AmneziaWG port
   out=[a["port"] for a in snell_accts() if a.get("en")=="B"]
-  for ac in (awg_cfg(),wgu_cfg()):
+  for ac in (awg_cfg(),wgu_cfg(),hy_cfg()):
     if ac["port"] and any(x.get("en")=="B" for x in ac["peers"]): out.append(ac["port"])
   return sorted({v for v in out if v and v!=22})
 
@@ -3324,6 +3524,11 @@ def tun_accounts_to_direct():
       if x.get("en")=="B": x["en"]="A"; k+=1
       if x.get("tm")=="tunnel": x["tm"]="direct"; k+=1
     if k: wgu_save(c); wgu_write(c); tun_list_sync(); n+=k
+  with HY_LOCK:
+    c=hy_cfg(); k=0
+    for x in c["peers"]:
+      if x.get("en")=="B": x["en"]="A"; k+=1
+    if k: hy_save(c); hy_restart_if_changed(c); n+=k
   with RL_LOCK:
     c=rl_cfg(); k=0
     for x in c["peers"]:
@@ -3922,7 +4127,7 @@ def cert_reload_check():
 
 # ---- 2) encrypted backup / restore
 BK_MAGIC=b"CKBK1"
-BK_FILES=[CFG,PORTS,BV,META,TCONF,TKEY,TKEY+".pub",TKH,SECRETK,DB,TGC,TPL,HIST,CERT,CKEY,TLSC,WGPRIV,WGPUB,SNELLF,AWGF,WGUF,RLF]
+BK_FILES=[CFG,PORTS,BV,META,TCONF,TKEY,TKEY+".pub",TKH,SECRETK,DB,TGC,TPL,HIST,CERT,CKEY,TLSC,WGPRIV,WGPUB,SNELLF,AWGF,WGUF,HYF,HY_CRT,HY_KEY,RLF]
 
 def bk_key(pw,salt): return base64.urlsafe_b64encode(hashlib.pbkdf2_hmac("sha256",pw.encode(),salt,200000,32))
 
@@ -4552,6 +4757,13 @@ class H(BaseHTTPRequestHandler):
         if r is None or not HAVE_QR: s.js({"err":404},404)
         else: s.raw(qr_svg(r[0]).encode(),"image/svg+xml",200,{"Cache-Control":"no-store"})
         return
+      if p=="/api/hy2": s.js(hy_state()); return
+      if p in ("/api/hy2/file","/api/hy2/qr"):
+        q=parse_qs(urlparse(s.path).query); r=hy_peer_file(q.get("u",[""])[0],"link" if p.endswith("qr") else q.get("fmt",["link"])[0],s.headers.get("Host","").split(":")[0])
+        if r is None or (p.endswith("qr") and not HAVE_QR): s.js({"err":404},404)
+        elif p.endswith("qr"): s.raw(qr_svg(r[0].strip()).encode(),"image/svg+xml",200,{"Cache-Control":"no-store"})
+        else: s.raw(r[0].encode(),"text/plain; charset=utf-8",200,{"Content-Disposition":'attachment; filename="%s"'%r[1],"Cache-Control":"no-store"})
+        return
       if p=="/api/mtp": s.js(mtp_state()); return
       if p=="/api/reality": s.js(rl_state()); return
       if p=="/api/reality/file":
@@ -4646,6 +4858,10 @@ class H(BaseHTTPRequestHandler):
       elif p=="/api/awg": c,r=awg_toggle(d); s.js(r,c)
       elif p=="/api/awg/peer": c,r=awg_peer_save(d); s.js(r,c)
       elif p=="/api/awg/peer/del": c,r=awg_peer_del(d); s.js(r,c)
+      elif p=="/api/hy2/install": c,r=hy_install(); s.js(r,c)
+      elif p=="/api/hy2": c,r=hy_toggle(d); s.js(r,c)
+      elif p=="/api/hy2/peer": c,r=hy_peer_save(d); s.js(r,c)
+      elif p=="/api/hy2/peer/del": c,r=hy_peer_del(d); s.js(r,c)
       elif p=="/api/wgu/install": c,r=wgu_install(); s.js(r,c)
       elif p=="/api/wgu": c,r=wgu_toggle(d); s.js(r,c)
       elif p=="/api/wgu/peer": c,r=wgu_peer_save(d); s.js(r,c)
@@ -4724,6 +4940,7 @@ if __name__=="__main__":
   threading.Thread(target=snell_loop,daemon=True).start()
   threading.Thread(target=awg_loop,daemon=True).start()
   threading.Thread(target=wgu_loop,daemon=True).start()
+  threading.Thread(target=hy_loop,daemon=True).start()
   threading.Thread(target=rl_loop,daemon=True).start()
   threading.Thread(target=tg_poll,daemon=True).start()
   c=rjson(CFG,{})

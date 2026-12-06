@@ -47,6 +47,7 @@
 | `sshplus-tunnel`, `sshplus-tunnel-net` | لینک به سرور خروج و قوانین مسیریابی (fail-closed) |
 | `sshplus-xray` | VLESS Reality |
 | `sshplus-awg` | AmneziaWG |
+| `sshplus-hy2` | Hysteria 2 (UDP/QUIC؛ بدون Out سرور ۲) |
 | `sshplus-wgu` | WireGuard کاربران (اینترفیس `ckwg0`، زیرشبکهٔ 10.78.0.0/24؛ جدا از WireGuard تانل) |
 | `sshplus-snell@<نام>` | یک پروسهٔ Snell برای هر اکانت (پورت و PSK جدا) |
 | `sshplus-mtp` | MTProto تلگرام (Telemt) |
@@ -57,7 +58,7 @@
   این ترکیب در **شل ورود** کاربر رمزگذاری می‌شود (`sshplus-shell`، `-t`، `-n`، `-tn`، `-s`، `-ts`، `-g`، `-a`)،
   و هر نمونهٔ Dropbear فقط شل‌هایی را می‌پذیرد که در `/etc/shells` اختصاصی خودش (`data/shells.*`) آمده است.
   پس مثلاً اکانت «فقط TLS» روی پورت معمولی رد می‌شود.
-- **Reality / AmneziaWG / WireGuard / Snell / MTProto:** هر کدام اکانت‌ها را در فایل تنظیم خودش نگه می‌دارد؛ پنل حجم، انقضا و حد دستگاه را اجرا می‌کند.
+- **Reality / AmneziaWG / WireGuard / Hysteria 2 / Snell / MTProto:** هر کدام اکانت‌ها را در فایل تنظیم خودش نگه می‌دارد؛ پنل حجم، انقضا و حد دستگاه را اجرا می‌کند.
 - **In / Out:** *In* = کاربر به کدام سرور وصل شود (سرور ۱ یا ۲)، *Out* = با IP کدام سرور خارج شود.
   ورودی از سرور ۲ با فوروارد پورت از سرور خروج انجام می‌شود؛ خروجی از سرور ۲ با تانل و علامت‌گذاری ترافیک.
 - **لینک CK Client:** `/s/<توکن>` — لینک اشتراک هر کاربر SSH، یا لینک یکجا (SSH + Reality + Snell) از تب «لینک CK Client»،
