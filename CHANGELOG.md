@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.2.2
+- Hysteria 2 tab: the version line showed the block-character logo `hysteria version` prints before its "Version:" line (garbled squares on phones); only the version number is shown now.
+- Every protocol tab (SSH, Reality, AmneziaWG, WireGuard, Hysteria 2, Snell, MTProto) now has the same five buttons per account, in the same order: ▦ QR code, 📋 copy link, ⬇ download file, ✎ edit, ✕ delete (plus 🔍 listen test where it existed). One shared QR/link window (`POST /api/qrtext` makes the QR of any text). Link = SSH subscription link, Reality / Hysteria 2 URI, Snell Surge line, MTProto `tg://` link, CK Client link for AmneziaWG / WireGuard (their QR holds the whole config, which is what those apps scan). SSH: the old 📋 "copy account details" moved into the ▦ window and ⬇ downloads the same text.
+
 ## v2.2.1
 - Lower latency: Telemt (Telegram proxy) now connects straight to the Telegram data centres (`use_middle_proxy = false`; the middle-end relays are an extra hop), and a running install is migrated once at panel start. Xray no longer sniffs the first bytes of every new connection (routing is by user only). The proxies (Xray, Snell, stunnel, Hysteria 2, Telemt) run with `Nice=-5` like Dropbear and UDPGW, and the panel with `Nice=10`, so its background loops cannot delay packets on a one-core VPS. Sysctl defaults: `tcp_notsent_lowat=131072`, `tcp_fastopen=3`, UDP buffers `rmem_max`/`wmem_max` 16 MB (applied by the installer).
 - WireGuard tab: the kernel-support probe (creates and deletes a test interface) runs at most once a minute instead of on every refresh.

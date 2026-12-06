@@ -2017,3 +2017,10 @@ class LatencyTests(unittest.TestCase):
         d = os.path.join(os.path.dirname(__file__), "..", "systemd")
         for f in ("sshplus-xray.service", "sshplus-snell@.service", "sshplus-stunnel.service", "sshplus-hy2.service"): self.assertIn("Nice=-5", open(os.path.join(d, f)).read(), f)
         self.assertIn("Nice=10", open(os.path.join(d, "sshplus-panel.service")).read())
+
+
+class Hysteria2VersionTests(unittest.TestCase):
+    def test_version_skips_the_ascii_logo(self):
+        out = "░█░█░█░█░█▀▀░▀█▀░█▀▀░█▀▄░▀█▀░█▀█\n░█▀█░░█░░▀▀█░░█░░█▀▀░█▀▄░░█░░█▀█\n\nVersion:\tv2.6.2\nBuildDate:\t2025-01-01\n"
+        with mock.patch.object(app, "cmd", return_value=(0, out, "")): self.assertEqual(app.hy_version(), "v2.6.2")
+        with mock.patch.object(app, "cmd", return_value=(0, "garbage", "")): self.assertEqual(app.hy_version(), "")

@@ -2855,10 +2855,15 @@ def hy_peer_file(name,fmt,host):
   else: t="CK.VPN Hysteria 2 account %s\nServer : %s\nUDP port: %d\nAuth   : %s:%s\nSNI    : %s\nCertificate pin (SHA-256): %s\nUse a Hysteria 2 client (insecure=1 with the pin, because the certificate is self-signed)\n"%(name,h,pt,x["name"],dec(x["pw"]),c["sni"],c["pin"])
   return t,"ck-hy2-%s%s.%s"%(name,"" if fmt=="link" else "-"+fmt,HY_FORMATS[fmt][0])
 
+def hy_version():
+  # `hysteria version` prints a block-character logo first; the version is on its "Version:" line
+  m=re.search(r"^Version:\s*(\S+)",cmd([HY_BIN,"version"])[1],re.M)
+  return m.group(1)[:30] if m else ""
+
 def hy_state():
   c=hy_cfg(); now=int(time.time()); dump_ok=os.path.exists(HY_BIN)
   with HYL: job=json.loads(json.dumps(HYS))
-  ver=((cmd([HY_BIN,"version"])[1].splitlines() or [""])[0][:60]) if dump_ok else ""
+  ver=hy_version() if dump_ok else ""
   rows=[{"u":x["name"],"q":x["q"],"ugb":fmt_traffic(x["used"]),"exp":(datetime(1970,1,1)+timedelta(days=x["exp"])).strftime("%Y-%m-%d") if x["exp"] else "Never",
          "dl":max(0,x["exp"]-int(now//86400)) if x["exp"] else 0,"over":awg_over(x),"en":x.get("en","A"),"inw":in_skipped(x.get("en"),c["port"])} for x in c["peers"]]
   return {"installed":dump_ok,"ver":ver,"on":c["on"],"up":cmd(["systemctl","is-active",HY_UNIT])[0]==0,"port":c["port"],"sni":c["sni"],"fw":fw_kind(),"job":job,"peers":rows}
@@ -2885,8 +2890,8 @@ def hy_install_job():
       step("checksum "+("verified (SHA-256 matches hashes.txt)" if m else "NOT verified: hashes.txt could not be read"),True)
       os.chmod(f,0o755); shutil.copy(f,HY_BIN+".new"); os.replace(HY_BIN+".new",HY_BIN)
     finally: shutil.rmtree(tmp,ignore_errors=True)
-    v=cmd([HY_BIN,"version"])[1].splitlines()[:1]
-    step("Hysteria installed: "+(v[0][:60] if v else "?"),bool(v))
+    v=hy_version()
+    step("Hysteria installed: "+(v or "?"),bool(v))
   finally:
     with HYL: HYS["run"]=False; HYS["ok"]=bool(HYS["steps"]) and all(s["ok"] for s in HYS["steps"])
 
@@ -4876,6 +4881,10 @@ class H(BaseHTTPRequestHandler):
       elif p=="/api/awg": c,r=awg_toggle(d); s.js(r,c)
       elif p=="/api/awg/peer": c,r=awg_peer_save(d); s.js(r,c)
       elif p=="/api/awg/peer/del": c,r=awg_peer_del(d); s.js(r,c)
+      elif p=="/api/qrtext":
+        t=str(d.get("text",""))
+        if not HAVE_QR or not t or len(t)>3000: s.js({"err":404},404)
+        else: s.raw(qr_svg(t).encode(),"image/svg+xml",200,{"Cache-Control":"no-store"})
       elif p=="/api/hy2/install": c,r=hy_install(); s.js(r,c)
       elif p=="/api/hy2": c,r=hy_toggle(d); s.js(r,c)
       elif p=="/api/hy2/peer": c,r=hy_peer_save(d); s.js(r,c)

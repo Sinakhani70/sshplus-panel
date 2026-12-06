@@ -59,6 +59,16 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <button class="btn" style="width:100%" onclick="saveFp()">ذخیره و ادامه</button>
 </div></div>
 
+<div id="lkBox" class="modal hid"><div class="card" style="width:100%;max-width:360px;text-align:center">
+  <h3 id="lkTit" style="margin-bottom:.4rem"></h3>
+  <div id="lkQr" style="background:#fff;border-radius:12px;padding:10px;max-width:240px;margin:.5rem auto"></div>
+  <textarea id="lkLink" rows="3" dir="ltr" readonly style="font-size:.7rem;margin:.3rem 0" onclick="this.select()"></textarea>
+  <div style="display:flex;gap:.35rem;justify-content:center;flex-wrap:wrap">
+    <button class="btn btn-s" onclick="copyText($('lkLink').value)">📋 کپی</button>
+    <button class="btn btn-s btn-e" onclick="$('lkBox').classList.add('hid')">بستن</button>
+  </div>
+</div></div>
+
 <div id="subBox" class="modal hid"><div class="card" style="width:100%;max-width:360px;text-align:center">
   <h3 id="subTit" style="margin-bottom:.4rem"></h3>
   <div id="subQr" style="background:#fff;border-radius:12px;padding:10px;max-width:240px;margin:.5rem auto"></div>
@@ -66,6 +76,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <div style="display:flex;gap:.35rem;justify-content:center;flex-wrap:wrap">
     <button class="btn btn-s" onclick="copyText(subUrl)">📋 لینک اشتراک (برای برنامه‌ها)</button>
     <button class="btn btn-s" onclick="copyText(subUrl+'?fmt=plain')">📋 متن ساده</button>
+    <button class="btn btn-s btn-o" onclick="copyU($('subTit').innerText)">📋 مشخصات اکانت</button>
     <button class="btn btn-s btn-o" onclick="copyText(subSsh[0]||'')">📋 لینک SSH</button>
     <button class="btn btn-s btn-o" onclick="copyText(subSshB[0]||'')">📋 لینک SSH (base64)</button>
     <button class="btn btn-s btn-o hid" id="subTlsBtn" onclick="copyText(subTls)">📋 مشخصات TLS (ورود دستی)</button>
@@ -533,11 +544,6 @@ uname -r; modinfo amneziawg | head -3</pre>
     </div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
       <select id="wguFmt" style="width:auto"><option value="conf">WireGuard (.conf)</option><option value="text">Plain details (.txt)</option><option value="json">JSON</option></select></div>
-    <div id="wguBox" style="display:none;margin:.5rem 0;text-align:center">
-      <div id="wguBoxT" style="font-size:.76rem;color:var(--mu);margin-bottom:.3rem"></div>
-      <img id="wguQr" alt="QR" style="width:220px;max-width:100%;background:#fff;padding:6px;border-radius:8px;display:none">
-      <div id="wguLinkRow" style="display:none;gap:.4rem;margin-top:.4rem"><input id="wguLink" readonly style="flex:1;direction:ltr;text-align:left;font-size:.72rem" onclick="this.select()"><button class="btn btn-s" onclick="copyText($('wguLink').value)">📋</button></div>
-    </div>
     <div id="wguPeers" style="margin:.6rem 0;overflow-x:auto"></div>
   </div>
 </div>
@@ -555,11 +561,6 @@ uname -r; modinfo amneziawg | head -3</pre>
     </div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
       <select id="hyFmt" style="width:auto"><option value="link">hy2:// link</option><option value="clash">Clash / Mihomo</option><option value="text">Plain details (.txt)</option></select></div>
-    <div id="hyBox" style="display:none;margin:.5rem 0;text-align:center">
-      <div id="hyBoxT" style="font-size:.76rem;color:var(--mu);margin-bottom:.3rem"></div>
-      <img id="hyQr" alt="QR" style="width:220px;max-width:100%;background:#fff;padding:6px;border-radius:8px">
-      <div style="display:flex;gap:.4rem;margin-top:.4rem"><input id="hyLink" readonly style="flex:1;direction:ltr;text-align:left;font-size:.72rem" onclick="this.select()"><button class="btn btn-s" onclick="copyText($('hyLink').value)">📋</button></div>
-    </div>
     <div id="hyPeers" style="margin:.6rem 0;overflow-x:auto"></div>
   </div>
 </div>
@@ -582,8 +583,6 @@ uname -r; modinfo amneziawg | head -3</pre>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;font-size:.76rem;margin-top:.4rem"><span>دانلود فایل:</span>
       <select id="rlFmt" style="width:auto"><option value="link">vless:// link (.txt)</option><option value="clash">Clash / Mihomo (.yaml)</option><option value="xray">Xray client config (.json)</option><option value="text">Plain details (.txt)</option></select></div>
     <pre id="rlCapOut" style="display:none;direction:ltr;text-align:left;font-size:.72rem;white-space:pre-wrap;word-break:break-all;margin:.4rem 0"></pre>
-    <div id="rlLinkBox" style="display:none;margin:.5rem 0"><div style="display:flex;gap:.4rem"><input id="rlLink" readonly style="flex:1;direction:ltr;text-align:left;font-size:.72rem" onclick="this.select()"><button class="btn btn-s" onclick="rlCopyAgain()">📋</button></div><div id="rlCopied" style="font-size:.74rem;color:var(--mu);margin-top:.2rem"></div></div>
-    <div id="rlQrBox" style="display:none;margin:.5rem 0;text-align:center"><img id="rlQr" alt="QR" style="width:220px;max-width:100%;background:#fff;padding:6px;border-radius:8px"></div>
     <div id="rlPeers" style="margin:.6rem 0;overflow-x:auto"></div>
   </div>
 </div>
@@ -600,7 +599,6 @@ uname -r; modinfo amneziawg | head -3</pre>
       <input id="mtDom" style="width:11rem" placeholder="Domain (auto)" autocapitalize="none">
       <button class="btn btn-s" id="mtTog" onclick="mtpToggle()">فعال‌سازی خودکار</button>
     </div>
-    <div id="mtLinkBox" style="display:none;margin:.5rem 0"><div style="display:flex;gap:.4rem"><input id="mtLink" readonly style="flex:1;direction:ltr;text-align:left;font-size:.72rem" onclick="this.select()"><button class="btn btn-s" onclick="mtpCopyAgain()">📋</button></div><div id="mtCopied" style="font-size:.74rem;color:var(--ok);margin-top:.2rem"></div></div>
     <div id="mtUsers" style="margin:.6rem 0;overflow-x:auto"></div>
   </div>
 </div>
