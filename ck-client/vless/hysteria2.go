@@ -73,7 +73,8 @@ func ParseHy2Link(s string) (*Link, error) {
 	get := func(k string) string { return strings.TrimSpace(q.Get(k)) }
 	truthy := func(k string) bool { v := strings.ToLower(get(k)); return v == "1" || v == "true" }
 
-	m := map[string]any{"type": "hysteria2", "server": host, "port": port, "password": pass}
+	// QUIC gives up after 5 s without an answer by default; mobile networks with loss need longer
+	m := map[string]any{"type": "hysteria2", "server": host, "port": port, "password": pass, "handshake-timeout": 12}
 	name := u.Fragment
 	if name == "" {
 		name = "Hysteria2-" + host
