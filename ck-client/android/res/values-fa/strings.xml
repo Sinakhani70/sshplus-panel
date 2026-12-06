@@ -113,6 +113,7 @@
     <string name="d_timezone">منطقه زمانی</string>
     <string name="d_time">مدت اتصال</string>
     <string name="awg_import_only">پروفایل AmneziaWG از فایل .conf پنل می‌آید. برای تغییر، آن را حذف کن و فایل جدید را وارد کن.</string>
+    <string name="hy2_import_only">اکانت Hysteria2 از لینکش می‌آید. برای تغییر، آن را حذف کنید و لینک جدید hysteria2:// را وارد کنید.</string>
     <string name="vless_import_only">حساب VLESS از لینک خودش می‌آید. برای تغییر، آن را حذف کن و لینک جدید vless:// را وارد کن.</string>
     <string name="tab_profiles">پروفایل‌ها</string>
 </resources>

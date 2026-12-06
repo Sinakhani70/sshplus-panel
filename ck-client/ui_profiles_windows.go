@@ -201,9 +201,27 @@ func profileFacts(p *Profile) [][2]string {
 			add("Fingerprint", "client-fingerprint")
 			add("Flow", "flow")
 		}
+	case p.isHY2():
+		if l, err := vless.ParseHy2Link(p.Link); err == nil {
+			m := l.Map
+			add := func(label, key string) {
+				if s, _ := m[key].(string); s != "" {
+					f = append(f, [2]string{label, s})
+				}
+			}
+			f = append(f, [2]string{"Transport", "QUIC / UDP"})
+			add("SNI", "sni")
+			add("Obfuscation", "obfs")
+			add("Port hopping", "ports")
+			if m["skip-cert-verify"] == true {
+				f = append(f, [2]string{"Certificate", "not verified (insecure)"})
+			} else if m["fingerprint"] != nil {
+				f = append(f, [2]string{"Certificate", "pinned"})
+			}
+		}
 	case p.isAWG():
 		if c, err := awg.Parse(p.Conf); err == nil {
-			f = append(f, [2]string{"Protocol", "AmneziaWG " + c.Version()}, [2]string{"Address", p.Address}, [2]string{"MTU", strconv.Itoa(c.MTU)})
+			f = append(f, [2]string{"Protocol", c.Protocol()}, [2]string{"Address", p.Address}, [2]string{"MTU", strconv.Itoa(c.MTU)})
 			if len(p.DNS) > 0 {
 				f = append(f, [2]string{"DNS", strings.Join(p.DNS, ", ")})
 			}
@@ -296,6 +314,8 @@ func protoColor(p *Profile) (walk.Color, string) {
 	switch {
 	case p.isVLESS():
 		return walk.RGB(0x10, 0xb9, 0x81), "V"
+	case p.isHY2():
+		return walk.RGB(0xf5, 0x9e, 0x0b), "H"
 	case p.isAWG():
 		return walk.RGB(0xec, 0x48, 0x99), "A"
 	case p.isSnell():

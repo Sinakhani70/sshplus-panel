@@ -90,3 +90,19 @@ Paste a `vless://` share link (3x-ui, Xray, v2rayN format) with **Import** (clip
 Windows: VPN or proxy mode like the other types. Android: the same engine behind the VPN service. Ping = TCP connect time to the server.
 
 Verified: link parsing for every transport (mihomo accepts each resulting node) and the client against a wire-format VLESS server over plain TCP and TLS, in the engine as well. **Not verified:** REALITY, Vision, WebSocket, gRPC, H2 and XHTTP against a real Xray server, and the Windows/Android runtime. The binaries grow by about 15 MB per platform because of the mihomo outbound code.
+
+## WireGuard
+
+A plain WireGuard `.conf` (from `wg-quick`, a router, a provider, wg-easy ...) imports exactly like an AmneziaWG file (**Profiles → File...**, or copy the text and **Import**, or the **QR** button for the QR code of a config). A file without obfuscation keys (`Jc`, `S1`, `H1` ...) is shown as **WireGuard**, with them as **AmneziaWG**; the same `amneziawg-go` engine runs both, and without those keys it speaks standard WireGuard. One `[Peer]` per file; `PostUp`/`PreUp` and similar scripts are ignored. Windows: VPN mode with its own adapter; Android: behind the VPN service.
+
+Verified: the client against the genuine WireGuard engine (`golang.zx2c4.com/wireguard`) over loopback: handshake and TCP through the tunnel. **Not verified:** a real server on the internet, IPv6-only endpoints.
+
+## Hysteria 2
+
+Paste a `hysteria2://` (or `hy2://`) link with **Import** (clipboard) or scan its QR code:
+
+    hysteria2://PASSWORD@host:port/?sni=example.com&insecure=0&obfs=salamander&obfs-password=...&pinSHA256=AA:BB:..&mport=20000-30000#name
+
+Supported: password (`user:password` stays one string), `sni`, `insecure=1`, `obfs=salamander` / `gecko` with `obfs-password`, certificate pinning (`pinSHA256`), port hopping (`mport` or a port list in the address), `alpn`. It runs on the mihomo outbound (QUIC over UDP): TCP and UDP traffic go through the server, in VPN and proxy mode on Windows and behind the VPN service on Android. The server's **UDP** port must be open and the network must allow QUIC. Ping = time of a TCP connect through the server to a public address (Hysteria 2 has no TCP port to ping). Changing a Hysteria2 account = delete it and import the new link.
+
+Verified: link parsing, and the client against mihomo's own Hysteria 2 server (sing-quic) over loopback: TCP through the tunnel with and without Salamander, a wrong password is refused at connect with a clear message, the engine end to end. **Not verified:** UDP flows, port hopping, `gecko`, `pinSHA256`, bandwidth (`up`/`down`) settings, and a real Hysteria 2 server (`apernet/hysteria`) on the internet.

@@ -40,6 +40,7 @@ type Profile struct {
 func (p *Profile) isSnell() bool { return p.Type == "snell" }
 func (p *Profile) isAWG() bool   { return p.Type == "awg" }
 func (p *Profile) isVLESS() bool { return p.Type == "vless" }
+func (p *Profile) isHY2() bool   { return p.Type == "hy2" }
 
 func (p *Profile) applyDefaults() {
 	if p.Type == "" {

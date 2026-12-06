@@ -227,6 +227,15 @@ func key32(b64 string) ([]byte, error) {
 	return b, nil
 }
 
+// Protocol is what the apps show: "WireGuard" for a file without obfuscation keys, otherwise
+// "AmneziaWG" and the generation. The engine is the same; plain WireGuard works with any WireGuard server.
+func (c *Config) Protocol() string {
+	if len(c.Obf) == 0 {
+		return "WireGuard"
+	}
+	return "AmneziaWG " + c.Version()
+}
+
 // Version names the protocol generation the file asks for: "3.1" (HeaderProtectionKey or
 // ContentPaddingAddition), "2.0" (S3/S4 or ranges in H1-H4), "1.x" otherwise.
 func (c *Config) Version() string {
