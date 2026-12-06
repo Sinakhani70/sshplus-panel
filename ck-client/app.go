@@ -73,7 +73,18 @@ func (a *App) connect(name string) error {
 		return nil
 	}
 	var t Outbound
-	if p.isVLESS() {
+	if p.isHY2() {
+		a.logf("connecting to the Hysteria2 server %s:%d (QUIC / UDP, mode %s)", p.Host, p.Port, p.Mode)
+		ho, err := newHy2Outbound(p)
+		if err != nil {
+			return err
+		}
+		if err := ho.Start(); err != nil {
+			return err
+		}
+		t = ho
+		a.logf("Hysteria2 session open")
+	} else if p.isVLESS() {
 		a.logf("connecting to the VLESS server %s:%d (mode %s)", p.Host, p.Port, p.Mode)
 		if l, err := vless.ParseLink(p.Link); err == nil {
 			a.logf("%s", l.Describe())

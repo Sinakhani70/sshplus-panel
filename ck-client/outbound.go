@@ -80,6 +80,7 @@ type vlessOutbound struct {
 	ping     atomic.Int64
 	link     atomic.Bool
 	done     chan struct{}
+	hy2      bool // Hysteria 2 (QUIC over UDP): probes go through the server, not to its TCP port
 }
 
 type vlessCount struct {
@@ -113,9 +114,52 @@ func newVlessOutbound(p *Profile) (*vlessOutbound, error) {
 	return o, nil
 }
 
+func newHy2Outbound(p *Profile) (*vlessOutbound, error) {
+	l, err := vless.ParseHy2Link(p.Link)
+	if err != nil {
+		return nil, err
+	}
+	c, err := vless.NewHysteria2(l.Map, p.dialAddr)
+	if err != nil {
+		return nil, err
+	}
+	o := &vlessOutbound{c: c, addr: c.Addr(), done: make(chan struct{}), hy2: true}
+	o.ping.Store(-1)
+	return o, nil
+}
+
 // Start checks that the server's port answers and starts the latency measurement (TCP connect time
 // to the server, like a ping to it).
 func (o *vlessOutbound) Start() error {
+	if o.hy2 {
+		ms, err := o.rtt(15 * time.Second)
+		if err != nil {
+			return errors.New(vless.ExplainHy2(err))
+		}
+		o.ping.Store(ms)
+		o.link.Store(true)
+		go func() {
+			t := time.NewTicker(5 * time.Second)
+			defer t.Stop()
+			fails := 0
+			for {
+				select {
+				case <-o.done:
+					return
+				case <-t.C:
+					if ms, err := o.rtt(8 * time.Second); err == nil {
+						fails = 0
+						o.ping.Store(ms)
+						o.link.Store(true)
+					} else if fails++; fails >= 3 {
+						o.ping.Store(-1)
+						o.link.Store(false)
+					}
+				}
+			}
+		}()
+		return nil
+	}
 	ms, err := o.rtt(8 * time.Second)
 	if err != nil {
 		return fmt.Errorf("cannot reach the VLESS server %s: %v", o.addr, err)
@@ -156,6 +200,17 @@ func (o *vlessOutbound) Start() error {
 }
 
 func (o *vlessOutbound) rtt(timeout time.Duration) (int64, error) {
+	if o.hy2 { // no TCP port: time a TCP connect through the server
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		start := time.Now()
+		c, err := o.c.DialTCP(ctx, "1.1.1.1:80")
+		if err != nil {
+			return -1, err
+		}
+		c.Close()
+		return max(time.Since(start).Milliseconds(), 1), nil
+	}
 	start := time.Now()
 	c, err := net.DialTimeout("tcp", o.addr, timeout)
 	if err != nil {

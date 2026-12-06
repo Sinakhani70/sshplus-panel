@@ -67,9 +67,9 @@ func NewEngine(profileJSON string, sink PacketSink, ev EventHandler) (*Engine, e
 	if err != nil {
 		return nil, fmt.Errorf("bad profile: %w", err)
 	}
-	if p.isVLESS() {
+	if p.isVLESS() || p.isHY2() {
 		if p.Link == "" {
-			return nil, errors.New("a VLESS profile needs its link")
+			return nil, errors.New("a VLESS / Hysteria2 profile needs its link")
 		}
 	} else if p.isAWG() {
 		if p.Conf == "" {
@@ -115,7 +115,18 @@ func (e *Engine) Start() error {
 	if e.p.isAWG() {
 		return e.startAWG()
 	}
-	if e.p.isVLESS() {
+	if e.p.isHY2() {
+		vo, err := newHy2Out(e.p)
+		if err != nil {
+			return err
+		}
+		e.logf("connecting to the Hysteria2 server %s (QUIC / UDP)", vo.addr)
+		if err := vo.start(); err != nil {
+			return err
+		}
+		e.out = vo
+		e.logf("Hysteria2 session open")
+	} else if e.p.isVLESS() {
 		vo, err := newVlessOut(e.p)
 		if err != nil {
 			return err

@@ -113,6 +113,7 @@
     <string name="d_timezone">Timezone</string>
     <string name="d_time">Session</string>
     <string name="awg_import_only">AmneziaWG profiles come from the panel\'s .conf file. To change one, delete it and import the new file.</string>
+    <string name="hy2_import_only">Hysteria2 accounts come from their link. To change one, delete it and import the new hysteria2:// link.</string>
     <string name="vless_import_only">VLESS accounts come from their link. To change one, delete it and import the new vless:// link.</string>
     <string name="tab_profiles">Profiles</string>
 </resources>

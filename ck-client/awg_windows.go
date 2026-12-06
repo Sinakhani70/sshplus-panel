@@ -110,7 +110,7 @@ func startAWG(p *Profile, logf func(string, ...any)) (Outbound, func(), error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot find default gateway: %w", err)
 	}
-	logf("AmneziaWG %s: server %s via gateway %s (if %s)", c.Version(), srv, gw, ifidx)
+	logf("%s: server %s via gateway %s (if %s)", c.Protocol(), srv, gw, ifidx)
 	var addr netip.Prefix
 	for _, a := range c.Addresses {
 		if a.Addr().Is4() {
@@ -243,7 +243,7 @@ func startAWG(p *Profile, logf func(string, ...any)) (Outbound, func(), error) {
 	if err := sess.WaitHandshake(20 * time.Second); err != nil {
 		return fail(err)
 	}
-	logf("AmneziaWG handshake done; VPN adapter up")
+	logf("%s handshake done; VPN adapter up", c.Protocol())
 	o := &awgOutbound{s: sess, dns: dns[0], ping: -1, stop: make(chan struct{})}
 	go o.measure()
 	go selfTest(o, logf)
