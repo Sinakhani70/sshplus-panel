@@ -238,6 +238,7 @@ public class MainActivity extends Activity {
             public void importClipboard() { importFromClipboard(); }
             public void importFile() { pickFile(); }
             public void scanQr() { MainActivity.this.scanQr(); }
+            public void pingAll() { MainActivity.this.pingAll(); }
             public void newProfile() { editProfile(null); }
         });
         pages = new View[]{sv, dashboard.dashView(), profilesPage.view(), dashboard.unlockView()};
@@ -822,6 +823,95 @@ public class MainActivity extends Activity {
     /** The camera reads the QR code of an account (ssh://, vless://, a Snell line...) and imports it like pasted text. */
     private void scanQr() {
         startActivityForResult(new Intent(this, ScanActivity.class), REQ_QR);
+    }
+
+    private boolean pingBusy;
+
+    /**
+     * "Ping all": every profile is measured without connecting it, by the engine ("ckengine probe"):
+     * TCP connect for SSH / Snell / VLESS, a real handshake for WireGuard / AmneziaWG, a QUIC session
+     * for Hysteria 2. Answers fill the rows as they arrive; the connected profile is left alone.
+     */
+    private void pingAll() {
+        if (pingBusy) return;
+        if (profiles.isEmpty()) { toast(R.string.err_no_profile); return; }
+        final boolean active = CkVpnService.state == CkVpnService.ST_CONNECTING || CkVpnService.state == CkVpnService.ST_CONNECTED;
+        final List<Profile> todo = new java.util.ArrayList<Profile>();
+        profilesPage.clearProbe();
+        for (Profile p : profiles) {
+            if (active && p.name.equals(CkVpnService.activeName)) continue; // a second handshake would disturb the live tunnel
+            todo.add(p);
+            profilesPage.setProbe(p.name, "wait", 0, "", "");
+        }
+        if (todo.isEmpty()) return;
+        pingBusy = true;
+        profilesPage.setPinging(true);
+        final org.json.JSONArray arr = new org.json.JSONArray();
+        try {
+            for (Profile p : todo) arr.put(p.toJson(true));
+        } catch (Exception e) {
+            pingBusy = false;
+            profilesPage.setPinging(false);
+            return;
+        }
+        new Thread(new Runnable() {
+            public void run() {
+                final String[][] res = new String[todo.size()][];
+                try {
+                    Process pr = new ProcessBuilder(Importer.engine(MainActivity.this).getAbsolutePath(), "probe").redirectErrorStream(false).start();
+                    java.io.OutputStream os = pr.getOutputStream();
+                    os.write(arr.toString().getBytes("UTF-8")); // the profiles hold passwords: stdin, never a file
+                    os.close();
+                    java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(pr.getInputStream(), "UTF-8"));
+                    String line;
+                    while ((line = r.readLine()) != null) {
+                        try {
+                            final org.json.JSONObject o = new org.json.JSONObject(line);
+                            final int i = o.optInt("i", -1);
+                            if (i < 0 || i >= todo.size()) continue;
+                            final String[] one = new String[]{o.optBoolean("ok") ? "ok" : "no", String.valueOf(o.optLong("ms")), o.optString("proto"), o.optString("err")};
+                            res[i] = one;
+                            final String name = todo.get(i).name;
+                            runOnUiThread(new Runnable() {
+                                public void run() { profilesPage.setProbe(name, one[0], Long.parseLong(one[1]), one[2], one[3]); }
+                            });
+                        } catch (Exception notJson) { }
+                    }
+                    pr.waitFor();
+                } catch (Exception e) {
+                    // the summary below shows what is missing
+                }
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        pingBusy = false;
+                        profilesPage.setPinging(false);
+                        showPingSummary(todo, res);
+                    }
+                });
+            }
+        }, "ping-all").start();
+    }
+
+    private void showPingSummary(List<Profile> todo, String[][] res) {
+        StringBuilder ok = new StringBuilder(), bad = new StringBuilder();
+        int n = 0;
+        for (int i = 0; i < todo.size(); i++) {
+            String[] r = res[i];
+            String name = todo.get(i).name;
+            if (r != null && "ok".equals(r[0])) {
+                n++;
+                ok.append("✔ ").append(r[1]).append(" ms   ").append(name).append("  (").append(r[2]).append(")\n");
+            } else {
+                bad.append("✘ ").append(name).append("  (").append(r == null ? tag(todo.get(i)) : r[2]).append(")")
+                        .append(r != null && r[3].length() > 0 ? ": " + r[3] : "").append("\n");
+            }
+        }
+        String msg = getString(R.string.ping_summary, n, todo.size()) + "\n\n" + ok + bad + "\n" + getString(R.string.ping_note);
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(R.string.btn_pingall)
+                .setMessage(msg)
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
     }
 
     private void importFromClipboard() {

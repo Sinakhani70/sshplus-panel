@@ -27,6 +27,7 @@ final class ProfilesPage {
         void importClipboard();
         void importFile();
         void scanQr();
+        void pingAll();
         void newProfile();
     }
 
@@ -37,6 +38,10 @@ final class ProfilesPage {
     private final LinearLayout detail;
     private final TextView connectBtn;
     private String listKey = "";
+    private final TextView pingBtn;
+    private final java.util.HashMap<String, String[]> probe = new java.util.HashMap<String, String[]>(); // name -> {state, ms, proto, err}
+    private int probeVer;
+    private boolean pinging;
 
     ProfilesPage(Activity act, Host h) {
         a = act;
@@ -64,7 +69,11 @@ final class ProfilesPage {
         bar.addView(pill(a.getString(R.string.btn_new), false, Ui.TEXT, new View.OnClickListener() {
             public void onClick(View v) { host.newProfile(); }
         }), weight());
-        root.addView(bar, lp(0, 12));
+        root.addView(bar, lp(0, 8));
+        pingBtn = pill(a.getString(R.string.btn_pingall), false, Ui.OK, new View.OnClickListener() {
+            public void onClick(View v) { host.pingAll(); }
+        });
+        root.addView(pingBtn, lp(0, 12));
 
         list = new LinearLayout(a);
         list.setOrientation(LinearLayout.VERTICAL);
@@ -96,6 +105,21 @@ final class ProfilesPage {
 
     View view() { return view; }
 
+    /** "Ping all": the answer of one profile (state: "wait", "ok" or "no"). */
+    void setProbe(String name, String state, long ms, String proto, String err) {
+        probe.put(name, new String[]{state, String.valueOf(ms), proto, err});
+        probeVer++;
+        refresh();
+    }
+
+    void clearProbe() { probe.clear(); probeVer++; }
+
+    void setPinging(boolean on) {
+        pinging = on;
+        pingBtn.setText(on ? R.string.pinging : R.string.btn_pingall);
+        pingBtn.setEnabled(!on);
+    }
+
     // ------------------------------------------------------------------ update (once a second)
 
     void refresh() {
@@ -104,7 +128,7 @@ final class ProfilesPage {
         boolean active = CkVpnService.state == CkVpnService.ST_CONNECTING || CkVpnService.state == CkVpnService.ST_CONNECTED;
         StringBuilder key = new StringBuilder();
         for (Profile p : ps) key.append(p.name).append('|').append(p.type).append(';');
-        key.append(sel).append(active).append(CkVpnService.activeName).append(CkVpnService.state)
+        key.append(probeVer).append(sel).append(active).append(CkVpnService.activeName).append(CkVpnService.state)
                 .append(CkVpnService.pingMs / 10);
         if (!key.toString().equals(listKey)) {
             listKey = key.toString();
@@ -138,12 +162,19 @@ final class ProfilesPage {
             LinearLayout col2 = new LinearLayout(a);
             col2.setOrientation(LinearLayout.VERTICAL);
             col2.setPadding(Ui.dp(a, 12), 0, 0, 0);
+            final String[] pr = probe.get(p.name);
             col2.addView(Ui.text(a, p.name, 15, i == sel ? Ui.TEXT : Ui.MUTED, true));
             String sub = tag(p);
             if (live && CkVpnService.state == CkVpnService.ST_CONNECTED && CkVpnService.pingMs >= 0) sub += "  ·  " + CkVpnService.pingMs + " ms";
             TextView st = Ui.text(a, sub, 11, col, true);
             col2.addView(st);
             row.addView(col2, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (pr != null && !(live && CkVpnService.state == CkVpnService.ST_CONNECTED)) { // the "Ping all" answer
+                long ms = Long.parseLong(pr[1]);
+                String txt = "wait".equals(pr[0]) ? "..." : "ok".equals(pr[0]) ? ms + " ms" : a.getString(R.string.ping_no);
+                int pc = "wait".equals(pr[0]) ? Ui.MUTED : "ok".equals(pr[0]) ? (ms > 400 ? Ui.WARN : Ui.OK) : Ui.ERROR;
+                row.addView(Ui.text(a, txt, 13, pc, true));
+            }
             row.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { host.select(idx); }
             });

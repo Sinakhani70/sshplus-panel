@@ -25,6 +25,11 @@
     <string name="on">ON</string>
     <string name="off">OFF</string>
     <string name="clip_empty">The clipboard is empty. Copy an account link or the Snell line in the CK.VPN panel first, or use File for a .yaml.</string>
+    <string name="btn_pingall">Ping all</string>
+    <string name="pinging">Pinging…</string>
+    <string name="ping_no">no answer</string>
+    <string name="ping_summary">%1$d of %2$d profiles answer.</string>
+    <string name="ping_note">SSH, Snell and VLESS: TCP connect time to the server. WireGuard / AmneziaWG: a real handshake (the server sees this device for a moment). Hysteria 2: a QUIC session with a request through the server. A ping is not a speed test.</string>
     <string name="btn_qr">QR</string>
     <string name="scan_hint">Point the camera at the QR code of the account</string>
     <string name="scan_denied">Camera permission is needed to scan a QR code</string>
