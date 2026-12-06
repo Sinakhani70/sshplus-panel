@@ -5,12 +5,15 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/pem"
 	"io"
 	"math/big"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -155,4 +158,60 @@ func TestHysteria2Interop(t *testing.T) {
 	cancel()
 	c.Close()
 	srv.Close()
+}
+
+// The panel's own links carry insecure=1 together with pinSHA256 (self-signed certificate, pinned):
+// the right pin connects, a wrong pin is refused.
+func TestHysteria2Pin(t *testing.T) {
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "www.bing.com"}, DNSNames: []string{"www.bing.com"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	der, _ := x509.CreateCertificate(rand.Reader, tpl, tpl, &k.PublicKey, k)
+	kb, _ := x509.MarshalECPrivateKey(k)
+	sum := sha256.Sum256(der)
+	pin := strings.ToUpper(hex.EncodeToString(sum[:]))
+	colon := ""
+	for i := 0; i < len(pin); i += 2 {
+		if i > 0 {
+			colon += ":"
+		}
+		colon += pin[i : i+2]
+	}
+	pc, _ := net.ListenPacket("udp", "127.0.0.1:0")
+	addr := pc.LocalAddr().String()
+	pc.Close()
+	_, port, _ := net.SplitHostPort(addr)
+	srv, err := hyl.New(LC.Hysteria2Server{Enable: true, Listen: addr, Users: map[string]string{"ali": "pw-ali"},
+		Certificate: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
+		PrivateKey:  string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}))}, lcfg{}, echoTunnel{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	try := func(pw, pinv string) error {
+		l, err := ParseHy2Link("hy2://" + pw + "@127.0.0.1:" + port + "/?sni=www.bing.com&insecure=1&pinSHA256=" + pinv + "#CK-ali")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := NewHysteria2(l.Map, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		conn, err := c.DialTCP(ctx, "203.0.113.5:80")
+		if err == nil {
+			conn.Close()
+		}
+		return err
+	}
+	if err := try("pw-ali", colon); err != nil {
+		t.Fatalf("right pin: %v", err)
+	}
+	if err := try("pw-ali", strings.Repeat("00:", 31)+"00"); err == nil {
+		t.Fatal("a wrong pin was accepted")
+	} else {
+		t.Log(err)
+	}
 }
