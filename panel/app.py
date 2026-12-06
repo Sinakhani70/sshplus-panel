@@ -1502,7 +1502,7 @@ def wgu_capture(name,secs=10):
   if er: return 500,{"ok":0,"msg":er}
   dump=wgu_dump() or {}; row=dump.get(x["pub"],{}); now=int(time.time()); hs=(now-row["hs"]) if row.get("hs") else None; pin=sum(r["in"] for r in rows)
   v="over" if awg_over(x) else "ok" if hs is not None and hs<=180 else "none" if pin==0 else "handshake"
-  _,j,_=cmd(["journalctl","-u","sshplus-wgu","-n","5","--no-pager","-o","cat"])
+  _,j,_=cmd(["journalctl","-u","sshplus-wgu","-n","5","--no-pager","-o","cat"]); j=ANSI_RE.sub("",j)
   return 200,{"ok":1,"secs":min(max(int(secs),3),20),"rows":rows,"hs":hs,"ep":row.get("ep",""),"rx":row.get("rx",0),"tx":row.get("tx",0),"present":bool(row),"verdict":v,"log":j[-400:],
               "up":cmd(["ip","link","show",WGU_DEV])[0]==0}
 
@@ -2985,12 +2985,13 @@ def hy_peer_del(d):
     if not x: return 404,{"ok":0,"msg":"Not found"}
     c["peers"].remove(x); hy_save(c); hy_restart_if_changed(c); return 200,{"ok":1}
 
+ANSI_RE=re.compile(r"\x1b\[[0-9;]*m")
 def hy_capture(secs=10):
   c=hy_cfg()
   if not c["port"]: return 404,{"ok":0,"msg":"Enable Hysteria 2 first"}
   rows,er=udp_sniff(c["port"],secs)
   if er: return 500,{"ok":0,"msg":er}
-  _,j,_=cmd(["journalctl","-u",HY_UNIT,"-n","8","--no-pager","-o","cat"])
+  _,j,_=cmd(["journalctl","-u",HY_UNIT,"-n","8","--no-pager","-o","cat"]); j=ANSI_RE.sub("",j)
   up=cmd(["systemctl","is-active",HY_UNIT])[0]==0; pin=sum(r["in"] for r in rows)
   return 200,{"ok":1,"secs":min(max(int(secs),3),20),"rows":rows,"up":up,"log":j[-600:],"verdict":"down" if not up else "none" if pin==0 else "seen"}
 
