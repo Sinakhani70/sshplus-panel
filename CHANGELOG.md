@@ -1,5 +1,8 @@
 # Changelog
 
+## v2.2.4
+- WireGuard / Hysteria 2 tabs: typing a different UDP port while the service is on and pressing the button now applies the new port (it used to turn the service off). Colour escape codes in the shown service log are removed.
+
 ## v2.2.3
 - WireGuard and Hysteria 2 tabs: new 🔍 connection test (like the AmneziaWG one): records the UDP packets that reach the port for 10 s while you connect, reads the peer's handshake and the service log, and says whether the packets never arrive (provider firewall / ISP / censorship), arrive without a handshake (key mismatch or blocked reply) or reach the server (Hysteria: check user, password, pin, SNI).
 - Hysteria 2: account names are quoted in the generated YAML (a name such as `no` or `on` would be read as a boolean), and the default UDP port is a random free port instead of 443 (QUIC on UDP 443 is the most commonly throttled UDP traffic; unconfirmed for the reporter's ISP).

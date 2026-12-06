@@ -604,7 +604,7 @@ async function wguInstall(){
   await api("/api/wgu/install","POST",{}); loadWgu()
 }
 async function wguToggle(){
-  const d=await api("/api/wgu"), r=await api("/api/wgu","POST",{on:!d.on,port:$("wguPort").value});
+  const d=await api("/api/wgu"), np=$("wguPort").value, chg=d.on&&np&&+np!==d.port, r=await api("/api/wgu","POST",{on:chg?true:!d.on,port:np});
   if(!r.ok) alert(r.msg||"Error"); loadWgu()
 }
 async function wguDl(u){
@@ -648,7 +648,7 @@ async function hyInstall(){
   await api("/api/hy2/install","POST",{}); loadHy()
 }
 async function hyToggle(){
-  const d=await api("/api/hy2"), r=await api("/api/hy2","POST",{on:!d.on,port:$("hyPort").value});
+  const d=await api("/api/hy2"), np=$("hyPort").value, chg=d.on&&np&&+np!==d.port, r=await api("/api/hy2","POST",{on:chg?true:!d.on,port:np});             // a new port while it runs = apply it, not turn off
   if(!r.ok) alert(r.msg||"Error"); loadHy()
 }
 async function hyDl(u){
