@@ -25,6 +25,11 @@
     <string name="on">روشن</string>
     <string name="off">خاموش</string>
     <string name="clip_empty">کلیپ‌بورد خالی است. اول لینک اکانت را در پنل CK.VPN کپی کن.</string>
+    <string name="btn_pingall">پینگ همه</string>
+    <string name="pinging">در حال پینگ…</string>
+    <string name="ping_no">بدون پاسخ</string>
+    <string name="ping_summary">%1$d از %2$d پروفایل پاسخ می‌دهند.</string>
+    <string name="ping_note">SSH، Snell و VLESS: زمان اتصال TCP به سرور. WireGuard / AmneziaWG: دست‌تکانی واقعی (سرور لحظه‌ای این دستگاه را می‌بیند). Hysteria 2: یک نشست QUIC با درخواست از سرور. پینگ تست سرعت نیست.</string>
     <string name="btn_qr">QR</string>
     <string name="scan_hint">دوربین را روی QR کد اکانت بگیرید</string>
     <string name="scan_denied">برای اسکن QR دسترسی دوربین لازم است</string>

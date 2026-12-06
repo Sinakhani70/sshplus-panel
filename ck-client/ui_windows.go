@@ -213,6 +213,8 @@ type gui struct {
 	snap     Snapshot
 	logCount int
 	profiles []*Profile
+	pingBtn  *flatButton // "Ping all"
+	pingBusy bool
 	quitting bool
 }
 
@@ -414,12 +416,14 @@ func (g *gui) build() error {
 		w  int
 		fn func()
 	}
-	toolbar(pageProfiles, false, []btn{
+	profBar := toolbar(pageProfiles, false, []btn{
 		{"Import", cPrim, cPrimDk, 84, g.importClipboard},
 		{"QR", cCard, cPrim, 56, g.scanQR},
 		{"File...", cCard, cPrim, 76, g.importFile},
 		{"New", cCard, cText, 64, func() { g.edit(nil) }},
+		{"Ping all", cCard, cOK, 84, g.pingAll},
 	})
+	g.pingBtn = profBar[len(profBar)-1]
 	g.pv = newProfilesView(pageProfiles, g)
 	pvBtns := toolbar(g.pv.right, true, []btn{
 		{"Connect", cPrim, cPrimDk, 96, g.toggle},

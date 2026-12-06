@@ -2,6 +2,7 @@
 //
 //	ckengine run   <profile.json> <host:port>   run a VPN session (see ckcore.RunBridge)
 //	ckengine parse                               read text from stdin, print profiles JSON (links import)
+//	ckengine probe                               read a profiles JSON array from stdin, print one result line per profile ("Ping all")
 //	ckengine version
 package main
 
@@ -29,6 +30,12 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println(out)
+	case "probe":
+		b, _ := io.ReadAll(io.LimitReader(os.Stdin, 4<<20))
+		if err := ckcore.ProbeStream(string(b), func(line string) { fmt.Println(line) }); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "run":
 		if len(os.Args) != 4 {
 			fmt.Fprintln(os.Stderr, "usage: ckengine run <profile.json> <host:port>")
