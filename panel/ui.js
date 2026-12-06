@@ -266,7 +266,7 @@ async function saveAdm(){
 }
 // ---- the same five actions for every protocol: QR, copy link, download, edit, delete (+ the protocol's own "listen" test)
 const PROTO={ssh:{edit:"editU",del:"delU"},rl:{edit:"rlEdit",del:"rlDel",cap:"rlCap",dl:"rlDl"},snell:{edit:"snellEdit",del:"snellDel",cap:"snellCap",dl:"snellDl"},
-  awg:{edit:"awgEdit",del:"awgDel",cap:"awgCap",dl:"awgDl"},wgu:{edit:"wguEdit",del:"wguDel",dl:"wguDl"},hy2:{edit:"hyEdit",del:"hyDel",dl:"hyDl"},mtp:{edit:"mtpEdit",del:"mtpDel"}};
+  awg:{edit:"awgEdit",del:"awgDel",cap:"awgCap",dl:"awgDl"},wgu:{edit:"wguEdit",del:"wguDel",dl:"wguDl",cap:"wguCap"},hy2:{edit:"hyEdit",del:"hyDel",dl:"hyDl",cap:"hyCap"},mtp:{edit:"mtpEdit",del:"mtpDel"}};
 function acts(p,u){
   const b=(fn,t,txt,cls)=>`<button class="btn btn-s${cls?" "+cls:""}" data-p="${p}" data-u="${esc(u)}" onclick="${fn}(this.dataset.p,this.dataset.u)" title="${esc(t)}">${txt}</button>`;
   const c=PROTO[p].cap?`<button class="btn btn-s" data-u="${esc(u)}" onclick="${PROTO[p].cap}(this.dataset.u)" title="${esc(L("۱۰ ثانیه گوش می‌دهد؛ همان لحظه در کلاینت وصل شو","Listens for 10 s; connect in the client meanwhile"))}">🔍</button> `:"";
@@ -578,6 +578,26 @@ async function loadWgu(live){
     +d.peers.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}${a.en==="B"?` <span style="color:var(--pr)" title="${esc(a.inw?L("سرور ۲ این پورت را نتوانست بردارد؛ پورت را عوض کن","Server 2 could not take this port over; change the port"):L("ورود از سرور ۲","Enters through server 2"))}">In S2${a.inw?" ⚠":""}</span>`:""}${a.tm==="tunnel"?` <span style="color:var(--pr)" title="${esc(L("خروج از سرور ۲ (تانل)","Leaves through server 2 (tunnel)"))}">Out S2</span>`:""}<br><span style="color:var(--mu)">${esc(a.ip)}</span></td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td>${a.hs==null?esc(L("بدون هندشیک","no handshake")):esc(a.hs+" s")}${a.ep?"<br><span style='color:var(--mu)'>"+esc(a.ep)+"</span>":""}</td><td style="white-space:nowrap">${acts("wgu",a.u)}</td></tr>`).join("")+"</table>":"";
   if(j.run&&!wguPoll) wguPoll=setInterval(loadWgu,3000);
   if(!j.run&&wguPoll){clearInterval(wguPoll); wguPoll=null}
+}
+async function udpCapShow(out,r,msgs){
+  const e=$(out); if(!r.ok){e.innerText=r.msg||"Error";return}
+  e.innerText=msgs[r.verdict]+"\n"+L("(تفسیر، نه اثبات)","(an interpretation, not proof)")+"\n"+(r.rows||[]).map(x=>`${x.ip}  → ${x.in} pk / ${x.bin} B   ← ${x.out} pk / ${x.bout} B`).join("\n")
+    +(r.rx!==undefined?`\nrx ${r.rx} B · tx ${r.tx} B · endpoint ${r.ep||"-"} · handshake ${r.hs==null?"-":r.hs+" s ago"}`:"")+(r.log?"\n--- log ---\n"+r.log:"")
+}
+async function wguCap(u){
+  const e=$("wguCapOut"); e.style.display="block"; e.innerText=L("۱۰ ثانیه گوش می‌دهم… الان در برنامهٔ WireGuard وصل شو.","Listening for 10 s… connect in the WireGuard app now.");
+  const r=await api("/api/wgu/capture","POST",{u,secs:10});
+  udpCapShow("wguCapOut",r,{ok:L("هندشیک موفق است: کلاینت وصل است. اگر اینترنت نمی‌آید مشکل از مسیر برگشت/NAT سرور است.","Handshake is fresh: the client is connected. If there is no internet, the problem is the return path / NAT on the server."),
+    none:L("هیچ بستهٔ UDP به این پورت نرسید: پورت در فایروال هاست/سرور بسته است یا ISP یا فیلترینگ بسته را نمی‌رساند (WireGuard ساده را فیلترینگ ایران معمولاً می‌بندد؛ AmneziaWG را امتحان کن).","No UDP packet reached the port: the port is closed in the provider/server firewall, or the ISP / censorship drops it (plain WireGuard is commonly blocked in Iran; try AmneziaWG)."),
+    handshake:L("بسته می‌رسد ولی هندشیک کامل نشد: کلید این اکانت با کانفیگ کلاینت یکی نیست (کانفیگ را دوباره دانلود کن) یا پاسخ سرور به کلاینت نمی‌رسد (بستهٔ برگشتی فیلتر می‌شود).","Packets arrive but no handshake completed: the client's key is not this account's (download the config again) or the server's reply never reaches the client (filtered)."),
+    over:L("این اکانت حجم یا تاریخش تمام شده.","This account is over its volume or date.")})
+}
+async function hyCap(){
+  const e=$("hyCapOut"); e.style.display="block"; e.innerText=L("۱۰ ثانیه گوش می‌دهم… الان در کلاینت Hysteria وصل شو.","Listening for 10 s… connect in the Hysteria client now.");
+  const r=await api("/api/hy2/capture","POST",{secs:10});
+  udpCapShow("hyCapOut",r,{down:L("سرویس Hysteria روشن نیست؛ لاگ پایین را ببین.","The Hysteria service is not running; see the log below."),
+    none:L("هیچ بستهٔ UDP به این پورت نرسید: پورت در فایروال هاست/سرور بسته است یا ISP/فیلترینگ UDP یا QUIC را می‌بندد. پورت دیگری (بالای ۱۰۰۰۰) امتحان کن.","No UDP packet reached the port: the port is closed in the provider/server firewall, or the ISP / censorship drops UDP or QUIC. Try another port (above 10000)."),
+    seen:L("بسته‌ها به سرور می‌رسند: مشکل از احراز هویت/گواهی است. نام کاربری و رمز لینک، pinSHA256 و SNI را در کلاینت چک کن و لاگ پایین را ببین.","Packets reach the server: the problem is authentication / the certificate. Check the user name and password, pinSHA256 and SNI in the client, and see the log below.")})
 }
 async function wguInstall(){
   if(!confirm(L("بستهٔ wireguard-tools از مخزن رسمی سیستم نصب می‌شود. SSH، Dropbear و Snell تغییری نمی‌کنند. ادامه؟","The wireguard-tools package will be installed from the system repository. SSH, Dropbear and Snell are not changed. Continue?"))) return;

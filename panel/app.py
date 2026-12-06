@@ -1464,13 +1464,11 @@ def awg_loop():
     except Exception: pass
     time.sleep(USAGE_TICK)
 
-def awg_capture(name,secs=10):
-  # records the UDP packets to the AmneziaWG port (headers only) while the client connects, and reads the peer's state from `awg show dump`
-  c=awg_cfg(); x=next((y for y in c["peers"] if y["name"]==name),None)
-  if not x or not c["port"]: return 404,{"ok":0,"msg":"Not found"}
+def udp_sniff(port,secs):
+  # records the UDP packets to `port` (headers only) for `secs` seconds: [{"ip","in","out","bin","bout"}] busiest first, or an error string
   secs=min(max(int(secs),3),20); local=local_addrs()
   try: s=socket.socket(socket.AF_PACKET,socket.SOCK_RAW,socket.htons(3)); s.settimeout(0.4)
-  except Exception as e: return 500,{"ok":0,"msg":"Packet capture is not available: "+str(e)[:80]}
+  except Exception as e: return None,"Packet capture is not available: "+str(e)[:80]
   agg={}; end=time.time()+secs
   try:
     while time.time()<end:
@@ -1480,14 +1478,33 @@ def awg_capture(name,secs=10):
       r=parse_udp_frame(buf,a[3],a[1],a[2],local)
       if not r: continue
       dr,rip,rp,lp,ln=r
-      if lp!=c["port"]: continue
+      if lp!=port: continue
       e=agg.setdefault(rip,{"in":0,"out":0,"bin":0,"bout":0}); e[dr]+=1; e["b"+dr]+=ln
   finally: s.close()
-  dump=awg_dump() or {}; row=dump.get(x["pub"],{}); now=int(time.time())
   rows=[dict(ip=k,**v) for k,v in agg.items()]; rows.sort(key=lambda r:-(r["in"]+r["out"]))
+  return rows[:20],""
+
+def awg_capture(name,secs=10):
+  # records the UDP packets to the AmneziaWG port while the client connects, and reads the peer's state from `awg show dump`
+  c=awg_cfg(); x=next((y for y in c["peers"] if y["name"]==name),None)
+  if not x or not c["port"]: return 404,{"ok":0,"msg":"Not found"}
+  rows,er=udp_sniff(c["port"],secs)
+  if er: return 500,{"ok":0,"msg":er}
+  dump=awg_dump() or {}; row=dump.get(x["pub"],{}); now=int(time.time())
   hs=(now-row["hs"]) if row.get("hs") else None
-  return 200,{"ok":1,"secs":secs,"rows":rows[:20],"hs":hs,"ep":row.get("ep",""),"rx":row.get("rx",0),"tx":row.get("tx",0),"present":bool(row),
+  return 200,{"ok":1,"secs":min(max(int(secs),3),20),"rows":rows,"hs":hs,"ep":row.get("ep",""),"rx":row.get("rx",0),"tx":row.get("tx",0),"present":bool(row),
               "verdict":awg_verdict(sum(r["in"] for r in rows),bool(row),row.get("ep",""),hs,awg_over(x))}
+
+def wgu_capture(name,secs=10):
+  c=wgu_cfg(); x=next((y for y in c["peers"] if y["name"]==name),None)
+  if not x or not c["port"]: return 404,{"ok":0,"msg":"Not found"}
+  rows,er=udp_sniff(c["port"],secs)
+  if er: return 500,{"ok":0,"msg":er}
+  dump=wgu_dump() or {}; row=dump.get(x["pub"],{}); now=int(time.time()); hs=(now-row["hs"]) if row.get("hs") else None; pin=sum(r["in"] for r in rows)
+  v="over" if awg_over(x) else "ok" if hs is not None and hs<=180 else "none" if pin==0 else "handshake"
+  _,j,_=cmd(["journalctl","-u","sshplus-wgu","-n","5","--no-pager","-o","cat"])
+  return 200,{"ok":1,"secs":min(max(int(secs),3),20),"rows":rows,"hs":hs,"ep":row.get("ep",""),"rx":row.get("rx",0),"tx":row.get("tx",0),"present":bool(row),"verdict":v,"log":j[-400:],
+              "up":cmd(["ip","link","show",WGU_DEV])[0]==0}
 
 def awg_verdict(pk_in,present,ep,hs,over):
   # plain reading of a capture (an interpretation; the rules come from the installer documentation for AmneziaWG 3.1)
@@ -2813,7 +2830,7 @@ def hy_active(x,today=None): return not awg_over(x,today)
 def hy_yaml(c,today=None):
   act=[x for x in c["peers"] if hy_active(x,today)]
   t="listen: :%d\ntls:\n  cert: %s\n  key: %s\nauth:\n  type: userpass\n  userpass:\n"%(c["port"],HY_CRT,HY_KEY)
-  t+="".join('    %s: "%s"\n'%(x["name"],dec(x["pw"])) for x in act) or '    nobody-%s: "%s"\n'%(c["secret"][:6],c["secret"])           # an empty list is refused by Hysteria: one account nobody has the password of
+  t+="".join('    "%s": "%s"\n'%(x["name"],dec(x["pw"])) for x in act) or '    "nobody-%s": "%s"\n'%(c["secret"][:6],c["secret"])           # an empty list is refused by Hysteria: one account nobody has the password of
   return t+"trafficStats:\n  listen: 127.0.0.1:%d\n  secret: %s\nmasquerade:\n  type: proxy\n  proxy:\n    url: https://%s/\n    rewriteHost: true\n"%(HY_API,c["secret"],c["sni"])
 
 def hy_write(c):
@@ -2912,7 +2929,7 @@ def _hy_toggle_impl(d):
     if c["on"] and c["port"]: awg_fw(c["port"],False)
     c["on"]=False; hy_save(c); return 200,dict(hy_state(),ok=1)
   if not os.path.exists(HY_BIN): return 400,{"ok":0,"msg":"Hysteria is not installed (press Install first)"}
-  pt=to_port(d.get("port")) or c["port"] or (443 if not hy_port_taken(443) else hy_random_port())
+  pt=to_port(d.get("port")) or c["port"] or hy_random_port()                # not 443 by default: QUIC on UDP 443 is the most commonly throttled UDP traffic
   if not pt: return 400,{"ok":0,"msg":"No free UDP port found"}
   if hy_port_taken(pt,c["port"] if c["on"] else 0): return 400,{"ok":0,"msg":"This UDP port is used by another listener, AmneziaWG, WireGuard, Snell or UDPGW"}
   if c["on"] and pt!=c["port"]: awg_fw(c["port"],False)
@@ -2967,6 +2984,15 @@ def hy_peer_del(d):
     c=hy_cfg(); x=next((y for y in c["peers"] if y["name"]==str(d.get("u",""))),None)
     if not x: return 404,{"ok":0,"msg":"Not found"}
     c["peers"].remove(x); hy_save(c); hy_restart_if_changed(c); return 200,{"ok":1}
+
+def hy_capture(secs=10):
+  c=hy_cfg()
+  if not c["port"]: return 404,{"ok":0,"msg":"Enable Hysteria 2 first"}
+  rows,er=udp_sniff(c["port"],secs)
+  if er: return 500,{"ok":0,"msg":er}
+  _,j,_=cmd(["journalctl","-u",HY_UNIT,"-n","8","--no-pager","-o","cat"])
+  up=cmd(["systemctl","is-active",HY_UNIT])[0]==0; pin=sum(r["in"] for r in rows)
+  return 200,{"ok":1,"secs":min(max(int(secs),3),20),"rows":rows,"up":up,"log":j[-600:],"verdict":"down" if not up else "none" if pin==0 else "seen"}
 
 def hy_loop_once():
   c=hy_cfg()
@@ -4885,6 +4911,8 @@ class H(BaseHTTPRequestHandler):
         t=str(d.get("text",""))
         if not HAVE_QR or not t or len(t)>3000: s.js({"err":404},404)
         else: s.raw(qr_svg(t).encode(),"image/svg+xml",200,{"Cache-Control":"no-store"})
+      elif p=="/api/hy2/capture": c,r=hy_capture(d.get("secs",10)); s.js(r,c)
+      elif p=="/api/wgu/capture": c,r=wgu_capture(str(d.get("u","")),d.get("secs",10)); s.js(r,c)
       elif p=="/api/hy2/install": c,r=hy_install(); s.js(r,c)
       elif p=="/api/hy2": c,r=hy_toggle(d); s.js(r,c)
       elif p=="/api/hy2/peer": c,r=hy_peer_save(d); s.js(r,c)
