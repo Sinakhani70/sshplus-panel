@@ -34,6 +34,8 @@ A native Android app (APK for Android 5.0+, arm64 / armv7 / x86_64) is in [`andr
 ## iOS
 A first iOS implementation (SwiftUI + Network Extension on the shared Go core `ckcore/`) is in [`ios/`](ios/README.md); it needs a Mac, Xcode and a paid Apple Developer account, and has not been run on a device yet.
 
+**Ping all** (Profiles page, Windows and Android) measures every profile without connecting it and shows the answer on its row, then lists which ones answer: SSH, Snell and VLESS by TCP connect time to the server; WireGuard / AmneziaWG by a real handshake on a private user-space tunnel (it does not touch the device's network, but the server sees this device for a moment, and one key serves one device); Hysteria 2 by a QUIC session with a request through the server (so a wrong password shows too). The connected profile is skipped on Android; on Windows disconnect first (otherwise the probes would go through the tunnel). A ping is not a speed test, and a TCP answer does not prove that the account works.
+
 ## Snell (Windows and Android)
 Besides SSH + UDPGW the apps connect to **Snell** servers: choose *Protocol: Snell* in a profile, or import.
 

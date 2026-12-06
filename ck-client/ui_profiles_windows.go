@@ -22,6 +22,7 @@ type profilesView struct {
 	mu     sync.Mutex
 	scroll int // pixels the list is scrolled
 	right  *walk.Composite
+	probe  map[string]probeRes // "Ping all" results by profile name (mu)
 }
 
 const (
@@ -167,7 +168,17 @@ func (v *profilesView) paintList(c *walk.Canvas, _ walk.Rectangle) error {
 		if i == sel {
 			nameCol = cText
 		}
-		c.DrawTextPixels(p.Name, font(10, walk.FontBold), nameCol, walk.Rectangle{X: v.px(30), Y: y + v.px(8), Width: row.Width - v.px(40), Height: v.px(22)}, walk.TextLeft|walk.TextVCenter|walk.TextSingleLine|walk.TextEndEllipsis)
+		nameW := row.Width - v.px(40)
+		v.mu.Lock()
+		pr, havePr := v.probe[p.Name]
+		v.mu.Unlock()
+		if havePr && !(active && state == "connected") { // the "Ping all" answer, right-aligned on the name line
+			txt, pc := pr.label()
+			rw := v.px(78)
+			nameW -= rw
+			c.DrawTextPixels(txt, font(9, walk.FontBold), pc, walk.Rectangle{X: row.Width - rw - v.px(10), Y: y + v.px(8), Width: rw, Height: v.px(22)}, walk.TextRight|walk.TextVCenter|walk.TextSingleLine)
+		}
+		c.DrawTextPixels(p.Name, font(10, walk.FontBold), nameCol, walk.Rectangle{X: v.px(30), Y: y + v.px(8), Width: nameW, Height: v.px(22)}, walk.TextLeft|walk.TextVCenter|walk.TextSingleLine|walk.TextEndEllipsis)
 		sub := profileTag(p)
 		if active && state == "connected" && ping >= 0 {
 			sub += fmt.Sprintf("  ·  %d ms", ping)
