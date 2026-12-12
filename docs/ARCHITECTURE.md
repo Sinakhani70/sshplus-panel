@@ -47,7 +47,8 @@
 | `sshplus-tunnel`, `sshplus-tunnel-net` | لینک به سرور خروج و قوانین مسیریابی (fail-closed) |
 | `sshplus-xray` | VLESS Reality |
 | `sshplus-awg` | AmneziaWG |
-| `sshplus-hy2` | Hysteria 2 (UDP/QUIC؛ بدون Out سرور ۲) |
+| `sshplus-hy2` | Hysteria 2 (UDP/QUIC) |
+| `sshplus-hy2t` | پروسهٔ دوم Hysteria برای اکانت‌های Out = سرور ۲ (کاربر `sshplus-tun`، پورت UDP جدا) |
 | `sshplus-wgu` | WireGuard کاربران (اینترفیس `ckwg0`، زیرشبکهٔ 10.78.0.0/24؛ جدا از WireGuard تانل) |
 | `sshplus-snell@<نام>` | یک پروسهٔ Snell برای هر اکانت (پورت و PSK جدا) |
 | `sshplus-mtp` | MTProto تلگرام (Telemt) |

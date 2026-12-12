@@ -1,5 +1,8 @@
 # Changelog
 
+## v2.2.6
+- Hysteria 2: **Out = server 2** is now available (per account, like the other protocols). A second Hysteria process (`sshplus-hy2t`, its own random UDP port, running as the system user `sshplus-tun`) serves the accounts that leave through server 2, so the tunnel script routes what it opens into the tunnel (table 100, fail-closed: nobody is served while the tunnel is down). The direct process keeps the other accounts. The panel starts/stops the second process and opens/closes its port by itself; links use the right port per account. Not tested on a real server: check that a tunnel account shows server 2's IP and that UDP works through your tunnel type.
+
 ## v2.2.5
 - Hysteria 2: Salamander obfuscation is on (server `obfs`, `obfs=salamander&obfs-password=` in the link, Clash and text formats). Plain QUIC packets are fingerprinted and dropped by many ISPs; a test from a phone on LTE got no packet at the server on UDP 443 and 23654. An existing install gets an obfuscation password at the next background tick: take the links / QR codes again. Not confirmed to fix that report.
 - CK Client link tab: Hysteria 2 accounts can be ticked together with SSH / Reality / Snell (CK Client now reads `hy2://` lines).

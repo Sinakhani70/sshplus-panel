@@ -15,7 +15,7 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="2.2.5"
+VERSION="2.2.6"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
@@ -711,6 +711,24 @@ Restart=on-failure
 RestartSec=5
 LimitNOFILE=65535
 Nice=-5
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /etc/systemd/system/sshplus-hy2t.service <<'EOF'
+[Unit]
+Description=SSH Plus Hysteria 2 tunnel process (accounts that leave through server 2; runs as sshplus-tun so the tunnel script marks its outgoing connections)
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=simple
+User=sshplus-tun
+SupplementaryGroups=nogroup
+ExecStart=/usr/local/bin/hysteria server -c /etc/SSHPlus/hy2t.yaml
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65535
+Nice=-5
+NoNewPrivileges=true
 [Install]
 WantedBy=multi-user.target
 EOF
@@ -1630,7 +1648,7 @@ def snell_ports_used():
 
 def snell_port_taken(pt):
   pc=rjson(PORTS,{})
-  if any(pt==x["port"] and x["on"] for x in (awg_cfg(),wgu_cfg(),hy_cfg())): return True   # the AmneziaWG / WireGuard / Hysteria UDP ports (Snell v5 also listens on UDP)
+  if any(pt in (x["port"],x.get("tport",0)) and x["on"] for x in (awg_cfg(),wgu_cfg(),hy_cfg()) if pt): return True   # the AmneziaWG / WireGuard / Hysteria UDP ports (Snell v5 also listens on UDP)
   return pt in {22,2053}|set(sshd_ports())|{to_port(x) for k in ("db","tdb","gdb") for x in pc.get(k,[])}|set(tls_taken())|snell_ports_used()
 
 def snell_toggle(d):
@@ -2360,8 +2378,10 @@ def awg_udp_listeners():
 def udp_taken(pt,mine,own=0):
   # UDP: the saved ports of the other UDP protocols (AmneziaWG / WireGuard / Hysteria 2; `mine` = the asking one, its own saved port is fine), Snell v5 (QUIC next to its TCP port),
   # UDPGW (7300/7301, loopback) and any other UDP listener (`own` = the port the asking protocol currently listens on)
-  for k,f in (("awg",awg_cfg),("wgu",wgu_cfg),("hy2",hy_cfg)):
+  for k,f in (("awg",awg_cfg),("wgu",wgu_cfg)):
     if k!=mine and f()["port"]==pt: return True
+  h=hy_cfg()
+  if (mine!="hy2" and pt in (h["port"],h.get("tport",0))) or (mine=="hy2" and pt==h.get("tport",0)): return True          # Hysteria 2 also keeps a second UDP port for its tunnel process
   return pt in snell_ports_used() or pt in (7300,7301) or (pt in awg_udp_listeners() and pt!=own)
 
 def awg_port_taken(pt,own=0): return udp_taken(pt,"awg",own)
@@ -3867,6 +3887,8 @@ def wgu_loop():
 
 # ---- Hysteria 2 (QUIC / UDP proxy, tab "Hysteria 2"): one process, user:password accounts, volume counted from its traffic-stats API. No Out = server 2 (one process cannot route per user)
 HYF="/etc/SSHPlus/hy2.json"; HY_CONF="/etc/SSHPlus/hy2.yaml"; HY_CRT="/etc/SSHPlus/hy2.crt"; HY_KEY="/etc/SSHPlus/hy2.key"; HY_BIN="/usr/local/bin/hysteria"; HY_UNIT="sshplus-hy2"; HY_API=10086
+# Out = server 2: a SECOND Hysteria process (own UDP port) runs as the system user sshplus-tun, so the tunnel script marks what it opens; accounts with tm=tunnel are served only by it
+HYT_CONF="/etc/SSHPlus/hy2t.yaml"; HYT_CRT="/etc/SSHPlus/hy2t.crt"; HYT_KEY="/etc/SSHPlus/hy2t.key"; HYT_UNIT="sshplus-hy2t"; HYT_API=10087
 HYS={"run":False,"steps":[],"ok":None}; HYL=threading.Lock(); HY_LOCK=threading.RLock()
 HY_SNI_RE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,251}\.[A-Za-z]{2,}\Z"); HY_PIN_RE=re.compile(r"^([0-9A-F]{2}:){31}[0-9A-F]{2}\Z")
 HY_FORMATS={"link":("txt","hy2:// link"),"clash":("yaml","Clash / Mihomo"),"text":("txt","Plain details")}
@@ -3875,24 +3897,39 @@ def hy_cfg():
   d=rjson(HYF,{}); peers=[]
   for x in d.get("peers",[]):
     if not isinstance(x,dict) or not AWG_NAME_RE.match(str(x.get("name",""))) or not x.get("pw"): continue
-    try: peers.append({"name":x["name"],"pw":str(x["pw"]),"q":max(0.0,float(x.get("q",0) or 0)),"exp":int(x.get("exp",0) or 0),"used":int(x.get("used",0) or 0),"en":en_norm(x.get("en"))})
+    try: peers.append({"name":x["name"],"pw":str(x["pw"]),"q":max(0.0,float(x.get("q",0) or 0)),"exp":int(x.get("exp",0) or 0),"used":int(x.get("used",0) or 0),"en":en_norm(x.get("en")),"tm":tm_norm(x.get("tm"))})
     except (ValueError,TypeError): continue
   sni=str(d.get("sni","")); pin=str(d.get("pin",""))
-  return {"on":bool(d.get("on")),"port":to_port(d.get("port")),"sni":sni if HY_SNI_RE.match(sni) else "","pin":pin if HY_PIN_RE.match(pin) else "","secret":str(d.get("secret","")),"obf":re.sub(r"[^A-Za-z0-9_-]","",str(d.get("obf","")))[:64],"peers":peers}
+  return {"on":bool(d.get("on")),"port":to_port(d.get("port")),"tport":to_port(d.get("tport")),"sni":sni if HY_SNI_RE.match(sni) else "","pin":pin if HY_PIN_RE.match(pin) else "","secret":str(d.get("secret","")),"obf":re.sub(r"[^A-Za-z0-9_-]","",str(d.get("obf","")))[:64],"peers":peers}
 
-def hy_save(c): wjson(HYF,{k:c.get(k,"") for k in ("on","port","sni","pin","secret","obf","peers")})
+def hy_save(c): wjson(HYF,{k:c.get(k,"") for k in ("on","port","tport","sni","pin","secret","obf","peers")})
 def hy_active(x,today=None): return not awg_over(x,today)
 
-def hy_yaml(c,today=None):
-  act=[x for x in c["peers"] if hy_active(x,today)]
-  t="listen: :%d\ntls:\n  cert: %s\n  key: %s\nauth:\n  type: userpass\n  userpass:\n"%(c["port"],HY_CRT,HY_KEY)
+def hy_tun_ok(c): return True if not any(x.get("tm")=="tunnel" for x in c["peers"]) else (tun_conf_ok() and tun_table_ok())
+
+def hy_yaml(c,today=None,tun=False,tun_ok=True):
+  # tun=False: the direct process (accounts with Out = server 1); tun=True: the tunnel process (Out = server 2; nobody is served while the tunnel is down = fail-closed)
+  act=[x for x in c["peers"] if hy_active(x,today) and (x.get("tm")=="tunnel")==tun and (tun_ok or not tun)]
+  t="listen: :%d\ntls:\n  cert: %s\n  key: %s\nauth:\n  type: userpass\n  userpass:\n"%(c["tport"] if tun else c["port"],HYT_CRT if tun else HY_CRT,HYT_KEY if tun else HY_KEY)
   t+="".join('    "%s": "%s"\n'%(x["name"],dec(x["pw"])) for x in act) or '    "nobody-%s": "%s"\n'%(c["secret"][:6],c["secret"])           # an empty list is refused by Hysteria: one account nobody has the password of
   if c.get("obf"): t+="obfs:\n  type: salamander\n  salamander:\n    password: %s\n"%c["obf"]                # scrambles the QUIC packets: plain QUIC is dropped by many ISPs
-  return t+"trafficStats:\n  listen: 127.0.0.1:%d\n  secret: %s\nmasquerade:\n  type: proxy\n  proxy:\n    url: https://%s/\n    rewriteHost: true\n"%(HY_API,c["secret"],c["sni"])
+  return t+"trafficStats:\n  listen: 127.0.0.1:%d\n  secret: %s\nmasquerade:\n  type: proxy\n  proxy:\n    url: https://%s/\n    rewriteHost: true\n"%(HYT_API if tun else HY_API,c["secret"],c["sni"])
+
+def hy_has_tun(c): return bool(c["tport"]) and any(x.get("tm")=="tunnel" for x in c["peers"])
 
 def hy_write(c):
   old=os.umask(0o077)
-  try: open(HY_CONF,"w").write(hy_yaml(c))
+  try:
+    open(HY_CONF,"w").write(hy_yaml(c))
+    if hy_has_tun(c):
+      # the tunnel process runs as sshplus-tun: it reads its own copy of the certificate and key through group nogroup
+      tun_user_ensure()
+      for src,dst in ((HY_CRT,HYT_CRT),(HY_KEY,HYT_KEY)):
+        try: shutil.copyfile(src,dst); os.chmod(dst,0o640); shutil.chown(dst,"root","nogroup")
+        except (OSError,LookupError): pass
+      open(HYT_CONF,"w").write(hy_yaml(c,tun=True,tun_ok=hy_tun_ok(c))); os.chmod(HYT_CONF,0o640)
+      try: shutil.chown(HYT_CONF,"root","nogroup")
+      except (OSError,LookupError): pass
   finally: os.umask(old)
 
 def hy_cert(sni):
@@ -3905,14 +3942,21 @@ def hy_cert(sni):
   return (pin,"") if rc==0 and HY_PIN_RE.match(pin) else ("",er or "fingerprint failed")
 
 def hy_traffic():
-  # {name: bytes up+down since the last read}; None when the API does not answer
+  # {name: bytes up+down since the last read, both processes}; None when the direct process's API does not answer
   import urllib.request
-  c=hy_cfg()
-  try:
-    rq=urllib.request.Request("http://127.0.0.1:%d/traffic?clear=1"%HY_API,headers={"Authorization":c["secret"]})
-    d=json.loads(urllib.request.urlopen(rq,timeout=5).read().decode())
-    return {k:int(v.get("tx",0))+int(v.get("rx",0)) for k,v in d.items() if isinstance(v,dict)}
-  except Exception: return None
+  c=hy_cfg(); out=None
+  for api,need in ((HY_API,True),(HYT_API,hy_has_tun(c) and cmd(["systemctl","is-active",HYT_UNIT])[0]==0)):
+    if not need: continue
+    try:
+      rq=urllib.request.Request("http://127.0.0.1:%d/traffic?clear=1"%api,headers={"Authorization":c["secret"]})
+      d=json.loads(urllib.request.urlopen(rq,timeout=5).read().decode())
+      out=out or {}
+      for k,v in d.items():
+        if isinstance(v,dict): out[k]=out.get(k,0)+int(v.get("tx",0))+int(v.get("rx",0))
+    except Exception: pass
+  return out
+
+def hy_port_of(c,x): return c["tport"] if x.get("tm")=="tunnel" and c["tport"] else c["port"]
 
 def hy_uri(c,x,host,port):
   from urllib.parse import quote
@@ -3923,7 +3967,7 @@ def hy_peer_file(name,fmt,host):
   c=hy_cfg(); x=next((y for y in c["peers"] if y["name"]==name),None)
   if not x or not c["pin"] or fmt not in HY_FORMATS: return None
   h=host if re.match(r"^[A-Za-z0-9.-]{1,253}\Z",host or "") else (pub_ip()[0] or "SERVER_IP")
-  h,pt=in_ep(x.get("en"),c["port"],h,True)
+  h,pt=in_ep(x.get("en"),hy_port_of(c,x),h,True)
   if fmt=="link": t=hy_uri(c,x,h,pt)+"\n"
   elif fmt=="clash":
     t="proxies:\n  - name: CK-%s\n    type: hysteria2\n    server: %s\n    port: %d\n    password: \"%s:%s\"\n    sni: %s\n    skip-cert-verify: true\n"%(name,h,pt,x["name"],dec(x["pw"]),c["sni"])+("    obfs: salamander\n    obfs-password: %s\n"%c["obf"] if c.get("obf") else "")
@@ -3940,8 +3984,8 @@ def hy_state():
   with HYL: job=json.loads(json.dumps(HYS))
   ver=hy_version() if dump_ok else ""
   rows=[{"u":x["name"],"q":x["q"],"ugb":fmt_traffic(x["used"]),"exp":(datetime(1970,1,1)+timedelta(days=x["exp"])).strftime("%Y-%m-%d") if x["exp"] else "Never",
-         "dl":max(0,x["exp"]-int(now//86400)) if x["exp"] else 0,"over":awg_over(x),"en":x.get("en","A"),"inw":in_skipped(x.get("en"),c["port"])} for x in c["peers"]]
-  return {"installed":dump_ok,"ver":ver,"on":c["on"],"up":cmd(["systemctl","is-active",HY_UNIT])[0]==0,"port":c["port"],"sni":c["sni"],"fw":fw_kind(),"job":job,"peers":rows}
+         "dl":max(0,x["exp"]-int(now//86400)) if x["exp"] else 0,"over":awg_over(x),"en":x.get("en","A"),"tm":x.get("tm","direct"),"inw":in_skipped(x.get("en"),hy_port_of(c,x))} for x in c["peers"]]
+  return {"installed":dump_ok,"ver":ver,"on":c["on"],"up":cmd(["systemctl","is-active",HY_UNIT])[0]==0,"port":c["port"],"tport":c["tport"],"tup":cmd(["systemctl","is-active",HYT_UNIT])[0]==0,"sni":c["sni"],"fw":fw_kind(),"job":job,"peers":rows}
 
 def hy_install_job():
   def step(label,ok,txt=""):
@@ -3983,8 +4027,9 @@ def hy_toggle(d):
 def _hy_toggle_impl(d):
   c=hy_cfg()
   if not d.get("on"):
-    cmd(["systemctl","disable","--now",HY_UNIT],60)
+    cmd(["systemctl","disable","--now",HY_UNIT],60); cmd(["systemctl","disable","--now",HYT_UNIT],60)
     if c["on"] and c["port"]: awg_fw(c["port"],False)
+    if c["on"] and c["tport"]: awg_fw(c["tport"],False)
     c["on"]=False; hy_save(c); return 200,dict(hy_state(),ok=1)
   if not os.path.exists(HY_BIN): return 400,{"ok":0,"msg":"Hysteria is not installed (press Install first)"}
   pt=to_port(d.get("port")) or c["port"] or hy_random_port()                # not 443 by default: QUIC on UDP 443 is the most commonly throttled UDP traffic
@@ -4002,14 +4047,38 @@ def _hy_toggle_impl(d):
   if cmd(["systemctl","is-active",HY_UNIT])[0]!=0:
     _,j,_=cmd(["journalctl","-u",HY_UNIT,"-n","6","--no-pager","-o","cat"])
     return 500,dict(hy_state(),ok=0,msg="Hysteria did not start: "+j[-250:])
+  if c["tport"]: awg_fw(c["tport"],True)
+  hy_restart_if_changed(hy_cfg())                                         # starts the tunnel process when an account leaves through server 2
   return 200,dict(hy_state(),ok=1)
 
+def hy_rd(p):
+  try: return open(p).read()
+  except OSError: return ""
+
+def hy_tport_sync(c):
+  # the tunnel process needs its own UDP port while an account leaves through server 2 (and the service is on); freed again when none does
+  want=c["on"] and any(x.get("tm")=="tunnel" for x in c["peers"])
+  if want and not c["tport"]:
+    for _ in range(200):
+      p=hy_random_port()
+      if p and p!=c["port"]: c["tport"]=p; break
+    if not c["tport"]: return
+    hy_save(c); awg_fw(c["tport"],True)
+  elif not want and c["tport"]:
+    awg_fw(c["tport"],False); c["tport"]=0; hy_save(c)
+
 def hy_restart_if_changed(c):
-  try: cur=open(HY_CONF).read()
-  except OSError: cur=""
-  if cur!=hy_yaml(c):
-    hy_write(c)
-    if c["on"]: cmd(["systemctl","restart",HY_UNIT],60)
+  hy_tport_sync(c)
+  tun=hy_has_tun(c); tok=hy_tun_ok(c)
+  chg=hy_rd(HY_CONF)!=hy_yaml(c); chgt=tun and hy_rd(HYT_CONF)!=hy_yaml(c,tun=True,tun_ok=tok)
+  hy_write(c)
+  if not c["on"]: return
+  if chg: cmd(["systemctl","restart",HY_UNIT],60)
+  if tun:
+    if chgt or cmd(["systemctl","is-enabled",HYT_UNIT])[0]!=0:
+      if os.path.exists(TNET): cmd([TNET,"mark"])                          # the user sshplus-tun may be new: (re)apply the mark rule
+      cmd(["systemctl","enable",HYT_UNIT]); cmd(["systemctl","restart",HYT_UNIT],60)
+  elif cmd(["systemctl","is-enabled",HYT_UNIT])[0]==0 or cmd(["systemctl","is-active",HYT_UNIT])[0]==0: cmd(["systemctl","disable","--now",HYT_UNIT],60)
 
 def hy_peer_save(d):
   with HY_LOCK: return _hy_peer_save_impl(d)
@@ -4021,8 +4090,12 @@ def _hy_peer_save_impl(d):
   if not edit:
     if not AWG_NAME_RE.match(n): return 400,{"ok":0,"msg":"Name: letters, digits, _ and - (starts with a letter, max 24)"}
     if x: return 400,{"ok":0,"msg":"An account with this name exists"}
-    x={"name":n,"pw":enc(secrets.token_urlsafe(16)),"q":0.0,"exp":0,"used":0,"en":"A"}; c["peers"].append(x)
+    x={"name":n,"pw":enc(secrets.token_urlsafe(16)),"q":0.0,"exp":0,"used":0,"en":"A","tm":"direct"}; c["peers"].append(x)
   elif d.get("newkey"): x["pw"]=enc(secrets.token_urlsafe(16))
+  old_tm=x.get("tm","direct")
+  if "tm" in d:
+    if tm_norm(d["tm"])=="tunnel" and not tun_conf_ok(): return 400,{"ok":0,"msg":TUN_NEED_MSG}
+    x["tm"]=tm_norm(d["tm"])
   old_en=x.get("en","A"); new_en,er=en_check(d,old_en)
   if er: return er
   x["en"]=new_en
@@ -4035,7 +4108,7 @@ def _hy_peer_save_impl(d):
   if edit and d.get("never"): x["exp"]=0
   if d.get("rst"): x["used"]=0
   hy_save(c); hy_restart_if_changed(c)
-  if new_en!=old_en: rev_resync()
+  if new_en!=old_en or (new_en=="B" and x.get("tm")!=old_tm): rev_resync()
   return 200,{"ok":1,"u":n}
 
 def hy_peer_del(d):
@@ -4281,8 +4354,10 @@ def rev_extra_tcp():
 def rev_udp_ports():
   # UDP: Snell's UDP relay (same port as its TCP) and the AmneziaWG port
   out=[a["port"] for a in snell_accts() if a.get("en")=="B"]
-  for ac in (awg_cfg(),wgu_cfg(),hy_cfg()):
+  for ac in (awg_cfg(),wgu_cfg()):
     if ac["port"] and any(x.get("en")=="B" for x in ac["peers"]): out.append(ac["port"])
+  hc=hy_cfg()
+  out+=[hy_port_of(hc,x) for x in hc["peers"] if x.get("en")=="B" and hy_port_of(hc,x)]
   return sorted({v for v in out if v and v!=22})
 
 def ports_autofix():
@@ -4638,6 +4713,7 @@ def tun_accounts_to_direct():
     c=hy_cfg(); k=0
     for x in c["peers"]:
       if x.get("en")=="B": x["en"]="A"; k+=1
+      if x.get("tm")=="tunnel": x["tm"]="direct"; k+=1
     if k: hy_save(c); hy_restart_if_changed(c); n+=k
   with RL_LOCK:
     c=rl_cfg(); k=0
@@ -6200,6 +6276,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <h3 id="hyETit" style="color:var(--pr);margin-bottom:.8rem">ویرایش اکانت Hysteria 2</h3>
   <input type="hidden" id="hyEu">
   <label><bdi dir="ltr">In</bdi> — به کدام سرور وصل شود</label><select id="hyEen"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
+  <label><bdi dir="ltr">Out</bdi> — با IP کدام سرور خارج شود</label><select id="hyEex"><option value="A">سرور ۱</option><option value="B">سرور ۲</option></select>
   <label>حجم (GB | 0=نامحدود)</label><input id="hyEq" type="number" step="0.5" min="0">
   <label>تمدید: اعتبار از امروز (روز) — خالی/۰ = بدون تغییر</label><input id="hyEd" type="number" min="0" placeholder="0">
   <div id="hyEexp" style="font-size:.76rem;color:var(--mu);margin:-.2rem 0 .5rem"></div>
@@ -7067,7 +7144,7 @@ async function saveUser(edit){
       if(p==="mtp") r=await api("/api/mtp/user","POST",{u:b.u,q:b.q,l:b.l,d:b.d});
       else if(p==="rl") r=await api("/api/reality/peer","POST",{u:b.u,q:b.q,l:b.l,d:b.d,tm:b.tm,en:b.en});
       else if(p==="awg") r=await api("/api/awg/peer","POST",{u:b.u,q:b.q,d:b.d,tm:b.tm,en:b.en});
-      else if(p==="hy2") r=await api("/api/hy2/peer","POST",{u:b.u,q:b.q,d:b.d,en:b.en});
+      else if(p==="hy2") r=await api("/api/hy2/peer","POST",{u:b.u,q:b.q,d:b.d,tm:b.tm,en:b.en});
       else if(p==="wgu") r=await api("/api/wgu/peer","POST",{u:b.u,q:b.q,d:b.d,tm:b.tm,en:b.en});
       else if(p==="snell") r=await api("/api/snell/acct","POST",{u:b.u,q:b.q,l:b.l,d:b.d,key:$("nkey").value,tm:b.tm,en:b.en});
       else r=await api("/api/user/save","POST",b);
@@ -7475,7 +7552,7 @@ async function loadHy(live){
   if(!live&&document.activeElement!==$("hyPort")) $("hyPort").value=d.port||"";
   window._hyPeers=d.peers||[];
   $("hyPeers").innerHTML=(d.peers||[]).length?`<table style="width:100%;font-size:.76rem;border-collapse:collapse"><tr style="color:var(--mu)"><td>${esc(L("نام","Name"))}</td><td>${esc(L("مصرف","Used"))}</td><td>${esc(L("انقضا","Expiry"))}</td><td></td></tr>`
-    +d.peers.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}${a.en==="B"?` <span style="color:var(--pr)" title="${esc(a.inw?L("سرور ۲ این پورت را نتوانست بردارد؛ پورت را عوض کن","Server 2 could not take this port over; change the port"):L("ورود از سرور ۲","Enters through server 2"))}">In S2${a.inw?" ⚠":""}</span>`:""}</td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td style="white-space:nowrap">${acts("hy2",a.u)}</td></tr>`).join("")+"</table>":"";
+    +d.peers.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}${a.en==="B"?` <span style="color:var(--pr)" title="${esc(a.inw?L("سرور ۲ این پورت را نتوانست بردارد؛ پورت را عوض کن","Server 2 could not take this port over; change the port"):L("ورود از سرور ۲","Enters through server 2"))}">In S2${a.inw?" ⚠":""}</span>`:""}${a.tm==="tunnel"?` <span style="color:var(--pr)" title="${esc(L("خروج با IP سرور ۲","Leaves with server 2's IP"))}">Out S2</span>`:""}</td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td style="white-space:nowrap">${acts("hy2",a.u)}</td></tr>`).join("")+"</table>":"";
   if(j.run&&!hyPoll) hyPoll=setInterval(loadHy,3000);
   if(!j.run&&hyPoll){clearInterval(hyPoll); hyPoll=null}
 }
@@ -7496,12 +7573,12 @@ async function hyDl(u){
 function hyEdit(u){
   const a=(window._hyPeers||[]).find(x=>x.u===u); if(!a) return;
   $("hyEu").value=u; $("hyETit").innerText=L("ویرایش اکانت Hysteria 2: ","Edit Hysteria 2 account: ")+u;
-  $("hyEen").value=a.en==="B"?"B":"A"; $("hyEq").value=a.q; $("hyEd").value=""; $("hyEnever").checked=false; $("hyErst").checked=false; $("hyEkey").checked=false;
+  $("hyEex").value=a.tm==="tunnel"?"B":"A"; $("hyEen").value=a.en==="B"?"B":"A"; $("hyEq").value=a.q; $("hyEd").value=""; $("hyEnever").checked=false; $("hyErst").checked=false; $("hyEkey").checked=false;
   $("hyEexp").innerText=L("انقضای فعلی: ","Current expiry: ")+a.exp+(a.exp!=="Never"?" ("+a.dl+L(" روز مانده"," days left")+")":"");
   $("hyEdit").classList.remove("hid")
 }
 async function hySave(){
-  const b={edit:1,u:$("hyEu").value,q:$("hyEq").value,d:$("hyEd").value||"0",rst:$("hyErst").checked,never:$("hyEnever").checked,newkey:$("hyEkey").checked,en:$("hyEen").value};
+  const b={edit:1,u:$("hyEu").value,q:$("hyEq").value,d:$("hyEd").value||"0",rst:$("hyErst").checked,never:$("hyEnever").checked,newkey:$("hyEkey").checked,tm:$("hyEex").value==="B"?"tunnel":"direct",en:$("hyEen").value};
   const r=await api("/api/hy2/peer","POST",b); if(!r.ok){alert(r.msg||"Error");return}
   $("hyEdit").classList.add("hid"); loadHy()
 }
@@ -7933,6 +8010,8 @@ fi
 # Hysteria 2 (opt-in from the panel) stays on after an update
 if python3 -c 'import json,sys;sys.exit(0 if json.load(open("/etc/SSHPlus/hy2.json")).get("on") else 1)' 2>/dev/null; then
   systemctl enable sshplus-hy2 >/dev/null 2>&1; systemctl restart sshplus-hy2
+  [ -s /etc/SSHPlus/hy2t.yaml ] && python3 -c 'import json,sys;sys.exit(0 if json.load(open("/etc/SSHPlus/hy2.json")).get("tport") else 1)' 2>/dev/null \
+    && { systemctl enable sshplus-hy2t >/dev/null 2>&1; systemctl restart sshplus-hy2t; }          # accounts that leave through server 2
 fi
 # VLESS Reality (opt-in from the panel) stays on after an update
 if python3 -c 'import json,sys;sys.exit(0 if json.load(open("/etc/SSHPlus/reality.json")).get("on") else 1)' 2>/dev/null; then

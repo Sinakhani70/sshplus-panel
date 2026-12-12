@@ -15,7 +15,7 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="2.2.5"
+VERSION="2.2.6"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
@@ -330,6 +330,9 @@ EOF
 cat > /etc/systemd/system/sshplus-hy2.service <<'EOF'
 @@INCLUDE systemd/sshplus-hy2.service@@
 EOF
+cat > /etc/systemd/system/sshplus-hy2t.service <<'EOF'
+@@INCLUDE systemd/sshplus-hy2t.service@@
+EOF
 
 cat > /etc/systemd/system/sshplus-xray.service <<'EOF'
 @@INCLUDE systemd/sshplus-xray.service@@
@@ -457,6 +460,8 @@ fi
 # Hysteria 2 (opt-in from the panel) stays on after an update
 if python3 -c 'import json,sys;sys.exit(0 if json.load(open("/etc/SSHPlus/hy2.json")).get("on") else 1)' 2>/dev/null; then
   systemctl enable sshplus-hy2 >/dev/null 2>&1; systemctl restart sshplus-hy2
+  [ -s /etc/SSHPlus/hy2t.yaml ] && python3 -c 'import json,sys;sys.exit(0 if json.load(open("/etc/SSHPlus/hy2.json")).get("tport") else 1)' 2>/dev/null \
+    && { systemctl enable sshplus-hy2t >/dev/null 2>&1; systemctl restart sshplus-hy2t; }          # accounts that leave through server 2
 fi
 # VLESS Reality (opt-in from the panel) stays on after an update
 if python3 -c 'import json,sys;sys.exit(0 if json.load(open("/etc/SSHPlus/reality.json")).get("on") else 1)' 2>/dev/null; then
