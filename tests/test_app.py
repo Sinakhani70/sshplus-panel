@@ -2005,6 +2005,40 @@ class Hysteria2Tests(unittest.TestCase):
             self.assertTrue(app.awg_port_taken(443)); self.assertTrue(app.wgu_port_taken(443)); self.assertFalse(app.wgu_port_taken(42000))
 
 
+class Hysteria2TunnelTests(unittest.TestCase):
+    """Out = server 2 for Hysteria 2: a second process (own port, user sshplus-tun) serves only the tunnel accounts."""
+    P = staticmethod(Hysteria2Tests.P)
+
+    def cfg(self, *peers):
+        return {"on": True, "port": 443, "tport": 41234, "sni": "www.bing.com", "pin": ":".join(["AB"] * 32), "secret": "s" * 32, "obf": "ob", "peers": list(peers)}
+
+    def test_each_process_serves_only_its_own_accounts(self):
+        c = self.cfg(self.P("ali"), self.P("bob", tm="tunnel"))
+        d, t = app.hy_yaml(c), app.hy_yaml(c, tun=True)
+        self.assertIn('"ali"', d); self.assertNotIn('"bob"', d); self.assertIn("listen: :443", d)
+        self.assertIn('"bob"', t); self.assertNotIn('"ali"', t); self.assertIn("listen: :41234", t)
+        self.assertIn(app.HYT_CRT, t); self.assertIn("127.0.0.1:%d" % app.HYT_API, t)
+
+    def test_tunnel_process_serves_nobody_while_the_tunnel_is_down(self):
+        c = self.cfg(self.P("bob", tm="tunnel"))
+        t = app.hy_yaml(c, tun=True, tun_ok=False)
+        self.assertNotIn("pw-bob", t); self.assertIn("nobody-", t)
+
+    def test_link_uses_the_tunnel_port_for_tunnel_accounts(self):
+        c = self.cfg(self.P("ali"), self.P("bob", tm="tunnel"))
+        self.assertEqual(app.hy_port_of(c, c["peers"][0]), 443); self.assertEqual(app.hy_port_of(c, c["peers"][1]), 41234)
+
+    def test_second_port_counts_as_taken_for_every_udp_protocol(self):
+        with mock.patch.object(app, "awg_udp_listeners", return_value=set()), mock.patch.object(app, "snell_ports_used", return_value=set()), \
+             mock.patch.object(app, "awg_cfg", return_value={"port": 41000}), mock.patch.object(app, "wgu_cfg", return_value={"port": 42000}), \
+             mock.patch.object(app, "hy_cfg", return_value={"port": 443, "tport": 43000}):
+            self.assertTrue(app.awg_port_taken(43000)); self.assertTrue(app.wgu_port_taken(43000)); self.assertTrue(app.hy_port_taken(43000)); self.assertFalse(app.hy_port_taken(443))
+
+    def test_unit_runs_as_the_tunnel_user(self):
+        u = open(os.path.join(os.path.dirname(__file__), "..", "systemd", "sshplus-hy2t.service")).read()
+        self.assertIn("User=sshplus-tun", u); self.assertIn("hy2t.yaml", u)
+
+
 class LatencyTests(unittest.TestCase):
     def test_telemt_goes_straight_to_the_data_centres_and_xray_does_not_sniff(self):
         c = {"port": 443, "domain": "www.microsoft.com", "users": [], "on": True}

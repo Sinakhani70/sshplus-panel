@@ -231,7 +231,7 @@ async function saveUser(edit){
       if(p==="mtp") r=await api("/api/mtp/user","POST",{u:b.u,q:b.q,l:b.l,d:b.d});
       else if(p==="rl") r=await api("/api/reality/peer","POST",{u:b.u,q:b.q,l:b.l,d:b.d,tm:b.tm,en:b.en});
       else if(p==="awg") r=await api("/api/awg/peer","POST",{u:b.u,q:b.q,d:b.d,tm:b.tm,en:b.en});
-      else if(p==="hy2") r=await api("/api/hy2/peer","POST",{u:b.u,q:b.q,d:b.d,en:b.en});
+      else if(p==="hy2") r=await api("/api/hy2/peer","POST",{u:b.u,q:b.q,d:b.d,tm:b.tm,en:b.en});
       else if(p==="wgu") r=await api("/api/wgu/peer","POST",{u:b.u,q:b.q,d:b.d,tm:b.tm,en:b.en});
       else if(p==="snell") r=await api("/api/snell/acct","POST",{u:b.u,q:b.q,l:b.l,d:b.d,key:$("nkey").value,tm:b.tm,en:b.en});
       else r=await api("/api/user/save","POST",b);
@@ -639,7 +639,7 @@ async function loadHy(live){
   if(!live&&document.activeElement!==$("hyPort")) $("hyPort").value=d.port||"";
   window._hyPeers=d.peers||[];
   $("hyPeers").innerHTML=(d.peers||[]).length?`<table style="width:100%;font-size:.76rem;border-collapse:collapse"><tr style="color:var(--mu)"><td>${esc(L("نام","Name"))}</td><td>${esc(L("مصرف","Used"))}</td><td>${esc(L("انقضا","Expiry"))}</td><td></td></tr>`
-    +d.peers.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}${a.en==="B"?` <span style="color:var(--pr)" title="${esc(a.inw?L("سرور ۲ این پورت را نتوانست بردارد؛ پورت را عوض کن","Server 2 could not take this port over; change the port"):L("ورود از سرور ۲","Enters through server 2"))}">In S2${a.inw?" ⚠":""}</span>`:""}</td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td style="white-space:nowrap">${acts("hy2",a.u)}</td></tr>`).join("")+"</table>":"";
+    +d.peers.map(a=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(a.u)}</b>${a.over?" ⛔":""}${a.en==="B"?` <span style="color:var(--pr)" title="${esc(a.inw?L("سرور ۲ این پورت را نتوانست بردارد؛ پورت را عوض کن","Server 2 could not take this port over; change the port"):L("ورود از سرور ۲","Enters through server 2"))}">In S2${a.inw?" ⚠":""}</span>`:""}${a.tm==="tunnel"?` <span style="color:var(--pr)" title="${esc(L("خروج با IP سرور ۲","Leaves with server 2's IP"))}">Out S2</span>`:""}</td><td>${esc(a.ugb)} / ${a.q>0?esc(a.q+" GB"):"∞"}</td><td>${esc(a.exp)}${a.exp!=="Never"?" ("+a.dl+esc(L(" روز"," d"))+")":""}</td><td style="white-space:nowrap">${acts("hy2",a.u)}</td></tr>`).join("")+"</table>":"";
   if(j.run&&!hyPoll) hyPoll=setInterval(loadHy,3000);
   if(!j.run&&hyPoll){clearInterval(hyPoll); hyPoll=null}
 }
@@ -660,12 +660,12 @@ async function hyDl(u){
 function hyEdit(u){
   const a=(window._hyPeers||[]).find(x=>x.u===u); if(!a) return;
   $("hyEu").value=u; $("hyETit").innerText=L("ویرایش اکانت Hysteria 2: ","Edit Hysteria 2 account: ")+u;
-  $("hyEen").value=a.en==="B"?"B":"A"; $("hyEq").value=a.q; $("hyEd").value=""; $("hyEnever").checked=false; $("hyErst").checked=false; $("hyEkey").checked=false;
+  $("hyEex").value=a.tm==="tunnel"?"B":"A"; $("hyEen").value=a.en==="B"?"B":"A"; $("hyEq").value=a.q; $("hyEd").value=""; $("hyEnever").checked=false; $("hyErst").checked=false; $("hyEkey").checked=false;
   $("hyEexp").innerText=L("انقضای فعلی: ","Current expiry: ")+a.exp+(a.exp!=="Never"?" ("+a.dl+L(" روز مانده"," days left")+")":"");
   $("hyEdit").classList.remove("hid")
 }
 async function hySave(){
-  const b={edit:1,u:$("hyEu").value,q:$("hyEq").value,d:$("hyEd").value||"0",rst:$("hyErst").checked,never:$("hyEnever").checked,newkey:$("hyEkey").checked,en:$("hyEen").value};
+  const b={edit:1,u:$("hyEu").value,q:$("hyEq").value,d:$("hyEd").value||"0",rst:$("hyErst").checked,never:$("hyEnever").checked,newkey:$("hyEkey").checked,tm:$("hyEex").value==="B"?"tunnel":"direct",en:$("hyEen").value};
   const r=await api("/api/hy2/peer","POST",b); if(!r.ok){alert(r.msg||"Error");return}
   $("hyEdit").classList.add("hid"); loadHy()
 }
