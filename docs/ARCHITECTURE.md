@@ -3,6 +3,44 @@
 این سند نقشهٔ کلی پروژه است: فایل‌ها کجا هستند، سرویس‌ها چطور به هم وصل می‌شوند و چه چیزی چطور رفتار می‌کند.
 (مرجع جزئیات هر پروتکل: `docs/` و `CHANGELOG.md`.)
 
+## ۰) نمودار کلی
+
+```mermaid
+flowchart TB
+  admin([ادمین]) -->|HTTPS 2053| panel
+  subgraph S1["سرور ۱ (ورود)"]
+    panel["sshplus-panel<br/>app.py + ui.js"]
+    panel -->|می‌سازد/می‌خواند| data[("/etc/CK.VPN/data<br/>users, awg, wgu, hy2,<br/>reality, snell, mtp .json")]
+    panel -->|نصب و تنظیم| ssh["SSH: OpenSSH + Dropbear<br/>(+ TLS با stunnel، Game)"]
+    panel --> xray["Xray<br/>VLESS Reality"]
+    panel --> awg["AmneziaWG (awg0)<br/>UDP"]
+    panel --> wgu["WireGuard (ckwg0)<br/>UDP"]
+    panel --> hy2["Hysteria 2 + Salamander<br/>UDP/QUIC"]
+    panel --> snell["Snell (یک پروسه برای هر اکانت)"]
+    panel --> mtp["MTProto (Telemt)"]
+    panel -->|اشتراک /s/token| sub["صفحهٔ اشتراک + QR + لینک"]
+    tun["sshplus-tunnel<br/>جدول ۱۰۰، mark 0x64، fail-closed"]
+  end
+  ssh -.->|Out = سرور ۲| tun
+  xray -.-> tun
+  awg -.-> tun
+  wgu -.-> tun
+  snell -.-> tun
+  tun ==>|SSH / WireGuard| S2["سرور ۲ (خروج)"]
+  S2 --> net((اینترنت))
+  ssh --> net
+  xray --> net
+  awg --> net
+  wgu --> net
+  hy2 --> net
+  snell --> net
+  mtp --> net
+  user([کاربر / CK Client]) -->|لینک یا .conf| sub
+  user --> ssh & xray & awg & wgu & hy2 & snell & mtp
+```
+
+خط‌چین‌ها یعنی «Out = سرور ۲» (SSH، Reality، AmneziaWG، WireGuard، Snell). Hysteria 2 فقط In = سرور ۲ دارد و Out ندارد؛ MTProto در تانل نیست. ورود از سرور ۲ (In) در تانل جدا مدیریت می‌شود و در این نمودار نیامده.
+
 ## ۱) ساختار مخزن
 
 | مسیر | کار |
