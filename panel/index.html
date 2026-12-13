@@ -48,7 +48,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <label>Username</label><input id="lu" value="admin" autocapitalize="none" autocorrect="off">
   <label>Password</label><input id="lp" type="password" value="admin" autocapitalize="none" onkeydown="if(event.key==='Enter')login()">
   <button id="lBtn" class="btn" style="width:100%" onclick="login()">ورود / Login</button>
-  <div id="lErr" role="alert" style="color:var(--er);font-size:.8rem;line-height:1.8;margin-top:.6rem;text-align:center"></div>
+  <div id="lErr" role="alert" style="color:var(--er);font-size:.8rem;line-height:1.8;margin-top:.6rem;text-align:center;white-space:pre-line"></div>
 </div></div>
 
 <div id="fpBox" class="modal hid" style="z-index:120"><div class="card" style="width:100%;max-width:380px">
@@ -611,6 +611,11 @@ uname -r; modinfo amneziawg | head -3</pre>
     <h3 style="margin-bottom:.6rem;color:var(--pr)">🔗 لینک یکجا برای CK Client</h3>
     <div style="font-size:.78rem;color:var(--mu);line-height:1.9;margin-bottom:.6rem">اکانت‌هایی را که می‌خواهی انتخاب کن و یک لینک بساز؛ آن را در CK Client وارد کن تا همهٔ آن اکانت‌ها یکجا اضافه شوند. SSH، Reality و Snell در یک لینک مشترک می‌آیند. CK Client کانفیگ AmneziaWG را فقط تک‌اکانتی می‌پذیرد، پس برای هر اکانت AmneziaWG که تیک بزنی یک لینک جدا هم ساخته می‌شود. MTProto در CK Client پشتیبانی نمی‌شود.</div>
     <div id="ckPick" style="margin:.5rem 0"></div>
+    <div id="ckPortsBox" class="hid" style="margin:.5rem 0;border-top:1px solid var(--bd);padding-top:.5rem">
+      <b style="font-size:.82rem">پورت‌های SSH داخل لینک</b>
+      <div style="font-size:.74rem;color:var(--mu);line-height:1.8;margin:.2rem 0">پورت‌هایی را که می‌خواهی در لینک باشند تیک بزن (برای هر اکانت فقط پورت‌هایی که به آن اکانت می‌خورند می‌آید). اگر هیچ‌کدام تیک نخورد، فقط اولین پورت هر اکانت در لینک می‌آید.</div>
+      <div id="ckPorts" style="display:flex;flex-wrap:wrap;gap:.2rem .9rem"></div>
+    </div>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;margin:.5rem 0">
       <input id="ckName" style="width:12rem" placeholder="نام لینک (اختیاری)">
       <button class="btn btn-s" onclick="ckAll(true)">انتخاب همه</button>

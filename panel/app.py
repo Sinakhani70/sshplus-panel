@@ -3882,6 +3882,44 @@ def tj_snap():
 def tj_begin(m):
   with TJL: TJ["steps"].append({"m":m,"s":"run","d":""})
 
+def tj_note(d):
+  with TJL:
+    if TJ["steps"] and TJ["steps"][-1]["s"]=="run": TJ["steps"][-1]["d"]=str(d)[:500]
+
+def run_live(c,t=150,env=None):
+  # like _run, but shows the last output lines under the running step and, on timeout, kills the WHOLE process group
+  # (subprocess.run only kills its direct child: a certbot that is stuck on the network could hold the job for ever)
+  import signal
+  try: pr=subprocess.Popen(c,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env=env or ENV,start_new_session=True)
+  except Exception as e: return 1,str(e),False
+  lines=[]
+  def rd():
+    try:
+      for l in pr.stdout: lines.append(l.rstrip())
+    except Exception: pass
+  th=threading.Thread(target=rd,daemon=True); th.start()
+  t0=time.time(); to=False
+  while pr.poll() is None:
+    el=int(time.time()-t0)
+    if el>=t:
+      to=True
+      try: os.killpg(pr.pid,signal.SIGKILL)
+      except OSError: pass
+      break
+    tj_note("%ds / %ds  %s"%(el,t," | ".join(x for x in lines[-2:] if x)[-300:]))
+    time.sleep(1)
+  try: pr.wait(5)
+  except Exception: pass
+  th.join(2)
+  return (pr.returncode if pr.returncode is not None else 1),"\n".join(lines),to
+
+def acme_reach(stg=False):
+  # can this server open the Let's Encrypt API at all? (blocked / filtered servers hang here and certbot then waits for minutes)
+  import urllib.request
+  u="https://acme-%sv02.api.letsencrypt.org/directory"%("staging-" if stg else "")
+  try: urllib.request.urlopen(urllib.request.Request(u,headers={"User-Agent":"ck-vpn-panel"}),timeout=15).read(200); return True,""
+  except Exception as e: return False,str(e)[:160]
+
 def tj_end(ok,d=""):
   st={True:"ok",False:"err","warn":"warn"}[ok]
   with TJL:
@@ -4161,11 +4199,15 @@ def _tls_issue(p):
   if busy: tj_end(False,"Port 80 is used by %s. Stop it temporarily, or upload a certificate manually."%", ".join(sorted(busy))); return False
   ufw_open({80}); tj_end(True)
   stg=bool(rjson(TLSC,{}).get("staging")); lin=dom+("-staging" if stg else "")           # staging = Let's Encrypt test CA: for trying the flow, the certificate is NOT trusted
-  tj_begin("Requesting the certificate from Let's Encrypt%s (about 30 seconds)"%(" STAGING" if stg else "")); write_hook()
+  tj_begin("Checking that this server can reach Let's Encrypt"); okr,er0=acme_reach(stg)
+  if not okr: tj_end(False,"This server cannot open the Let's Encrypt API (%s). A firewall or the hosting provider blocks outgoing HTTPS to it, or DNS on the server is broken: fix that, or upload a certificate manually."%er0); return False
+  tj_end(True)
+  tj_begin("Requesting the certificate from Let's Encrypt%s (up to 2 minutes)"%(" STAGING" if stg else "")); write_hook()
   args=["certbot","certonly","--standalone","--non-interactive","--agree-tos","--preferred-challenges","http","--keep-until-expiring",
         "--cert-name",lin,"-d",dom,"--deploy-hook",HOOK_PATH]+(["--test-cert"] if stg else [])+(["--email",p["email"]] if p["email"] else ["--register-unsafely-without-email"])
-  rc,o,er=_run(args,t=240); out=(o+"\n"+er).strip()
+  rc,out,to=run_live(args,t=120)
   if rc!=0:
+    if to: tj_end(False,"Timed out after 2 minutes. Most often Let's Encrypt cannot reach TCP port 80 of this server from outside (provider/cloud firewall, or the Cloudflare proxy is on: set the record to \"DNS only\"). Check: from another network open http://%s/ - it must answer (any page or an error), not hang. Details: /var/log/letsencrypt/letsencrypt.log"%dom); return False
     hint=" Let's Encrypt is limiting this domain (shared free domains such as sslip.io / nip.io are used by many people): try another provider or your own domain." if re.search(r"rateLimited|too many certificates|rate limit",out,re.I) else ""
     tj_end(False,"certbot failed:"+hint+" "+out[-300:]); return False
   tj_end(True)
@@ -4203,8 +4245,9 @@ def _tls_renew(dom):
   if busy: tj_end(False,"Port 80 is used by %s. Stop it temporarily and try again."%", ".join(sorted(busy))); return False
   ufw_open({80}); tj_end(True)
   tj_begin("Renewing the certificate with Let's Encrypt (about 30 seconds)"); write_hook()
-  rc,o,er=_run(["certbot","renew","--cert-name",dom,"--force-renewal","--non-interactive","--deploy-hook",HOOK_PATH],t=240); out=(o+"\n"+er).strip()
+  rc,out,to=run_live(["certbot","renew","--cert-name",dom,"--force-renewal","--non-interactive","--deploy-hook",HOOK_PATH],t=120)
   if rc!=0:
+    if to: tj_end(False,"Timed out after 2 minutes: Let's Encrypt cannot reach TCP port 80 of this server (provider firewall / Cloudflare proxy), or the server cannot reach Let's Encrypt. Details: /var/log/letsencrypt/letsencrypt.log"); return False
     hint=" Let's Encrypt is limiting this domain: try again later." if re.search(r"rateLimited|too many certificates|rate limit",out,re.I) else ""
     tj_end(False,"certbot failed:"+hint+" "+out[-300:]); return False
   tj_end(True)
@@ -4490,7 +4533,12 @@ def bundle_save(d):
   name=re.sub(r"[^\w .-]","",str(d.get("name","")).strip())[:40] or "CK"
   items=[]
   for it in d.get("items") or []:
-    if isinstance(it,dict) and it.get("t") in BUNDLE_KINDS and isinstance(it.get("u"),str) and it["u"] and {"t":it["t"],"u":it["u"]} not in items: items.append({"t":it["t"],"u":it["u"]})
+    if isinstance(it,dict) and it.get("t") in BUNDLE_KINDS and isinstance(it.get("u"),str) and it["u"]:
+      n={"t":it["t"],"u":it["u"]}
+      if it["t"]=="ssh":                                                  # SSH: the ports the admin ticked go into the link (none = the first port, as before)
+        pl=sorted({q for q in (to_port(v) for v in (it.get("ports") or [])[:20]) if q})
+        if pl: n["ports"]=pl
+      if n not in items: items.append(n)
   if not items: return 400,{"ok":0,"msg":"Pick at least one account"}
   if any(i["t"] in ("awg","wgu") for i in items) and len(items)!=1: return 400,{"ok":0,"msg":"An AmneziaWG / WireGuard link holds one account only"}
   if len(items)>200: return 400,{"ok":0,"msg":"At most 200 accounts per link"}
@@ -4520,7 +4568,7 @@ def bundle_body(bd,hosthdr):
     try:
       if it["t"]=="ssh":
         x=sub_data(it["u"],hosthdr)
-        if x: out.append(ssh_uri(x))
+        if x: out.extend(ssh_uris(x,only=set(it["ports"])) if it.get("ports") else [ssh_uri(x)])
       elif it["t"]=="rl":
         r=rl_peer_file(it["u"],"link",host)
         if r: out.append(r[0].strip())
@@ -4532,6 +4580,17 @@ def bundle_body(bd,hosthdr):
         if r: out.append(r[0].strip())
     except Exception: continue
   return "\n".join(out)+"\n"
+
+def ck_ports():
+  # every SSH port an account can have in a link, with a label (an account only gets the ones that really apply to it)
+  pc=rjson(PORTS,{}); tl=tls_cfg(); out={}
+  def add(ps,k):
+    for q in ps:
+      q=to_port(q)
+      if q: out.setdefault(q,[]).append(k)
+  add(sorted(sshd_ports()),"OpenSSH"); add(pc.get("db",[]),"Dropbear"); add(pc.get("tdb",[]),"Dropbear-S2"); add(game_ports(),"Game")
+  if tl["on"]: add(tl["ports"],"TLS"); add(tl["tports"],"TLS-S2")
+  return [{"p":q,"k":" / ".join(v)} for q,v in sorted(out.items())]
 
 def bundle_list():
   return [{"tok":t,"name":v["name"],"n":len(v["items"]),"ts":v.get("ts",0)} for t,v in sorted(bundle_load().items(),key=lambda kv:-kv[1].get("ts",0))]
@@ -4570,11 +4629,11 @@ def ssh_uri(x):
   p=(x["db"] or x["ssh"] or [22])[0]
   return "ssh://%s:%s@%s:%d#%s"%(quote(x["u"],safe=""),quote(x["pw"],safe=""),x["host"],p,quote("CK.VPN-"+x["u"],safe=""))
 
-def ssh_uris(x,b64auth=False):
-  # one ssh:// link per usable port: ssh://user:pass@host:port#remark  (b64auth: base64("user:pass") as the userinfo)
+def ssh_uris(x,b64auth=False,only=None):
+  # one ssh:// link per usable port: ssh://user:pass@host:port#remark  (b64auth: base64("user:pass") as the userinfo; only: keep just these ports)
   out=[]; seen=set()
   for p in list(x["db"])+list(x["ssh"]):
-    if p in seen: continue
+    if p in seen or (only and p not in only): continue
     seen.add(p)
     ui=quote(base64.b64encode(("%s:%s"%(x["u"],x["pw"])).encode()).decode(),safe="") if b64auth else "%s:%s"%(quote(x["u"],safe=""),quote(x["pw"],safe=""))
     out.append("ssh://%s@%s:%d#%s"%(ui,x["host"],p,quote("CK.VPN-%s-%d"%(x["u"],p),safe="")))
@@ -4582,6 +4641,7 @@ def ssh_uris(x,b64auth=False):
   if t:                                            # SSH over TLS (there is no standard URI: security=tls + sni is the usual convention)
     q="?security=tls"+("&sni="+quote(t["sni"],safe="") if t.get("sni") else "")+("&allowInsecure=1" if t.get("insecure") else "")
     for p in t["ports"]:
+      if only and p not in only: continue
       ui=quote(base64.b64encode(("%s:%s"%(x["u"],x["pw"])).encode()).decode(),safe="") if b64auth else "%s:%s"%(quote(x["u"],safe=""),quote(x["pw"],safe=""))
       out.append("ssh://%s@%s:%d%s#%s"%(ui,t["host"],p,q,quote("CK.VPN-%s-TLS-%d"%(x["u"],p),safe="")))
   return out or [ssh_uri(x)]
@@ -4853,6 +4913,7 @@ class H(BaseHTTPRequestHandler):
         if not x: s.js({"err":404},404); return
         s.js({"ssh":ssh_uris(x),"sshb":ssh_uris(x,True),"plain_sub":bool(rjson(CFG,{}).get("plain_sub")),"tlsinfo":tls_manual_text(x)}); return
       if p=="/api/bundles": s.js({"list":bundle_list()}); return
+      if p=="/api/ckports": s.js({"ports":ck_ports()}); return
       if p=="/api/allow": s.js({"list":rjson(CFG,{}).get("allow") or [],"me":s.client_address[0]}); return
       if p=="/api/game": s.js(game_state()); return
       if p=="/api/awg": s.js(awg_state()); return

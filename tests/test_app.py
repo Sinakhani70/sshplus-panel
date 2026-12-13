@@ -2039,6 +2039,22 @@ class Hysteria2TunnelTests(unittest.TestCase):
         self.assertIn("User=sshplus-tun", u); self.assertIn("hy2t.yaml", u)
 
 
+class CertbotRunTests(unittest.TestCase):
+    def test_run_live_kills_a_hanging_command_with_its_children(self):
+        app.TJ.update(run=True, steps=[], ok=None); app.tj_begin("x")
+        t0 = time.time(); rc, out, to = app.run_live(["sh", "-c", "echo start; sleep 60 & sleep 60"], t=2)
+        self.assertTrue(to); self.assertLess(time.time() - t0, 15); self.assertIn("start", out)
+
+    def test_run_live_returns_output_and_code(self):
+        app.TJ.update(run=True, steps=[], ok=None); app.tj_begin("x")
+        rc, out, to = app.run_live(["sh", "-c", "echo hi; exit 3"], t=10)
+        self.assertEqual((rc, to), (3, False)); self.assertIn("hi", out)
+
+    def test_acme_reach_reports_a_blocked_server(self):
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("timed out")):
+            ok, er = app.acme_reach(); self.assertFalse(ok); self.assertIn("timed out", er)
+
+
 class LatencyTests(unittest.TestCase):
     def test_telemt_goes_straight_to_the_data_centres_and_xray_does_not_sniff(self):
         c = {"port": 443, "domain": "www.microsoft.com", "users": [], "on": True}
@@ -2070,3 +2086,21 @@ class Hysteria2ObfsTests(unittest.TestCase):
     def test_hy2_lines_mix_into_a_ck_client_bundle(self):
         self.assertIn("hy2", app.BUNDLE_KINDS)
         self.assertEqual(app.bundle_save({"items": [{"t": "hy2", "u": "a"}, {"t": "ssh", "u": "b"}]})[0], 200)
+
+
+class BundleSshPortsTests(unittest.TestCase):
+    X = {"u": "ali", "pw": "p", "host": "h.example", "db": [2087, 2096], "ssh": [22], "tls": {"host": "h.example", "ports": [443], "sni": "d.example", "insecure": False}}
+
+    def test_only_the_chosen_ports_are_in_the_links(self):
+        got = app.ssh_uris(dict(self.X), only={2096, 443})
+        self.assertEqual(len(got), 2); self.assertTrue(any(":2096" in u for u in got)); self.assertTrue(any(":443?" in u for u in got))
+        self.assertFalse(any(":22#" in u or ":2087" in u for u in got))
+
+    def test_no_match_falls_back_to_the_first_port(self):
+        self.assertEqual(app.ssh_uris(dict(self.X), only={9999}), [app.ssh_uri(dict(self.X))])
+
+    def test_bundle_keeps_valid_ports_for_ssh_items_only(self):
+        with mock.patch.object(app, "bundle_load", return_value={}), mock.patch.object(app, "wjson") as w:
+            code, r = app.bundle_save({"items": [{"t": "ssh", "u": "ali", "ports": [2096, "x", 70000, 443, 443]}, {"t": "rl", "u": "bob", "ports": [1]}]})
+        self.assertEqual(code, 200); saved = list(w.call_args[0][1].values())[0]["items"]
+        self.assertEqual(saved[0], {"t": "ssh", "u": "ali", "ports": [443, 2096]}); self.assertEqual(saved[1], {"t": "rl", "u": "bob"})
