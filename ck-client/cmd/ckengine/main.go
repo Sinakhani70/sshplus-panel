@@ -12,6 +12,11 @@ import (
 	"os"
 
 	"ckclient/ckcore"
+
+	// Android has no /etc/ssl/certs, so a plain linux build (armeabi-v7a, x86, ...) trusts nothing and every
+	// verified HTTPS/TLS request fails with "certificate signed by unknown authority". This bundle of the
+	// Mozilla roots is used only when the system has none.
+	_ "golang.org/x/crypto/x509roots/fallback"
 )
 
 func main() {
