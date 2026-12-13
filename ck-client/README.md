@@ -123,3 +123,7 @@ Download: https://github.com/Sinakhani70/sshplus-panel/releases/download/ck-clie
 Same app, but it also carries the engine for two old CPU families: 32-bit Intel (x86) and ARMv5/v6 (armeabi), on top of the usual arm64, ARMv7 and x86_64. It is bigger (about 53 MB). Use it only if the normal `CK-Client.apk` says "not compatible" / "app not installed" on your device.
 
 Limit that no APK can remove: the minimum is **Android 5.0 (API 21)**. The engine runs as a child process of the app, and only Android 5.0+ lets the VPN leave the app's own connections out of the tunnel (`addDisallowedApplication`); without it the engine's own traffic would loop back into the VPN. Android 4.x would need a different design. Not tested on a real old device.
+
+## The panel's single link (v2.3.x)
+
+One CK Client link / subscription from the panel can hold every protocol of an account set: `ssh://`, `vless://`, `hy2://`, Snell lines and, since panel v2.3.1, AmneziaWG / WireGuard accounts as `awg://BASE64URL(.conf)` lines. Windows and Android both import all of them in one go (the Android engine did not read `awg://` lines before; they were skipped silently). A link that holds only one AmneziaWG / WireGuard account is the plain `.conf` text and imports as before.
