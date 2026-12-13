@@ -41,7 +41,7 @@ public class MainActivity extends Activity {
     private List<Profile> profiles = new ArrayList<Profile>();
 
     private View dot;
-    private TextView stText, stSub, stErr, statUp, statDown, statPing, connectBtn, udpgwInfo, logView, noProfile;
+    private TextView stText, stSub, stErr, statUp, statDown, statPing, connectBtn, bestBtn, udpgwInfo, logView, noProfile;
     private Spinner spinner;
     private String pendingStart;
     private Dashboard dashboard;
@@ -152,7 +152,12 @@ public class MainActivity extends Activity {
         connectBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { toggle(); }
         });
-        root.addView(connectBtn, matchWrap(0, 0, 0, 16));
+        root.addView(connectBtn, matchWrap(0, 0, 0, 10));
+        bestBtn = Ui.button(this, getString(R.string.btn_best), Ui.CARD, Ui.PRIMARY, 14);
+        bestBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { pingAll(true); }
+        });
+        root.addView(bestBtn, matchWrap(0, 0, 0, 16));
 
         // profile picker
         root.addView(Ui.text(this, getString(R.string.profile), 11, Ui.MUTED, false), matchWrap(0, 0, 0, 6));
@@ -239,6 +244,7 @@ public class MainActivity extends Activity {
             public void importFile() { pickFile(); }
             public void scanQr() { MainActivity.this.scanQr(); }
             public void pingAll() { MainActivity.this.pingAll(); }
+            public void deleteMany(List<String> names) { MainActivity.this.deleteMany(names); }
             public void newProfile() { editProfile(null); }
         });
         pages = new View[]{sv, dashboard.dashView(), profilesPage.view(), dashboard.unlockView()};
@@ -483,6 +489,34 @@ public class MainActivity extends Activity {
                 .setMessage(getString(R.string.delete_q, p.name))
                 .setPositiveButton(R.string.yes, new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) { store.delete(p.name); reloadProfiles(); render(); }
+                })
+                .setNegativeButton(R.string.no, null)
+                .show();
+    }
+
+    /** Select mode: delete the ticked profiles after one question; the connected one stays. */
+    private void deleteMany(List<String> names) {
+        final boolean active = CkVpnService.state == CkVpnService.ST_CONNECTING || CkVpnService.state == CkVpnService.ST_CONNECTED;
+        final List<String> del = new java.util.ArrayList<String>();
+        String skipped = null;
+        for (String n : names) {
+            if (active && n.equals(CkVpnService.activeName)) skipped = n; else del.add(n);
+        }
+        if (del.isEmpty()) {
+            Toast.makeText(this, getString(R.string.sel_connected, skipped), Toast.LENGTH_LONG).show();
+            return;
+        }
+        String q = del.size() == 1 ? getString(R.string.delete_q, del.get(0)) : getString(R.string.delete_many_q, del.size());
+        if (skipped != null) q += "\n\n" + getString(R.string.sel_connected_stays, skipped);
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setMessage(q)
+                .setPositiveButton(R.string.yes, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        for (String n : del) store.delete(n);
+                        reloadProfiles();
+                        profilesPage.selectionDone();
+                        render();
+                    }
                 })
                 .setNegativeButton(R.string.no, null)
                 .show();
@@ -832,8 +866,15 @@ public class MainActivity extends Activity {
      * TCP connect for SSH / Snell / VLESS, a real handshake for WireGuard / AmneziaWG, a QUIC session
      * for Hysteria 2. Answers fill the rows as they arrive; the connected profile is left alone.
      */
-    private void pingAll() {
+    private void pingAll() { pingAll(false); }
+
+    /** best=true is "Best connect" (Home): measure everything, then connect to the lowest ping. */
+    private void pingAll(final boolean best) {
         if (pingBusy) return;
+        if (best && (CkVpnService.state == CkVpnService.ST_CONNECTING || CkVpnService.state == CkVpnService.ST_CONNECTED)) {
+            toast(R.string.best_disconnect_first);
+            return;
+        }
         if (profiles.isEmpty()) { toast(R.string.err_no_profile); return; }
         final boolean active = CkVpnService.state == CkVpnService.ST_CONNECTING || CkVpnService.state == CkVpnService.ST_CONNECTED;
         final List<Profile> todo = new java.util.ArrayList<Profile>();
@@ -846,6 +887,7 @@ public class MainActivity extends Activity {
         if (todo.isEmpty()) return;
         pingBusy = true;
         profilesPage.setPinging(true);
+        if (best) bestBtn.setText(R.string.best_testing);
         final org.json.JSONArray arr = new org.json.JSONArray();
         try {
             for (Profile p : todo) arr.put(p.toJson(true));
@@ -885,11 +927,31 @@ public class MainActivity extends Activity {
                     public void run() {
                         pingBusy = false;
                         profilesPage.setPinging(false);
-                        showPingSummary(todo, res);
+                        if (best) { bestBtn.setText(R.string.btn_best); bestFinish(todo, res); }
+                        else showPingSummary(todo, res);
                     }
                 });
             }
         }, "ping-all").start();
+    }
+
+    private void bestFinish(List<Profile> todo, String[][] res) {
+        int bi = -1;
+        long bms = 0;
+        for (int i = 0; i < todo.size(); i++) {
+            String[] x = res[i];
+            if (x == null || !"ok".equals(x[0])) continue;
+            long ms = Long.parseLong(x[1]);
+            if (bi < 0 || ms < bms) { bi = i; bms = ms; }
+        }
+        if (bi < 0) { showPingSummary(todo, res); return; }
+        Profile p = todo.get(bi);
+        Toast.makeText(this, getString(R.string.best_chosen, p.name, bms), Toast.LENGTH_LONG).show();
+        store.setActive(p.name);
+        reloadProfiles();
+        pendingStart = p.name;
+        Intent prep = VpnService.prepare(this);
+        if (prep != null) startActivityForResult(prep, REQ_VPN); else startVpn();
     }
 
     private void showPingSummary(List<Profile> todo, String[][] res) {

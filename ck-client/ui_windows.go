@@ -214,6 +214,10 @@ type gui struct {
 	logCount int
 	profiles []*Profile
 	pingBtn  *flatButton // "Ping all"
+	selBtn   *flatButton // "Select" / "Done"
+	bestBtn  *flatButton // "Best connect" (Home)
+	selDel   *flatButton // "Delete (N)" of the select mode
+	selRow   *walk.ContainerBase
 	pingBusy bool
 	quitting bool
 }
@@ -338,6 +342,8 @@ func (g *gui) build() error {
 	g.hero.SetMinMaxSize(walk.Size{Width: 380, Height: 250}, walk.Size{Height: 250})
 	g.conn = newFlatButton(pageHome, "Connect", cPrim, cPrimDk, font(12, walk.FontBold), g.toggle)
 	g.conn.SetMinMaxSize(walk.Size{Height: 50}, walk.Size{Height: 50})
+	g.bestBtn = newFlatButton(pageHome, "Best connect", cCard, cOK, font(10, walk.FontBold), g.bestConnect)
+	g.bestBtn.SetMinMaxSize(walk.Size{Height: 38}, walk.Size{Height: 38})
 	hl, _ := walk.NewLabel(pageHome)
 	hl.SetText("Profile")
 	hl.SetTextColor(cMuted)
@@ -422,8 +428,19 @@ func (g *gui) build() error {
 		{"File...", cCard, cPrim, 76, g.importFile},
 		{"New", cCard, cText, 64, func() { g.edit(nil) }},
 		{"Ping all", cCard, cOK, 84, g.pingAll},
+		{"Select", cCard, cText, 70, g.toggleSelect},
 	})
-	g.pingBtn = profBar[len(profBar)-1]
+	g.selBtn = profBar[len(profBar)-1]
+	g.pingBtn = profBar[len(profBar)-2]
+	// the bar of the select mode (hidden until "Select")
+	selBar := toolbar(pageProfiles, false, []btn{
+		{"Select all", cCard, cPrim, 92, g.selectAll},
+		{"Deselect all", cCard, cPrim, 100, g.selectNone},
+		{"Delete", cCard, cErr, 110, g.deleteChecked},
+	})
+	g.selDel = selBar[2]
+	g.selRow = selBar[0].Parent().AsContainerBase()
+	g.selRow.SetVisible(false)
 	g.pv = newProfilesView(pageProfiles, g)
 	pvBtns := toolbar(g.pv.right, true, []btn{
 		{"Connect", cPrim, cPrimDk, 96, g.toggle},
@@ -691,7 +708,7 @@ func (g *gui) refresh() {
 	default:
 		g.conn.set("Connect", cPrim, cPrimDk)
 	}
-	g.conn.enabled = s.State != "connecting"
+	g.conn.enabled = s.State != "connecting" && !g.pingBusy // not while the probes run
 	if g.pvConn != nil {
 		if s.State == "connected" || s.State == "connecting" {
 			g.pvConn.set("Disconnect", cErr, walk.RGB(255, 255, 255))

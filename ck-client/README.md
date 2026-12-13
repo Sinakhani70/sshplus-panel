@@ -34,6 +34,8 @@ A native Android app (APK for Android 5.0+, arm64 / armv7 / x86_64) is in [`andr
 ## iOS
 A first iOS implementation (SwiftUI + Network Extension on the shared Go core `ckcore/`) is in [`ios/`](ios/README.md); it needs a Mac, Xcode and a paid Apple Developer account, and has not been run on a device yet.
 
+**Select** (Profiles page, Windows and Android) switches the list to check boxes: tick profiles one by one, or use *Select all* / *Deselect all*, and delete the ticked ones together after one question (the connected profile always stays).
+
 **Ping all** (Profiles page, Windows and Android) measures every profile without connecting it and shows the answer on its row, then lists which ones answer: SSH, Snell and VLESS by TCP connect time to the server; WireGuard / AmneziaWG by a real handshake on a private user-space tunnel (it does not touch the device's network, but the server sees this device for a moment, and one key serves one device); Hysteria 2 by a QUIC session with a request through the server (so a wrong password shows too). The connected profile is skipped on Android; on Windows disconnect first (otherwise the probes would go through the tunnel). A ping is not a speed test, and a TCP answer does not prove that the account works.
 
 ## Snell (Windows and Android)
@@ -108,3 +110,7 @@ The CK.VPN panel's **Hysteria 2** tab hands out a `hy2://` link per account (als
 Supported: password (`user:password` stays one string), `sni`, `insecure=1`, `obfs=salamander` / `gecko` with `obfs-password`, certificate pinning (`pinSHA256`), port hopping (`mport` or a port list in the address), `alpn`. It runs on the mihomo outbound (QUIC over UDP): TCP and UDP traffic go through the server, in VPN and proxy mode on Windows and behind the VPN service on Android. The server's **UDP** port must be open and the network must allow QUIC. Ping = time of a TCP connect through the server to a public address (Hysteria 2 has no TCP port to ping). Changing a Hysteria2 account = delete it and import the new link.
 
 Verified: link parsing, and the client against mihomo's own Hysteria 2 server (sing-quic) over loopback: TCP through the tunnel with and without Salamander, the panel's link form (`hy2://user:password@host:443/?sni=..&insecure=1&pinSHA256=..`) with the right pin accepted and a wrong pin refused, a wrong password is refused at connect with a clear message, the engine end to end. **Not verified:** UDP flows, port hopping, `gecko`, bandwidth (`up`/`down`) settings, and a real Hysteria 2 server (`apernet/hysteria`) on the internet.
+
+## Best connect (Home)
+
+The **Best connect** button on the Home tab pings every profile first (same probes as "Ping all"), then connects to the one with the lowest ping. It needs the VPN to be disconnected, because the probes must not go through the tunnel. If no profile answers, nothing is connected and the list of results is shown.

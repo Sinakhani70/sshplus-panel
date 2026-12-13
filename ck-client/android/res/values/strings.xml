@@ -25,6 +25,14 @@
     <string name="on">ON</string>
     <string name="off">OFF</string>
     <string name="clip_empty">The clipboard is empty. Copy an account link or the Snell line in the CK.VPN panel first, or use File for a .yaml.</string>
+    <string name="btn_select">Select</string>
+    <string name="btn_done">Done</string>
+    <string name="sel_all">Select all</string>
+    <string name="sel_none">Deselect all</string>
+    <string name="sel_delete">Delete (%d)</string>
+    <string name="delete_many_q">Delete %d profiles?</string>
+    <string name="sel_connected">\"%s\" is connected right now. Disconnect first.</string>
+    <string name="sel_connected_stays">\"%s\" is connected and stays.</string>
     <string name="btn_pingall">Ping all</string>
     <string name="pinging">Pinging…</string>
     <string name="ping_no">no answer</string>
@@ -121,4 +129,8 @@
     <string name="hy2_import_only">Hysteria2 accounts come from their link. To change one, delete it and import the new hysteria2:// link.</string>
     <string name="vless_import_only">VLESS accounts come from their link. To change one, delete it and import the new vless:// link.</string>
     <string name="tab_profiles">Profiles</string>
+    <string name="btn_best">Best connect</string>
+    <string name="best_testing">Testing all profiles…</string>
+    <string name="best_disconnect_first">Disconnect first: Best connect measures every profile and the numbers would be wrong while the VPN is up.</string>
+    <string name="best_chosen">Best: %1$s (%2$d ms)</string>
 </resources>

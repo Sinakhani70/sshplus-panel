@@ -25,6 +25,14 @@
     <string name="on">روشن</string>
     <string name="off">خاموش</string>
     <string name="clip_empty">کلیپ‌بورد خالی است. اول لینک اکانت را در پنل CK.VPN کپی کن.</string>
+    <string name="btn_select">انتخاب</string>
+    <string name="btn_done">تمام</string>
+    <string name="sel_all">انتخاب همه</string>
+    <string name="sel_none">لغو انتخاب همه</string>
+    <string name="sel_delete">حذف (%d)</string>
+    <string name="delete_many_q">%d پروفایل حذف شود؟</string>
+    <string name="sel_connected">«%s» همین الان وصل است. اول قطعش کن.</string>
+    <string name="sel_connected_stays">«%s» وصل است و می‌ماند.</string>
     <string name="btn_pingall">پینگ همه</string>
     <string name="pinging">در حال پینگ…</string>
     <string name="ping_no">بدون پاسخ</string>
@@ -121,4 +129,8 @@
     <string name="hy2_import_only">اکانت Hysteria2 از لینکش می‌آید. برای تغییر، آن را حذف کنید و لینک جدید hysteria2:// را وارد کنید.</string>
     <string name="vless_import_only">حساب VLESS از لینک خودش می‌آید. برای تغییر، آن را حذف کن و لینک جدید vless:// را وارد کن.</string>
     <string name="tab_profiles">پروفایل‌ها</string>
+    <string name="btn_best">بهترین اتصال</string>
+    <string name="best_testing">در حال تست همه…</string>
+    <string name="best_disconnect_first">اول قطع کن: «بهترین اتصال» همه پروفایل‌ها را می‌سنجد و با VPN روشن اعداد غلط می‌شوند.</string>
+    <string name="best_chosen">بهترین: %1$s (%2$d ms)</string>
 </resources>

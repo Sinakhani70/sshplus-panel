@@ -28,6 +28,7 @@ final class ProfilesPage {
         void importFile();
         void scanQr();
         void pingAll();
+        void deleteMany(List<String> names);
         void newProfile();
     }
 
@@ -42,6 +43,11 @@ final class ProfilesPage {
     private final java.util.HashMap<String, String[]> probe = new java.util.HashMap<String, String[]>(); // name -> {state, ms, proto, err}
     private int probeVer;
     private boolean pinging;
+    private final TextView selToggle, selDel;
+    private final LinearLayout selBar;
+    private boolean selMode;
+    private final java.util.LinkedHashSet<String> checked = new java.util.LinkedHashSet<String>();
+    private int selVer;
 
     ProfilesPage(Activity act, Host h) {
         a = act;
@@ -70,10 +76,38 @@ final class ProfilesPage {
             public void onClick(View v) { host.newProfile(); }
         }), weight());
         root.addView(bar, lp(0, 8));
+        LinearLayout row2 = new LinearLayout(a);
         pingBtn = pill(a.getString(R.string.btn_pingall), false, Ui.OK, new View.OnClickListener() {
             public void onClick(View v) { host.pingAll(); }
         });
-        root.addView(pingBtn, lp(0, 12));
+        row2.addView(pingBtn, weight());
+        selToggle = pill(a.getString(R.string.btn_select), false, Ui.TEXT, new View.OnClickListener() {
+            public void onClick(View v) { setSelectMode(!selMode); }
+        });
+        row2.addView(selToggle, weight());
+        root.addView(row2, lp(0, 8));
+
+        // the bar of the select mode: all / none / delete the ticked ones
+        selBar = new LinearLayout(a);
+        selBar.addView(pill(a.getString(R.string.sel_all), false, Ui.PRIMARY, new View.OnClickListener() {
+            public void onClick(View v) {
+                for (Profile p : host.profiles()) checked.add(p.name);
+                selVer++;
+                refresh();
+            }
+        }), weight());
+        selBar.addView(pill(a.getString(R.string.sel_none), false, Ui.PRIMARY, new View.OnClickListener() {
+            public void onClick(View v) { checked.clear(); selVer++; refresh(); }
+        }), weight());
+        selDel = pill(a.getString(R.string.btn_delete), false, Ui.ERROR, new View.OnClickListener() {
+            public void onClick(View v) {
+                if (checked.isEmpty()) return;
+                host.deleteMany(new java.util.ArrayList<String>(checked));
+            }
+        });
+        selBar.addView(selDel, weight());
+        selBar.setVisibility(View.GONE);
+        root.addView(selBar, lp(0, 12));
 
         list = new LinearLayout(a);
         list.setOrientation(LinearLayout.VERTICAL);
@@ -112,6 +146,22 @@ final class ProfilesPage {
         refresh();
     }
 
+    private void setSelectMode(boolean on) {
+        selMode = on;
+        checked.clear();
+        selVer++;
+        selBar.setVisibility(on ? View.VISIBLE : View.GONE);
+        selToggle.setText(on ? R.string.btn_done : R.string.btn_select);
+        refresh();
+    }
+
+    /** After the profiles were deleted: the ticks of profiles that are gone go away too. */
+    void selectionDone() {
+        checked.clear();
+        selVer++;
+        refresh();
+    }
+
     void clearProbe() { probe.clear(); probeVer++; }
 
     void setPinging(boolean on) {
@@ -128,12 +178,18 @@ final class ProfilesPage {
         boolean active = CkVpnService.state == CkVpnService.ST_CONNECTING || CkVpnService.state == CkVpnService.ST_CONNECTED;
         StringBuilder key = new StringBuilder();
         for (Profile p : ps) key.append(p.name).append('|').append(p.type).append(';');
-        key.append(probeVer).append(sel).append(active).append(CkVpnService.activeName).append(CkVpnService.state)
+        key.append(selVer).append(selMode).append(probeVer).append(sel).append(active).append(CkVpnService.activeName).append(CkVpnService.state)
                 .append(CkVpnService.pingMs / 10);
         if (!key.toString().equals(listKey)) {
             listKey = key.toString();
             rebuild(ps, sel);
         }
+        if (!checked.isEmpty()) { // a profile that no longer exists cannot stay ticked
+            java.util.HashSet<String> names = new java.util.HashSet<String>();
+            for (Profile p : ps) names.add(p.name);
+            checked.retainAll(names);
+        }
+        selDel.setText(checked.isEmpty() ? a.getString(R.string.btn_delete) : a.getString(R.string.sel_delete, checked.size()));
         connectBtn.setText(active ? R.string.disconnect : R.string.connect);
         connectBtn.setBackground(active ? Ui.gradient(a, Ui.ERROR, android.graphics.Color.parseColor("#EC4899"), 14)
                 : Ui.gradient(a, Ui.PRIMARY, android.graphics.Color.parseColor("#8B5CF6"), 14));
@@ -156,9 +212,15 @@ final class ProfilesPage {
             if (i == sel) bg.setStroke(Ui.dp(a, 2), col);
             row.setBackground(bg);
             boolean live = CkVpnService.activeName.equals(p.name) && CkVpnService.state != CkVpnService.ST_IDLE;
-            View dot = new View(a);
-            dot.setBackground(Ui.oval(live ? (CkVpnService.state == CkVpnService.ST_CONNECTED ? Ui.OK : Ui.WARN) : Ui.MUTED));
-            row.addView(dot, new LinearLayout.LayoutParams(Ui.dp(a, 9), Ui.dp(a, 9)));
+            if (selMode) { // a check box instead of the status dot
+                final boolean on = checked.contains(p.name);
+                TextView cb = Ui.text(a, on ? "☑" : "☐", 20, on ? Ui.PRIMARY : Ui.MUTED, true);
+                row.addView(cb, new LinearLayout.LayoutParams(Ui.dp(a, 24), ViewGroup.LayoutParams.WRAP_CONTENT));
+            } else {
+                View dot = new View(a);
+                dot.setBackground(Ui.oval(live ? (CkVpnService.state == CkVpnService.ST_CONNECTED ? Ui.OK : Ui.WARN) : Ui.MUTED));
+                row.addView(dot, new LinearLayout.LayoutParams(Ui.dp(a, 9), Ui.dp(a, 9)));
+            }
             LinearLayout col2 = new LinearLayout(a);
             col2.setOrientation(LinearLayout.VERTICAL);
             col2.setPadding(Ui.dp(a, 12), 0, 0, 0);
@@ -175,8 +237,17 @@ final class ProfilesPage {
                 int pc = "wait".equals(pr[0]) ? Ui.MUTED : "ok".equals(pr[0]) ? (ms > 400 ? Ui.WARN : Ui.OK) : Ui.ERROR;
                 row.addView(Ui.text(a, txt, 13, pc, true));
             }
+            final String pname = p.name;
             row.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) { host.select(idx); }
+                public void onClick(View v) {
+                    if (selMode) {
+                        if (!checked.remove(pname)) checked.add(pname);
+                        selVer++;
+                        refresh();
+                    } else {
+                        host.select(idx);
+                    }
+                }
             });
             list.addView(row, lp(0, 8));
         }
