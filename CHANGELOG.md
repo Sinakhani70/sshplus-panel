@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.3.1
+- لینک CK Client: AmneziaWG و WireGuard هم داخل همان لینک واحد می‌آیند (خط `awg://…` در لینک)؛ دیگر لینک جدا ساخته نمی‌شود. CK Client جدید لازم است؛ نسخه‌های قدیمی این خط‌ها را رد می‌کنند.
+- جدول: دکمه‌های همه/هیچ بالای ستون‌ها حذف شد؛ فقط کنار اسم هر کاربر مانده است.
+
 ## v2.3.0
 - CK Client link tab: accounts are shown in one table (one row per user, one column per protocol; « — » where the user has no account). « All / None » next to a user name switches all of that user's protocols, « All / None » above a column switches that protocol for every user.
 - Panel font: Vazirmatn (SIL OFL 1.1) is embedded in the page (no CDN needed behind filtering; about 150 KB more).

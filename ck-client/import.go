@@ -92,13 +92,27 @@ func ParseLinks(text string) ([]*Profile, error) {
 			out = append(out, snellProfile(sp))
 		}
 	}
-	if !strings.Contains(text, "ssh://") && !strings.Contains(text, "vless://") && !strings.Contains(text, "hysteria2://") && !strings.Contains(text, "hy2://") && len(out) == 0 {
-		if dec, ok := decodeB64(text); ok && (strings.Contains(dec, "ssh://") || strings.Contains(dec, "vless://") || strings.Contains(dec, "hysteria2://") || strings.Contains(dec, "hy2://")) {
+	if !strings.Contains(text, "ssh://") && !strings.Contains(text, "vless://") && !strings.Contains(text, "hysteria2://") && !strings.Contains(text, "hy2://") && !strings.Contains(text, "awg://") && len(out) == 0 {
+		if dec, ok := decodeB64(text); ok && (strings.Contains(dec, "ssh://") || strings.Contains(dec, "vless://") || strings.Contains(dec, "hysteria2://") || strings.Contains(dec, "hy2://") || strings.Contains(dec, "awg://")) {
 			text = dec
 		}
 	}
 	var firstErr error
 	for _, line := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' || r == ' ' || r == '\t' }) {
+		if strings.HasPrefix(line, "awg://") { // awg://BASE64URL(.conf): an AmneziaWG / WireGuard account inside a mixed link
+			raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(strings.TrimPrefix(line, "awg://"), "="))
+			if err == nil {
+				var p *Profile
+				if p, err = awgProfile(string(raw)); err == nil {
+					out = append(out, p)
+					continue
+				}
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
 		if vless.IsLink(line) {
 			l, err := vless.ParseLink(line)
 			if err != nil {

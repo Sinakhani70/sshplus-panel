@@ -122,3 +122,12 @@ func TestParseSnellYAMLFile(t *testing.T) {
 		t.Fatal(err, ps)
 	}
 }
+
+func TestParseLinksAwgLine(t *testing.T) {
+	conf := "# AWG-x\n[Interface]\nPrivateKey = 4K8iMhqcQGWoXBlJdlWJvbe1d8tPDo/Gp8cQGwQx3Ug=\nAddress = 10.8.0.2/32\n[Peer]\nPublicKey = 4K8iMhqcQGWoXBlJdlWJvbe1d8tPDo/Gp8cQGwQx3Ug=\nEndpoint = 1.2.3.4:51820\nAllowedIPs = 0.0.0.0/0\n"
+	line := "awg://" + base64.RawURLEncoding.EncodeToString([]byte(conf))
+	ps, err := ParseLinks("ssh://u:p@example.com:22#a\n" + line + "\n")
+	if err != nil || len(ps) != 2 || ps[1].Type != "awg" || ps[1].Name != "AWG-x" {
+		t.Fatalf("got %v %v", ps, err)
+	}
+}
