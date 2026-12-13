@@ -2039,6 +2039,22 @@ class Hysteria2TunnelTests(unittest.TestCase):
         self.assertIn("User=sshplus-tun", u); self.assertIn("hy2t.yaml", u)
 
 
+class CertbotRunTests(unittest.TestCase):
+    def test_run_live_kills_a_hanging_command_with_its_children(self):
+        app.TJ.update(run=True, steps=[], ok=None); app.tj_begin("x")
+        t0 = time.time(); rc, out, to = app.run_live(["sh", "-c", "echo start; sleep 60 & sleep 60"], t=2)
+        self.assertTrue(to); self.assertLess(time.time() - t0, 15); self.assertIn("start", out)
+
+    def test_run_live_returns_output_and_code(self):
+        app.TJ.update(run=True, steps=[], ok=None); app.tj_begin("x")
+        rc, out, to = app.run_live(["sh", "-c", "echo hi; exit 3"], t=10)
+        self.assertEqual((rc, to), (3, False)); self.assertIn("hi", out)
+
+    def test_acme_reach_reports_a_blocked_server(self):
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("timed out")):
+            ok, er = app.acme_reach(); self.assertFalse(ok); self.assertIn("timed out", er)
+
+
 class LatencyTests(unittest.TestCase):
     def test_telemt_goes_straight_to_the_data_centres_and_xray_does_not_sniff(self):
         c = {"port": 443, "domain": "www.microsoft.com", "users": [], "on": True}

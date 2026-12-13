@@ -3882,6 +3882,44 @@ def tj_snap():
 def tj_begin(m):
   with TJL: TJ["steps"].append({"m":m,"s":"run","d":""})
 
+def tj_note(d):
+  with TJL:
+    if TJ["steps"] and TJ["steps"][-1]["s"]=="run": TJ["steps"][-1]["d"]=str(d)[:500]
+
+def run_live(c,t=150,env=None):
+  # like _run, but shows the last output lines under the running step and, on timeout, kills the WHOLE process group
+  # (subprocess.run only kills its direct child: a certbot that is stuck on the network could hold the job for ever)
+  import signal
+  try: pr=subprocess.Popen(c,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env=env or ENV,start_new_session=True)
+  except Exception as e: return 1,str(e),False
+  lines=[]
+  def rd():
+    try:
+      for l in pr.stdout: lines.append(l.rstrip())
+    except Exception: pass
+  th=threading.Thread(target=rd,daemon=True); th.start()
+  t0=time.time(); to=False
+  while pr.poll() is None:
+    el=int(time.time()-t0)
+    if el>=t:
+      to=True
+      try: os.killpg(pr.pid,signal.SIGKILL)
+      except OSError: pass
+      break
+    tj_note("%ds / %ds  %s"%(el,t," | ".join(x for x in lines[-2:] if x)[-300:]))
+    time.sleep(1)
+  try: pr.wait(5)
+  except Exception: pass
+  th.join(2)
+  return (pr.returncode if pr.returncode is not None else 1),"\n".join(lines),to
+
+def acme_reach(stg=False):
+  # can this server open the Let's Encrypt API at all? (blocked / filtered servers hang here and certbot then waits for minutes)
+  import urllib.request
+  u="https://acme-%sv02.api.letsencrypt.org/directory"%("staging-" if stg else "")
+  try: urllib.request.urlopen(urllib.request.Request(u,headers={"User-Agent":"ck-vpn-panel"}),timeout=15).read(200); return True,""
+  except Exception as e: return False,str(e)[:160]
+
 def tj_end(ok,d=""):
   st={True:"ok",False:"err","warn":"warn"}[ok]
   with TJL:
@@ -4161,11 +4199,15 @@ def _tls_issue(p):
   if busy: tj_end(False,"Port 80 is used by %s. Stop it temporarily, or upload a certificate manually."%", ".join(sorted(busy))); return False
   ufw_open({80}); tj_end(True)
   stg=bool(rjson(TLSC,{}).get("staging")); lin=dom+("-staging" if stg else "")           # staging = Let's Encrypt test CA: for trying the flow, the certificate is NOT trusted
-  tj_begin("Requesting the certificate from Let's Encrypt%s (about 30 seconds)"%(" STAGING" if stg else "")); write_hook()
+  tj_begin("Checking that this server can reach Let's Encrypt"); okr,er0=acme_reach(stg)
+  if not okr: tj_end(False,"This server cannot open the Let's Encrypt API (%s). A firewall or the hosting provider blocks outgoing HTTPS to it, or DNS on the server is broken: fix that, or upload a certificate manually."%er0); return False
+  tj_end(True)
+  tj_begin("Requesting the certificate from Let's Encrypt%s (up to 2 minutes)"%(" STAGING" if stg else "")); write_hook()
   args=["certbot","certonly","--standalone","--non-interactive","--agree-tos","--preferred-challenges","http","--keep-until-expiring",
         "--cert-name",lin,"-d",dom,"--deploy-hook",HOOK_PATH]+(["--test-cert"] if stg else [])+(["--email",p["email"]] if p["email"] else ["--register-unsafely-without-email"])
-  rc,o,er=_run(args,t=240); out=(o+"\n"+er).strip()
+  rc,out,to=run_live(args,t=120)
   if rc!=0:
+    if to: tj_end(False,"Timed out after 2 minutes. Most often Let's Encrypt cannot reach TCP port 80 of this server from outside (provider/cloud firewall, or the Cloudflare proxy is on: set the record to \"DNS only\"). Check: from another network open http://%s/ - it must answer (any page or an error), not hang. Details: /var/log/letsencrypt/letsencrypt.log"%dom); return False
     hint=" Let's Encrypt is limiting this domain (shared free domains such as sslip.io / nip.io are used by many people): try another provider or your own domain." if re.search(r"rateLimited|too many certificates|rate limit",out,re.I) else ""
     tj_end(False,"certbot failed:"+hint+" "+out[-300:]); return False
   tj_end(True)
@@ -4203,8 +4245,9 @@ def _tls_renew(dom):
   if busy: tj_end(False,"Port 80 is used by %s. Stop it temporarily and try again."%", ".join(sorted(busy))); return False
   ufw_open({80}); tj_end(True)
   tj_begin("Renewing the certificate with Let's Encrypt (about 30 seconds)"); write_hook()
-  rc,o,er=_run(["certbot","renew","--cert-name",dom,"--force-renewal","--non-interactive","--deploy-hook",HOOK_PATH],t=240); out=(o+"\n"+er).strip()
+  rc,out,to=run_live(["certbot","renew","--cert-name",dom,"--force-renewal","--non-interactive","--deploy-hook",HOOK_PATH],t=120)
   if rc!=0:
+    if to: tj_end(False,"Timed out after 2 minutes: Let's Encrypt cannot reach TCP port 80 of this server (provider firewall / Cloudflare proxy), or the server cannot reach Let's Encrypt. Details: /var/log/letsencrypt/letsencrypt.log"); return False
     hint=" Let's Encrypt is limiting this domain: try again later." if re.search(r"rateLimited|too many certificates|rate limit",out,re.I) else ""
     tj_end(False,"certbot failed:"+hint+" "+out[-300:]); return False
   tj_end(True)
