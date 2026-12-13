@@ -49,13 +49,14 @@ jobs:
           printf '%s' "$KS_PASS" > ck-client/android/signing/ck.pass
           ck-client/build.sh
           VERSION_NAME="1.11.${{ github.run_number }}" VERSION_CODE="$((100 + ${{ github.run_number }}))" ck-client/android/build.sh
+          LEGACY=1 VERSION_NAME="1.11.${{ github.run_number }}" VERSION_CODE="$((100 + ${{ github.run_number }}))" ck-client/android/build.sh
           echo "== signing certificate of the APK built here"
           apksigner verify --print-certs ck-client/dist/CK-Client.apk | grep -i "SHA-256"
 
       - name: Publish
         run: |
           set -e
-          files="ck-client/dist/CK-Client-Setup.exe ck-client/dist/ck-client.exe ck-client/dist/CK-Client.apk"
+          files="ck-client/dist/CK-Client-Setup.exe ck-client/dist/ck-client.exe ck-client/dist/CK-Client.apk ck-client/dist/CK-Client-old-android.apk"
           for f in $files; do test -s "$f" || { echo "missing $f"; exit 1; }; done
           gh release view ck-client-latest >/dev/null 2>&1 || gh release create ck-client-latest \
             --title "CK Client - latest build" \
