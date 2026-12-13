@@ -4523,7 +4523,7 @@ def user_bulk(d):
 
 # ---------- CK Client bundle link: one subscription URL that adds the chosen SSH / Reality / Snell accounts to CK Client
 BUNDLES_F="/etc/SSHPlus/bundles.json"; BUNDLE_LOCK=threading.Lock()
-BUNDLE_KINDS=("ssh","rl","snell","hy2","awg","wgu")      # awg: only alone (CK Client takes an AmneziaWG .conf as one profile, never mixed with other lines)
+BUNDLE_KINDS=("ssh","rl","snell","hy2","awg","wgu")      # awg / wgu: alone = the raw .conf body; mixed with others = an awg:// line
 def bundle_load(): return rjson(BUNDLES_F,{})
 def bundle_find(tok):
   if not re.match(r"^[0-9a-f]{24}\Z",str(tok)): return None
@@ -4540,11 +4540,10 @@ def bundle_save(d):
         if pl: n["ports"]=pl
       if n not in items: items.append(n)
   if not items: return 400,{"ok":0,"msg":"Pick at least one account"}
-  if any(i["t"] in ("awg","wgu") for i in items) and len(items)!=1: return 400,{"ok":0,"msg":"An AmneziaWG / WireGuard link holds one account only"}
   if len(items)>200: return 400,{"ok":0,"msg":"At most 200 accounts per link"}
   with BUNDLE_LOCK:
     b=bundle_load()
-    if items[0]["t"] in ("awg","wgu"):                                    # one stable link per AmneziaWG / WireGuard account
+    if len(items)==1 and items[0]["t"] in ("awg","wgu"):                  # one stable link per single AmneziaWG / WireGuard account
       old=next((t for t,v in b.items() if v.get("items")==items),None)
       if old: return 200,{"ok":1,"tok":old}
     tok=secrets.token_hex(12)
@@ -4559,7 +4558,7 @@ def bundle_del(tok):
   return 200,{"ok":1}
 
 def bundle_body(bd,hosthdr):
-  # plain text CK Client reads: ssh:// and vless:// links and Surge-style Snell lines, one per line (AmneziaWG and MTProto cannot be part of it)
+  # plain text CK Client reads: ssh:// and vless:// links and Surge-style Snell lines, one per line (AmneziaWG / WireGuard as awg:// lines; MTProto cannot be part of it)
   host=re.sub(r":\d+$","",hosthdr or ""); out=[]
   if len(bd["items"])==1 and bd["items"][0]["t"] in ("awg","wgu"):       # the whole body is the .conf: CK Client then imports it as one AmneziaWG / WireGuard profile
     r=(awg_peer_file if bd["items"][0]["t"]=="awg" else wgu_peer_file)(bd["items"][0]["u"],"conf",host)
@@ -4578,6 +4577,11 @@ def bundle_body(bd,hosthdr):
       elif it["t"]=="hy2":
         r=hy_peer_file(it["u"],"link",host)
         if r: out.append(r[0].strip())
+      elif it["t"] in ("awg","wgu"):                                      # awg://BASE64URL(.conf): CK Client makes an AmneziaWG / WireGuard profile of it
+        r=(awg_peer_file if it["t"]=="awg" else wgu_peer_file)(it["u"],"conf",host)
+        if r:
+          cf=r[0] if r[0].lstrip().startswith("#") else "# "+("AWG-" if it["t"]=="awg" else "WG-")+it["u"]+"\n"+r[0]
+          out.append("awg://"+base64.urlsafe_b64encode(cf.encode()).decode().rstrip("="))
     except Exception: continue
   return "\n".join(out)+"\n"
 

@@ -2,6 +2,7 @@
 
 run:  python3 -m unittest discover -s tests -v
 """
+import base64
 import importlib.util
 import json
 import os
@@ -1888,7 +1889,16 @@ class BundleLinkTests(unittest.TestCase):
     def test_awg_link_is_single_and_stable(self):
         c, r = app.bundle_save({"items": [{"t": "awg", "u": "a1"}]}); self.assertEqual(c, 200)
         c2, r2 = app.bundle_save({"items": [{"t": "awg", "u": "a1"}]}); self.assertEqual(r["tok"], r2["tok"])
-        c3, _ = app.bundle_save({"items": [{"t": "awg", "u": "a1"}, {"t": "ssh", "u": "x"}]}); self.assertEqual(c3, 400)
+        c3, _ = app.bundle_save({"items": [{"t": "awg", "u": "a1"}, {"t": "ssh", "u": "x"}]}); self.assertEqual(c3, 200)
+
+    def test_awg_inside_mixed_link_is_an_awg_line(self):
+        _, r = app.bundle_save({"items": [{"t": "awg", "u": "a1"}, {"t": "wgu", "u": "w1"}]})
+        with mock.patch.object(app, "awg_peer_file", return_value=("[Interface]\nPrivateKey = x\n", "a.conf")), \
+             mock.patch.object(app, "wgu_peer_file", return_value=("[Interface]\nPrivateKey = y\n", "w.conf")):
+            b = app.bundle_body(app.bundle_find(r["tok"]), "h.example:443").split()
+        self.assertEqual(len(b), 2); self.assertTrue(all(x.startswith("awg://") for x in b))
+        raw = base64.urlsafe_b64decode(b[0][6:] + "=" * (-len(b[0][6:]) % 4)).decode()
+        self.assertTrue(raw.startswith("# AWG-a1\n[Interface]"))
 
     def test_awg_body_is_the_conf(self):
         _, r = app.bundle_save({"items": [{"t": "awg", "u": "a1"}]})
@@ -1967,14 +1977,14 @@ class WireguardUserTests(unittest.TestCase):
             self.assertEqual(open(app.AWG_TUNLIST).read(), "10.77.0.2\n10.78.0.2\n")
         finally: app.AWG_TUNLIST, app.TNET = keep
 
-    def test_cfg_ignores_bad_rows_and_bundle_holds_one_wg_account(self):
+    def test_cfg_ignores_bad_rows_and_bundle_takes_wg_account(self):
         import tempfile
         keep = app.WGUF; app.WGUF = tempfile.mkdtemp() + "/wgu.json"
         try:
             app.wjson(app.WGUF, {"port": 40000, "on": True, "peers": [self.P("ok", "10.78.0.2"), self.P("bad", "10.77.0.2"), self.P("1x", "10.78.0.3")]})
             self.assertEqual([x["name"] for x in app.wgu_cfg()["peers"]], ["ok"])
         finally: app.WGUF = keep
-        self.assertEqual(app.bundle_save({"items": [{"t": "wgu", "u": "a"}, {"t": "ssh", "u": "b"}]})[0], 400)
+        self.assertEqual(app.bundle_save({"items": [{"t": "wgu", "u": "a"}, {"t": "ssh", "u": "b"}]})[0], 200)
 
 
 class Hysteria2Tests(unittest.TestCase):

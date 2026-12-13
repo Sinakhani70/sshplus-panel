@@ -15,7 +15,7 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="2.3.0"
+VERSION="2.3.1"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
@@ -5597,7 +5597,7 @@ def user_bulk(d):
 
 # ---------- CK Client bundle link: one subscription URL that adds the chosen SSH / Reality / Snell accounts to CK Client
 BUNDLES_F="/etc/SSHPlus/bundles.json"; BUNDLE_LOCK=threading.Lock()
-BUNDLE_KINDS=("ssh","rl","snell","hy2","awg","wgu")      # awg: only alone (CK Client takes an AmneziaWG .conf as one profile, never mixed with other lines)
+BUNDLE_KINDS=("ssh","rl","snell","hy2","awg","wgu")      # awg / wgu: alone = the raw .conf body; mixed with others = an awg:// line
 def bundle_load(): return rjson(BUNDLES_F,{})
 def bundle_find(tok):
   if not re.match(r"^[0-9a-f]{24}\Z",str(tok)): return None
@@ -5614,11 +5614,10 @@ def bundle_save(d):
         if pl: n["ports"]=pl
       if n not in items: items.append(n)
   if not items: return 400,{"ok":0,"msg":"Pick at least one account"}
-  if any(i["t"] in ("awg","wgu") for i in items) and len(items)!=1: return 400,{"ok":0,"msg":"An AmneziaWG / WireGuard link holds one account only"}
   if len(items)>200: return 400,{"ok":0,"msg":"At most 200 accounts per link"}
   with BUNDLE_LOCK:
     b=bundle_load()
-    if items[0]["t"] in ("awg","wgu"):                                    # one stable link per AmneziaWG / WireGuard account
+    if len(items)==1 and items[0]["t"] in ("awg","wgu"):                  # one stable link per single AmneziaWG / WireGuard account
       old=next((t for t,v in b.items() if v.get("items")==items),None)
       if old: return 200,{"ok":1,"tok":old}
     tok=secrets.token_hex(12)
@@ -5633,7 +5632,7 @@ def bundle_del(tok):
   return 200,{"ok":1}
 
 def bundle_body(bd,hosthdr):
-  # plain text CK Client reads: ssh:// and vless:// links and Surge-style Snell lines, one per line (AmneziaWG and MTProto cannot be part of it)
+  # plain text CK Client reads: ssh:// and vless:// links and Surge-style Snell lines, one per line (AmneziaWG / WireGuard as awg:// lines; MTProto cannot be part of it)
   host=re.sub(r":\d+$","",hosthdr or ""); out=[]
   if len(bd["items"])==1 and bd["items"][0]["t"] in ("awg","wgu"):       # the whole body is the .conf: CK Client then imports it as one AmneziaWG / WireGuard profile
     r=(awg_peer_file if bd["items"][0]["t"]=="awg" else wgu_peer_file)(bd["items"][0]["u"],"conf",host)
@@ -5652,6 +5651,11 @@ def bundle_body(bd,hosthdr):
       elif it["t"]=="hy2":
         r=hy_peer_file(it["u"],"link",host)
         if r: out.append(r[0].strip())
+      elif it["t"] in ("awg","wgu"):                                      # awg://BASE64URL(.conf): CK Client makes an AmneziaWG / WireGuard profile of it
+        r=(awg_peer_file if it["t"]=="awg" else wgu_peer_file)(it["u"],"conf",host)
+        if r:
+          cf=r[0] if r[0].lstrip().startswith("#") else "# "+("AWG-" if it["t"]=="awg" else "WG-")+it["u"]+"\n"+r[0]
+          out.append("awg://"+base64.urlsafe_b64encode(cf.encode()).decode().rstrip("="))
     except Exception: continue
   return "\n".join(out)+"\n"
 
@@ -7989,23 +7993,21 @@ async function loadCk(){
   const names=[...new Set(COLS.flatMap(([t])=>[...has[t]]))].sort((a,b)=>a.localeCompare(b));
   const ckTable=()=>!names.length?`<div style="color:var(--mu)">${esc(L("هنوز اکانتی نیست.","No accounts yet."))}</div>`:
     `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:.8rem"><tr><th style="text-align:start;vertical-align:bottom">${esc(L("کاربر","User"))}</th>`
-    +COLS.map(([t,n])=>`<th style="padding:.3rem .2rem;vertical-align:bottom;white-space:nowrap">${esc(n)}<div><button type="button" class="btn btn-s btn-o" style="padding:.05rem .4rem;font-size:.68rem;margin:0 .1rem" onclick="ckCol('${t}',true)">${esc(L("همه","All"))}</button><button type="button" class="btn btn-s btn-o" style="padding:.05rem .4rem;font-size:.68rem;margin:0 .1rem" onclick="ckCol('${t}',false)">${esc(L("هیچ","None"))}</button></div></th>`).join("")+"</tr>"
+    +COLS.map(([t,n])=>`<th style="padding:.3rem .2rem;vertical-align:bottom;white-space:nowrap">${esc(n)}</th>`).join("")+"</tr>"
     +names.map(u=>`<tr style="border-top:1px solid var(--bd)"><td style="padding:.35rem .2rem;white-space:nowrap"><b>${esc(u)}</b> <button type="button" class="btn btn-s btn-o" style="padding:.05rem .4rem;font-size:.68rem" data-u="${esc(u)}" onclick="ckRow(this.dataset.u,true)">${esc(L("همه","All"))}</button><button type="button" class="btn btn-s btn-o" style="padding:.05rem .4rem;font-size:.68rem;margin-inline-start:.15rem" data-u="${esc(u)}" onclick="ckRow(this.dataset.u,false)">${esc(L("هیچ","None"))}</button></td>`
       +COLS.map(([t])=>{const k=t+"|"+u; return `<td style="text-align:center">${has[t].has(u)?`<input type="checkbox" style="width:auto;margin:0" data-t="${t}" data-u="${esc(u)}" data-k="${esc(k)}" ${sel.has(k)?"checked":""}>`:`<span style="color:var(--mu)">—</span>`}</td>`}).join("")+"</tr>").join("")+"</table></div>";
   $("ckPick").innerHTML=ckTable();
   $("ckList").innerHTML=((bl&&bl.list)||[]).length?`<table style="width:100%;font-size:.76rem;border-collapse:collapse">`+bl.list.map(b=>`<tr style="border-top:1px solid var(--bd)"><td><b>${esc(b.name)}</b> · ${b.n}</td><td style="white-space:nowrap"><button class="btn btn-s" data-t="${esc(b.tok)}" onclick="ckShow(this.dataset.t)">${esc(L("لینک","Link"))}</button> <button class="btn btn-s btn-e" data-t="${esc(b.tok)}" onclick="ckDel(this.dataset.t)">${esc(L("حذف","Del"))}</button></td></tr>`).join("")+"</table>":`<div style="color:var(--mu)">${esc(L("هنوز لینکی نساخته‌ای.","No links yet."))}</div>`;
 }
-function ckCol(t,on){document.querySelectorAll("#ckPick input[data-t=\""+t+"\"]").forEach(i=>i.checked=on)}
 function ckRow(u,on){document.querySelectorAll("#ckPick input").forEach(i=>{if(i.dataset.u===u)i.checked=on})}
 function ckAll(on){document.querySelectorAll("#ckPick input").forEach(i=>i.checked=on)}
 function ckShow(tok){ckShowAll([["",tok]])}
 async function ckMake(){
   const pt=[...document.querySelectorAll("#ckPorts input:checked")].map(i=>+i.value);
   const all=[...document.querySelectorAll("#ckPick input:checked")].map(i=>({t:i.dataset.t,u:i.dataset.u,...(i.dataset.t==="ssh"&&pt.length?{ports:pt}:{})}));
-  const main=all.filter(i=>i.t!=="awg"&&i.t!=="wgu"), awg=all.filter(i=>i.t==="awg"||i.t==="wgu"); if(!all.length){alert(L("حداقل یک اکانت را تیک بزن.","Tick at least one account."));return}
+  if(!all.length){alert(L("حداقل یک اکانت را تیک بزن.","Tick at least one account."));return}
   const out=[], bad=[];
-  if(main.length){const r=await api("/api/bundle","POST",{name:$("ckName").value,items:main}); if(r.ok) out.push([L("همهٔ اکانت‌ها","All accounts")+" ("+main.length+")",r.tok]); else bad.push(r.msg||"Error")}
-  for(const a of awg){const r=await api("/api/bundle","POST",{name:(a.t==="wgu"?"WG-":"AWG-")+a.u,items:[a]}); if(r.ok) out.push([(a.t==="wgu"?"WireGuard · ":"AmneziaWG · ")+a.u,r.tok]); else bad.push(a.u+": "+(r.msg||"Error"))}
+  const r=await api("/api/bundle","POST",{name:$("ckName").value,items:all}); if(r.ok) out.push([L("همهٔ اکانت‌ها","All accounts")+" ("+all.length+")",r.tok]); else bad.push(r.msg||"Error")
   await loadCk(); ckShowAll(out); if(bad.length) alert(bad.join("\n"))
 }
 function ckShowAll(rows){
