@@ -25,6 +25,14 @@
     <string name="on">ON</string>
     <string name="off">OFF</string>
     <string name="clip_empty">The clipboard is empty. Copy an account link or the Snell line in the CK.VPN panel first, or use File for a .yaml.</string>
+    <string name="btn_select">Select</string>
+    <string name="btn_done">Done</string>
+    <string name="sel_all">Select all</string>
+    <string name="sel_none">Deselect all</string>
+    <string name="sel_delete">Delete (%d)</string>
+    <string name="delete_many_q">Delete %d profiles?</string>
+    <string name="sel_connected">\"%s\" is connected right now. Disconnect first.</string>
+    <string name="sel_connected_stays">\"%s\" is connected and stays.</string>
     <string name="btn_pingall">Ping all</string>
     <string name="pinging">Pinging…</string>
     <string name="ping_no">no answer</string>

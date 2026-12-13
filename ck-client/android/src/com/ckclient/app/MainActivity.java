@@ -239,6 +239,7 @@ public class MainActivity extends Activity {
             public void importFile() { pickFile(); }
             public void scanQr() { MainActivity.this.scanQr(); }
             public void pingAll() { MainActivity.this.pingAll(); }
+            public void deleteMany(List<String> names) { MainActivity.this.deleteMany(names); }
             public void newProfile() { editProfile(null); }
         });
         pages = new View[]{sv, dashboard.dashView(), profilesPage.view(), dashboard.unlockView()};
@@ -483,6 +484,34 @@ public class MainActivity extends Activity {
                 .setMessage(getString(R.string.delete_q, p.name))
                 .setPositiveButton(R.string.yes, new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) { store.delete(p.name); reloadProfiles(); render(); }
+                })
+                .setNegativeButton(R.string.no, null)
+                .show();
+    }
+
+    /** Select mode: delete the ticked profiles after one question; the connected one stays. */
+    private void deleteMany(List<String> names) {
+        final boolean active = CkVpnService.state == CkVpnService.ST_CONNECTING || CkVpnService.state == CkVpnService.ST_CONNECTED;
+        final List<String> del = new java.util.ArrayList<String>();
+        String skipped = null;
+        for (String n : names) {
+            if (active && n.equals(CkVpnService.activeName)) skipped = n; else del.add(n);
+        }
+        if (del.isEmpty()) {
+            Toast.makeText(this, getString(R.string.sel_connected, skipped), Toast.LENGTH_LONG).show();
+            return;
+        }
+        String q = del.size() == 1 ? getString(R.string.delete_q, del.get(0)) : getString(R.string.delete_many_q, del.size());
+        if (skipped != null) q += "\n\n" + getString(R.string.sel_connected_stays, skipped);
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setMessage(q)
+                .setPositiveButton(R.string.yes, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        for (String n : del) store.delete(n);
+                        reloadProfiles();
+                        profilesPage.selectionDone();
+                        render();
+                    }
                 })
                 .setNegativeButton(R.string.no, null)
                 .show();
