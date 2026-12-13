@@ -125,13 +125,27 @@ func parseLinks(text string) ([]*profile, error) {
 			out = append(out, snellProfile(sp))
 		}
 	}
-	if !strings.Contains(text, "ssh://") && !strings.Contains(text, "vless://") && !strings.Contains(text, "hysteria2://") && !strings.Contains(text, "hy2://") && len(out) == 0 {
-		if dec, ok := decodeB64(text); ok && (strings.Contains(dec, "ssh://") || strings.Contains(dec, "vless://") || strings.Contains(dec, "hysteria2://") || strings.Contains(dec, "hy2://")) {
+	if !strings.Contains(text, "ssh://") && !strings.Contains(text, "vless://") && !strings.Contains(text, "hysteria2://") && !strings.Contains(text, "hy2://") && !strings.Contains(text, "awg://") && len(out) == 0 {
+		if dec, ok := decodeB64(text); ok && (strings.Contains(dec, "ssh://") || strings.Contains(dec, "vless://") || strings.Contains(dec, "hysteria2://") || strings.Contains(dec, "hy2://") || strings.Contains(dec, "awg://")) {
 			text = dec
 		}
 	}
 	var firstErr error
 	for _, line := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' || r == ' ' || r == '\t' }) {
+		if strings.HasPrefix(line, "awg://") { // awg://BASE64URL(.conf): an AmneziaWG / WireGuard account inside the panel's single link
+			raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(strings.TrimPrefix(line, "awg://"), "="))
+			if err == nil {
+				var p *profile
+				if p, err = awgProfile(string(raw)); err == nil {
+					out = append(out, p)
+					continue
+				}
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
 		if vless.IsLink(line) {
 			p, err := vlessProfile(line)
 			if err != nil {
@@ -170,7 +184,7 @@ func parseLinks(text string) ([]*profile, error) {
 		if firstErr != nil {
 			return nil, firstErr
 		}
-		return nil, errors.New("no ssh://, vless:// or hysteria2:// link, Snell line or Snell YAML found - copy the account link (or the Snell line) from the panel, or open a .yaml file")
+		return nil, errors.New("no ssh://, vless://, hysteria2:// or awg:// link, Snell line or Snell YAML found - copy the account link (or the Snell line) from the panel, or open a .yaml file")
 	}
 	return out, nil
 }
