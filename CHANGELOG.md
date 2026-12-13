@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.3.0
+- CK Client link tab: accounts are shown in one table (one row per user, one column per protocol; « — » where the user has no account). « All / None » next to a user name switches all of that user's protocols, « All / None » above a column switches that protocol for every user.
+- Panel font: Vazirmatn (SIL OFL 1.1) is embedded in the page (no CDN needed behind filtering; about 150 KB more).
+
 ## v2.2.9
 - CK Client link tab: new **SSH ports in the link** choice. Tick the ports (OpenSSH, Dropbear, tunnel Dropbear, Game, TLS) that should be in the link; each SSH account gets only the ones that apply to it (several `ssh://` lines per account), and the first port as before when none is ticked or none matches.
 
