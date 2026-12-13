@@ -4533,7 +4533,12 @@ def bundle_save(d):
   name=re.sub(r"[^\w .-]","",str(d.get("name","")).strip())[:40] or "CK"
   items=[]
   for it in d.get("items") or []:
-    if isinstance(it,dict) and it.get("t") in BUNDLE_KINDS and isinstance(it.get("u"),str) and it["u"] and {"t":it["t"],"u":it["u"]} not in items: items.append({"t":it["t"],"u":it["u"]})
+    if isinstance(it,dict) and it.get("t") in BUNDLE_KINDS and isinstance(it.get("u"),str) and it["u"]:
+      n={"t":it["t"],"u":it["u"]}
+      if it["t"]=="ssh":                                                  # SSH: the ports the admin ticked go into the link (none = the first port, as before)
+        pl=sorted({q for q in (to_port(v) for v in (it.get("ports") or [])[:20]) if q})
+        if pl: n["ports"]=pl
+      if n not in items: items.append(n)
   if not items: return 400,{"ok":0,"msg":"Pick at least one account"}
   if any(i["t"] in ("awg","wgu") for i in items) and len(items)!=1: return 400,{"ok":0,"msg":"An AmneziaWG / WireGuard link holds one account only"}
   if len(items)>200: return 400,{"ok":0,"msg":"At most 200 accounts per link"}
@@ -4563,7 +4568,7 @@ def bundle_body(bd,hosthdr):
     try:
       if it["t"]=="ssh":
         x=sub_data(it["u"],hosthdr)
-        if x: out.append(ssh_uri(x))
+        if x: out.extend(ssh_uris(x,only=set(it["ports"])) if it.get("ports") else [ssh_uri(x)])
       elif it["t"]=="rl":
         r=rl_peer_file(it["u"],"link",host)
         if r: out.append(r[0].strip())
@@ -4575,6 +4580,17 @@ def bundle_body(bd,hosthdr):
         if r: out.append(r[0].strip())
     except Exception: continue
   return "\n".join(out)+"\n"
+
+def ck_ports():
+  # every SSH port an account can have in a link, with a label (an account only gets the ones that really apply to it)
+  pc=rjson(PORTS,{}); tl=tls_cfg(); out={}
+  def add(ps,k):
+    for q in ps:
+      q=to_port(q)
+      if q: out.setdefault(q,[]).append(k)
+  add(sorted(sshd_ports()),"OpenSSH"); add(pc.get("db",[]),"Dropbear"); add(pc.get("tdb",[]),"Dropbear-S2"); add(game_ports(),"Game")
+  if tl["on"]: add(tl["ports"],"TLS"); add(tl["tports"],"TLS-S2")
+  return [{"p":q,"k":" / ".join(v)} for q,v in sorted(out.items())]
 
 def bundle_list():
   return [{"tok":t,"name":v["name"],"n":len(v["items"]),"ts":v.get("ts",0)} for t,v in sorted(bundle_load().items(),key=lambda kv:-kv[1].get("ts",0))]
@@ -4613,11 +4629,11 @@ def ssh_uri(x):
   p=(x["db"] or x["ssh"] or [22])[0]
   return "ssh://%s:%s@%s:%d#%s"%(quote(x["u"],safe=""),quote(x["pw"],safe=""),x["host"],p,quote("CK.VPN-"+x["u"],safe=""))
 
-def ssh_uris(x,b64auth=False):
-  # one ssh:// link per usable port: ssh://user:pass@host:port#remark  (b64auth: base64("user:pass") as the userinfo)
+def ssh_uris(x,b64auth=False,only=None):
+  # one ssh:// link per usable port: ssh://user:pass@host:port#remark  (b64auth: base64("user:pass") as the userinfo; only: keep just these ports)
   out=[]; seen=set()
   for p in list(x["db"])+list(x["ssh"]):
-    if p in seen: continue
+    if p in seen or (only and p not in only): continue
     seen.add(p)
     ui=quote(base64.b64encode(("%s:%s"%(x["u"],x["pw"])).encode()).decode(),safe="") if b64auth else "%s:%s"%(quote(x["u"],safe=""),quote(x["pw"],safe=""))
     out.append("ssh://%s@%s:%d#%s"%(ui,x["host"],p,quote("CK.VPN-%s-%d"%(x["u"],p),safe="")))
@@ -4625,6 +4641,7 @@ def ssh_uris(x,b64auth=False):
   if t:                                            # SSH over TLS (there is no standard URI: security=tls + sni is the usual convention)
     q="?security=tls"+("&sni="+quote(t["sni"],safe="") if t.get("sni") else "")+("&allowInsecure=1" if t.get("insecure") else "")
     for p in t["ports"]:
+      if only and p not in only: continue
       ui=quote(base64.b64encode(("%s:%s"%(x["u"],x["pw"])).encode()).decode(),safe="") if b64auth else "%s:%s"%(quote(x["u"],safe=""),quote(x["pw"],safe=""))
       out.append("ssh://%s@%s:%d%s#%s"%(ui,t["host"],p,q,quote("CK.VPN-%s-TLS-%d"%(x["u"],p),safe="")))
   return out or [ssh_uri(x)]
@@ -4896,6 +4913,7 @@ class H(BaseHTTPRequestHandler):
         if not x: s.js({"err":404},404); return
         s.js({"ssh":ssh_uris(x),"sshb":ssh_uris(x,True),"plain_sub":bool(rjson(CFG,{}).get("plain_sub")),"tlsinfo":tls_manual_text(x)}); return
       if p=="/api/bundles": s.js({"list":bundle_list()}); return
+      if p=="/api/ckports": s.js({"ports":ck_ports()}); return
       if p=="/api/allow": s.js({"list":rjson(CFG,{}).get("allow") or [],"me":s.client_address[0]}); return
       if p=="/api/game": s.js(game_state()); return
       if p=="/api/awg": s.js(awg_state()); return
