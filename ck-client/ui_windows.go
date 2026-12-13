@@ -214,6 +214,9 @@ type gui struct {
 	logCount int
 	profiles []*Profile
 	pingBtn  *flatButton // "Ping all"
+	selBtn   *flatButton // "Select" / "Done"
+	selDel   *flatButton // "Delete (N)" of the select mode
+	selRow   *walk.ContainerBase
 	pingBusy bool
 	quitting bool
 }
@@ -422,8 +425,19 @@ func (g *gui) build() error {
 		{"File...", cCard, cPrim, 76, g.importFile},
 		{"New", cCard, cText, 64, func() { g.edit(nil) }},
 		{"Ping all", cCard, cOK, 84, g.pingAll},
+		{"Select", cCard, cText, 70, g.toggleSelect},
 	})
-	g.pingBtn = profBar[len(profBar)-1]
+	g.selBtn = profBar[len(profBar)-1]
+	g.pingBtn = profBar[len(profBar)-2]
+	// the bar of the select mode (hidden until "Select")
+	selBar := toolbar(pageProfiles, false, []btn{
+		{"Select all", cCard, cPrim, 92, g.selectAll},
+		{"Deselect all", cCard, cPrim, 100, g.selectNone},
+		{"Delete", cCard, cErr, 110, g.deleteChecked},
+	})
+	g.selDel = selBar[2]
+	g.selRow = selBar[0].Parent().AsContainerBase()
+	g.selRow.SetVisible(false)
 	g.pv = newProfilesView(pageProfiles, g)
 	pvBtns := toolbar(g.pv.right, true, []btn{
 		{"Connect", cPrim, cPrimDk, 96, g.toggle},

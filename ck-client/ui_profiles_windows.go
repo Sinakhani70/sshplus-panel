@@ -23,6 +23,9 @@ type profilesView struct {
 	scroll int // pixels the list is scrolled
 	right  *walk.Composite
 	probe  map[string]probeRes // "Ping all" results by profile name (mu)
+
+	selMode bool            // "Select": rows get check boxes and a click ticks them (mu)
+	checked map[string]bool // ticked profiles by name (mu)
 }
 
 const (
@@ -47,7 +50,27 @@ func newProfilesView(parent walk.Container, g *gui) *profilesView {
 		if b != walk.LeftButton {
 			return
 		}
-		if i := v.rowAt(y); i >= 0 && i != g.cmb.CurrentIndex() {
+		i := v.rowAt(y)
+		if i < 0 {
+			return
+		}
+		v.mu.Lock()
+		sm := v.selMode
+		if sm {
+			n := v.g.profiles[i].Name
+			if v.checked[n] {
+				delete(v.checked, n)
+			} else {
+				v.checked[n] = true
+			}
+		}
+		v.mu.Unlock()
+		if sm {
+			v.list.Invalidate()
+			g.selChanged()
+			return
+		}
+		if i != g.cmb.CurrentIndex() {
 			g.cmb.SetCurrentIndex(i)
 		}
 	})
@@ -163,7 +186,21 @@ func (v *profilesView) paintList(c *walk.Canvas, _ walk.Rectangle) error {
 				dot = cOK
 			}
 		}
-		c.FillEllipsePixels(brush(dot), walk.Rectangle{X: v.px(14), Y: y + v.px(14), Width: v.px(9), Height: v.px(9)})
+		v.mu.Lock()
+		selMode, ticked := v.selMode, v.checked[p.Name]
+		v.mu.Unlock()
+		if selMode { // a check box instead of the status dot
+			bx := walk.Rectangle{X: v.px(11), Y: y + v.px(11), Width: v.px(15), Height: v.px(15)}
+			if ticked {
+				c.FillRoundedRectanglePixels(brush(cPrim), bx, walk.Size{Width: v.px(4), Height: v.px(4)})
+				c.DrawTextPixels("✓", font(8, walk.FontBold), cPrimDk, bx, walk.TextCenter|walk.TextVCenter|walk.TextSingleLine)
+			} else {
+				c.FillRoundedRectanglePixels(brush(cMuted), bx, walk.Size{Width: v.px(4), Height: v.px(4)})
+				c.FillRoundedRectanglePixels(brush(cCard), walk.Rectangle{X: bx.X + 2, Y: bx.Y + 2, Width: bx.Width - 4, Height: bx.Height - 4}, walk.Size{Width: v.px(3), Height: v.px(3)})
+			}
+		} else {
+			c.FillEllipsePixels(brush(dot), walk.Rectangle{X: v.px(14), Y: y + v.px(14), Width: v.px(9), Height: v.px(9)})
+		}
 		nameCol := cMuted
 		if i == sel {
 			nameCol = cText

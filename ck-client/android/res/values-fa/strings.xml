@@ -25,6 +25,14 @@
     <string name="on">روشن</string>
     <string name="off">خاموش</string>
     <string name="clip_empty">کلیپ‌بورد خالی است. اول لینک اکانت را در پنل CK.VPN کپی کن.</string>
+    <string name="btn_select">انتخاب</string>
+    <string name="btn_done">تمام</string>
+    <string name="sel_all">انتخاب همه</string>
+    <string name="sel_none">لغو انتخاب همه</string>
+    <string name="sel_delete">حذف (%d)</string>
+    <string name="delete_many_q">%d پروفایل حذف شود؟</string>
+    <string name="sel_connected">«%s» همین الان وصل است. اول قطعش کن.</string>
+    <string name="sel_connected_stays">«%s» وصل است و می‌ماند.</string>
     <string name="btn_pingall">پینگ همه</string>
     <string name="pinging">در حال پینگ…</string>
     <string name="ping_no">بدون پاسخ</string>
