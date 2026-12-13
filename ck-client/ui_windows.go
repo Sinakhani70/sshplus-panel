@@ -473,6 +473,7 @@ func (g *gui) build() error {
 		bold bool
 	}{
 		{appName, true},
+		{"Version " + appVersion, false},
 		{"SSH + UDPGW and Snell v1-v5 tunnel client", false},
 		{"Snell v4/v5 uses the mihomo core (GPL-3.0); CK Client is GPL-3.0.", false},
 		{"Settings per profile (mode, DNS, UDPGW, TLS) are in the profile editor: Profiles > Edit.", false},

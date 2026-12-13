@@ -131,3 +131,18 @@ func TestParseLinksAwgLine(t *testing.T) {
 		t.Fatalf("got %v %v", ps, err)
 	}
 }
+
+func TestReimportUpdatesConfAndLink(t *testing.T) {
+	st := &Store{path: t.TempDir() + "/p.json"}
+	key := "4K8iMhqcQGWoXBlJdlWJvbe1d8tPDo/Gp8cQGwQx3Ug="
+	mk := func(addr string) string {
+		return "# AWG-u\n[Interface]\nPrivateKey = " + key + "\nAddress = " + addr + "\n[Peer]\nPublicKey = " + key + "\nEndpoint = 1.2.3.4:51820\nAllowedIPs = 0.0.0.0/0\n"
+	}
+	a, _ := ParseLinks(mk("10.8.0.2/32"))
+	storeImported(st, a)
+	b, _ := ParseLinks(mk("10.8.0.9/32"))
+	storeImported(st, b)
+	if len(st.List()) != 1 || !strings.Contains(st.Get("AWG-u").Conf, "10.8.0.9") {
+		t.Fatalf("%+v", st.List())
+	}
+}
