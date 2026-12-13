@@ -114,3 +114,9 @@ Verified: link parsing, and the client against mihomo's own Hysteria 2 server (s
 ## Best connect (Home)
 
 The **Best connect** button on the Home tab pings every profile first (same probes as "Ping all"), then connects to the one with the lowest ping. It needs the VPN to be disconnected, because the probes must not go through the tunnel. If no profile answers, nothing is connected and the list of results is shown.
+
+## Older phones (`CK-Client-legacy.apk`)
+
+Same app, but it also carries the engine for two old CPU families: 32-bit Intel (x86) and ARMv5/v6 (armeabi), on top of the usual arm64, ARMv7 and x86_64. It is bigger (about 53 MB). Use it only if the normal `CK-Client.apk` says "not compatible" / "app not installed" on your device.
+
+Limit that no APK can remove: the minimum is **Android 5.0 (API 21)**. The engine runs as a child process of the app, and only Android 5.0+ lets the VPN leave the app's own connections out of the tunnel (`addDisallowedApplication`); without it the engine's own traffic would loop back into the VPN. Android 4.x would need a different design. Not tested on a real old device.

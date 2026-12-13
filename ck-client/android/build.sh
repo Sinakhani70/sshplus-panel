@@ -1,5 +1,6 @@
 #!/bin/bash
 # Builds CK-Client.apk (universal: arm64-v8a, armeabi-v7a, x86_64) without Gradle / Android Studio.
+# LEGACY=1 builds CK-Client-legacy.apk instead: the same app plus the two old CPU families (x86 32-bit, armeabi ARMv5/v6).
 # Needs: Go 1.24+, JDK 11+, and the Android build tools  aapt, dx, zipalign, apksigner
 #   Debian/Ubuntu:  apt install aapt apksigner zipalign dalvik-exchange
 # The framework classes/resources come from the "android-all" jar (Maven Central), downloaded once to ~/.cache/ckclient.
@@ -30,6 +31,7 @@ fi
 
 VERSION_CODE="${VERSION_CODE:-27}"; VERSION_NAME="${VERSION_NAME:-1.10.1}"
 B="$ROOT/build"; rm -rf "$B"; mkdir -p "$B/gen" "$B/classes" "$B/lib/arm64-v8a" "$B/lib/armeabi-v7a" "$B/lib/x86_64"
+LIBS="lib/arm64-v8a/libckengine.so lib/armeabi-v7a/libckengine.so lib/x86_64/libckengine.so"
 
 echo "== engine (Go)"
 ( cd "$ROOT/.." && go test -count=1 ./ckcore )
@@ -40,6 +42,12 @@ build_engine() { # abi goos goarch [goarm]
 build_engine arm64-v8a   android arm64
 build_engine armeabi-v7a linux   arm 7      # static linux binary: android/arm needs cgo+NDK, linux/arm does not
 build_engine x86_64      linux   amd64
+if [ "${LEGACY:-}" = 1 ]; then
+  mkdir -p "$B/lib/x86" "$B/lib/armeabi"
+  build_engine x86         linux   386        # 32-bit Intel phones / tablets / emulators
+  build_engine armeabi     linux   arm 5      # ARMv5/v6 CPUs (soft-float, no NEON)
+  LIBS="$LIBS lib/x86/libckengine.so lib/armeabi/libckengine.so"
+fi
 
 echo "== resources"
 aapt package -f -M AndroidManifest.xml -S res -I "$ANDROID_JAR" -J "$B/gen" -F "$B/res.apk" \
@@ -55,7 +63,7 @@ dx --dex --min-sdk-version=21 --output="$B/classes.dex" "$B/classes" "$ZXING_JAR
 echo "== package"
 cp "$B/res.apk" "$B/unsigned.apk"
 ( cd "$B" && aapt add unsigned.apk classes.dex >/dev/null \
-  && aapt add unsigned.apk lib/arm64-v8a/libckengine.so lib/armeabi-v7a/libckengine.so lib/x86_64/libckengine.so >/dev/null )
+  && aapt add unsigned.apk $LIBS >/dev/null )
 zipalign -f -p 4 "$B/unsigned.apk" "$B/aligned.apk"
 
 echo "== sign"
@@ -71,7 +79,7 @@ if [ ! -f "$KS" ]; then
 fi
 [ -n "$PASS" ] || PASS="$(cat "$(dirname "$KS")/ck.pass")"
 mkdir -p "$ROOT/../dist"
-OUT="$ROOT/../dist/CK-Client.apk"
+OUT="$ROOT/../dist/CK-Client${LEGACY:+-legacy}.apk"
 apksigner sign --ks "$KS" --ks-key-alias ckclient --ks-pass "pass:$PASS" --key-pass "pass:$PASS" \
   --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out "$OUT" "$B/aligned.apk"
 apksigner verify --verbose "$OUT" | head -6
