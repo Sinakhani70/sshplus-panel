@@ -17,7 +17,7 @@ ANDROID_JAR="${ANDROID_JAR:-$HOME/.cache/ckclient/android-all-$ALL_VER.jar}"
 if [ ! -f "$ANDROID_JAR" ]; then
   mkdir -p "$(dirname "$ANDROID_JAR")"
   echo "downloading android-all ($ALL_VER, ~170 MB, once)..."
-  curl -fL -o "$ANDROID_JAR" "https://repo.maven.apache.org/maven2/org/robolectric/android-all/$ALL_VER/android-all-$ALL_VER.jar"
+  curl -fL --retry 6 --retry-delay 10 --retry-all-errors -o "$ANDROID_JAR" "https://repo.maven.apache.org/maven2/org/robolectric/android-all/$ALL_VER/android-all-$ALL_VER.jar"
 fi
 
 # QR scanning: ZXing core (Apache-2.0, pure Java), downloaded once like android-all
@@ -25,7 +25,7 @@ ZXING_VER=3.5.3
 ZXING_JAR="${ZXING_JAR:-$HOME/.cache/ckclient/zxing-core-$ZXING_VER.jar}"
 if [ ! -f "$ZXING_JAR" ]; then
   mkdir -p "$(dirname "$ZXING_JAR")"
-  curl -fL -o "$ZXING_JAR" "https://repo.maven.apache.org/maven2/com/google/zxing/core/$ZXING_VER/core-$ZXING_VER.jar"
+  curl -fL --retry 6 --retry-delay 10 --retry-all-errors -o "$ZXING_JAR" "https://repo.maven.apache.org/maven2/com/google/zxing/core/$ZXING_VER/core-$ZXING_VER.jar"
 fi
 
 VERSION_CODE="${VERSION_CODE:-27}"; VERSION_NAME="${VERSION_NAME:-1.10.1}"

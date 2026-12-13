@@ -708,7 +708,7 @@ func (g *gui) refresh() {
 	default:
 		g.conn.set("Connect", cPrim, cPrimDk)
 	}
-	g.conn.enabled = s.State != "connecting"
+	g.conn.enabled = s.State != "connecting" && !g.pingBusy // not while the probes run
 	if g.pvConn != nil {
 		if s.State == "connected" || s.State == "connecting" {
 			g.pvConn.set("Disconnect", cErr, walk.RGB(255, 255, 255))
