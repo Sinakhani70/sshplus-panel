@@ -212,6 +212,8 @@ func probeAWG(p *profile) (int64, error) {
 	var ep netip.Addr
 	if a, err := netip.ParseAddr(host); err == nil {
 		ep = a
+	} else if a, err := netip.ParseAddr(p.DialAddr); err == nil { // the app resolved the name (Android: the engine has no DNS)
+		ep = a
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

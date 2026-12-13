@@ -888,18 +888,25 @@ public class MainActivity extends Activity {
         pingBusy = true;
         profilesPage.setPinging(true);
         if (best) bestBtn.setText(R.string.best_testing);
-        final org.json.JSONArray arr = new org.json.JSONArray();
-        try {
-            for (Profile p : todo) arr.put(p.toJson(true));
-        } catch (Exception e) {
-            pingBusy = false;
-            profilesPage.setPinging(false);
-            return;
-        }
         new Thread(new Runnable() {
             public void run() {
                 final String[][] res = new String[todo.size()][];
                 try {
+                    // The engine has no DNS of its own on Android (no /etc/resolv.conf): the app resolves the names.
+                    org.json.JSONArray arr = new org.json.JSONArray();
+                    for (Profile p : todo) {
+                        org.json.JSONObject pj = p.toJson(true);
+                        if (p.host != null && p.host.length() > 0 && !p.host.matches("[0-9.:]+")) {
+                            try {
+                                java.net.InetAddress[] all = java.net.InetAddress.getAllByName(p.host);
+                                String ip = null;
+                                for (java.net.InetAddress x : all) if (x instanceof java.net.Inet4Address) { ip = x.getHostAddress(); break; }
+                                if (ip == null && all.length > 0) ip = all[0].getHostAddress();
+                                if (ip != null) pj.put("dialAddr", ip);
+                            } catch (Exception noDns) { /* the engine then reports "cannot resolve" */ }
+                        }
+                        arr.put(pj);
+                    }
                     Process pr = new ProcessBuilder(Importer.engine(MainActivity.this).getAbsolutePath(), "probe").redirectErrorStream(false).start();
                     java.io.OutputStream os = pr.getOutputStream();
                     os.write(arr.toString().getBytes("UTF-8")); // the profiles hold passwords: stdin, never a file
