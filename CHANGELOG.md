@@ -1,5 +1,8 @@
 # Changelog
 
+## v2.2.8
+- Login: when the request cannot reach the panel, the message now shows the real error and the address the page was opened from, and a second probe (plain GET) says whether everything on this address is cut (domain / SNI filtering, certificate, DNS) or only the login POST is.
+
 ## v2.2.7
 - Domain and certificate: the request no longer hangs for minutes. Before asking certbot, the panel checks that this server can open the Let's Encrypt API (a blocked server fails at once with a clear message); certbot runs for at most 2 minutes, its last output lines are shown live under the step, and on timeout the whole process group is killed with a hint (port 80 not reachable from outside / Cloudflare proxy on / see the certbot log). Same for the manual renew button.
 

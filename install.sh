@@ -15,7 +15,7 @@
 # ==============================================================================
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-VERSION="2.2.7"
+VERSION="2.2.8"
 LOG=/var/log/sshplus/install.log
 
 [ "$(id -u)" = 0 ] || { echo "باید با root اجرا کنی / run as root"; exit 1; }
@@ -6249,7 +6249,7 @@ function login(){var e=document.getElementById("lErr"),m="The page was only part
   <label>Username</label><input id="lu" value="admin" autocapitalize="none" autocorrect="off">
   <label>Password</label><input id="lp" type="password" value="admin" autocapitalize="none" onkeydown="if(event.key==='Enter')login()">
   <button id="lBtn" class="btn" style="width:100%" onclick="login()">ورود / Login</button>
-  <div id="lErr" role="alert" style="color:var(--er);font-size:.8rem;line-height:1.8;margin-top:.6rem;text-align:center"></div>
+  <div id="lErr" role="alert" style="color:var(--er);font-size:.8rem;line-height:1.8;margin-top:.6rem;text-align:center;white-space:pre-line"></div>
 </div></div>
 
 <div id="fpBox" class="modal hid" style="z-index:120"><div class="card" style="width:100%;max-width:380px">
@@ -7111,8 +7111,14 @@ async function login(){
   const ac=new AbortController(), to=setTimeout(()=>ac.abort(),15000); let r,j;
   try{r=await fetch("/api/login",{method:"POST",signal:ac.signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({u:$("lu").value.trim(),p:$("lp").value.trim()})})}
   catch(e){clearTimeout(to);B.innerText=lbl;done();
-    say(e&&e.name==="AbortError"?"پنل ۱۵ ثانیه جواب نداد: درخواست ورود در مسیر شبکه (فیلتر، پروکسی یا فایروال) گم می‌شود. با آدرس IP امتحان کن.":"اتصال به پنل برقرار نشد (شبکه، فیلترینگ یا DNS). اگر فقط با دامنه این‌طور است، با آدرس IP امتحان کن.",
-        e&&e.name==="AbortError"?"The panel gave no answer for 15 s: the login request is being lost on the network path (filter, proxy or firewall). Try the IP address.":"Could not reach the panel (network, filtering or DNS). If this only happens with the domain name, try the IP address.");return}
+    const ab=e&&e.name==="AbortError", det=" ["+(e&&e.name||"Error")+": "+((e&&e.message)||"")+" · "+location.protocol+"//"+location.host+"]";
+    say(ab?"پنل ۱۵ ثانیه جواب نداد: درخواست ورود در مسیر شبکه (فیلتر، پروکسی یا فایروال) گم می‌شود. با آدرس IP امتحان کن."+det:"اتصال به پنل برقرار نشد (شبکه، فیلترینگ یا DNS). اگر فقط با دامنه این‌طور است، با آدرس IP امتحان کن."+det,
+        ab?"The panel gave no answer for 15 s: the login request is being lost on the network path (filter, proxy or firewall). Try the IP address."+det:"Could not reach the panel (network, filtering or DNS). If this only happens with the domain name, try the IP address."+det);
+    // second probe: does a plain GET still reach the panel? tells "everything is cut" from "only the login POST is cut"
+    try{const a2=new AbortController(), t2=setTimeout(()=>a2.abort(),8000); const g=await fetch("/?probe="+Date.now(),{signal:a2.signal,cache:"no-store"}); clearTimeout(t2);
+      E.innerText+=L("\n۱) GET به همین آدرس جواب می‌دهد (HTTP "+g.status+") ولی POST ورود قطع می‌شود: فیلتر/پروکسی روی درخواست POST یا اتصال قبلی نیمه‌باز بوده؛ صفحه را با Ctrl+F5 دوباره باز کن و اگر ماند، با IP وارد شو.","\nA plain GET to this address works (HTTP "+g.status+") but the login POST is cut: a filter/proxy on POST requests, or a stale connection. Reload with Ctrl+F5; if it stays, use the IP.")}
+    catch(e2){E.innerText+=L("\nحتی GET هم به این آدرس نمی‌رسد: دامنه/گواهی یا مسیر شبکه تا پنل مشکل دارد (با دامنه SNI فیلتر می‌شود یا DNS به IP دیگری می‌رود).","\nEven a plain GET does not reach this address: the domain, its certificate or the network path is the problem (the domain may be filtered by SNI, or DNS points elsewhere).")}
+    return}
   clearTimeout(to); B.innerText=lbl; done();
   if(r.status===429){say("تلاش‌های ناموفق زیاد؛ ۵ دقیقه صبر کنید","Too many failed attempts: wait 5 minutes");return}
   if(r.status===403){say("آدرس شما در لیست آدرس‌های مجاز پنل نیست.","Your address is not in the panel's allowed list.");return}
