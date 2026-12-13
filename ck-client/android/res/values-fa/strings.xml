@@ -129,4 +129,8 @@
     <string name="hy2_import_only">اکانت Hysteria2 از لینکش می‌آید. برای تغییر، آن را حذف کنید و لینک جدید hysteria2:// را وارد کنید.</string>
     <string name="vless_import_only">حساب VLESS از لینک خودش می‌آید. برای تغییر، آن را حذف کن و لینک جدید vless:// را وارد کن.</string>
     <string name="tab_profiles">پروفایل‌ها</string>
+    <string name="btn_best">بهترین اتصال</string>
+    <string name="best_testing">در حال تست همه…</string>
+    <string name="best_disconnect_first">اول قطع کن: «بهترین اتصال» همه پروفایل‌ها را می‌سنجد و با VPN روشن اعداد غلط می‌شوند.</string>
+    <string name="best_chosen">بهترین: %1$s (%2$d ms)</string>
 </resources>

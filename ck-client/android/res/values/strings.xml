@@ -129,4 +129,8 @@
     <string name="hy2_import_only">Hysteria2 accounts come from their link. To change one, delete it and import the new hysteria2:// link.</string>
     <string name="vless_import_only">VLESS accounts come from their link. To change one, delete it and import the new vless:// link.</string>
     <string name="tab_profiles">Profiles</string>
+    <string name="btn_best">Best connect</string>
+    <string name="best_testing">Testing all profiles…</string>
+    <string name="best_disconnect_first">Disconnect first: Best connect measures every profile and the numbers would be wrong while the VPN is up.</string>
+    <string name="best_chosen">Best: %1$s (%2$d ms)</string>
 </resources>

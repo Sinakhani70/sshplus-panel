@@ -215,6 +215,7 @@ type gui struct {
 	profiles []*Profile
 	pingBtn  *flatButton // "Ping all"
 	selBtn   *flatButton // "Select" / "Done"
+	bestBtn  *flatButton // "Best connect" (Home)
 	selDel   *flatButton // "Delete (N)" of the select mode
 	selRow   *walk.ContainerBase
 	pingBusy bool
@@ -341,6 +342,8 @@ func (g *gui) build() error {
 	g.hero.SetMinMaxSize(walk.Size{Width: 380, Height: 250}, walk.Size{Height: 250})
 	g.conn = newFlatButton(pageHome, "Connect", cPrim, cPrimDk, font(12, walk.FontBold), g.toggle)
 	g.conn.SetMinMaxSize(walk.Size{Height: 50}, walk.Size{Height: 50})
+	g.bestBtn = newFlatButton(pageHome, "Best connect", cCard, cOK, font(10, walk.FontBold), g.bestConnect)
+	g.bestBtn.SetMinMaxSize(walk.Size{Height: 38}, walk.Size{Height: 38})
 	hl, _ := walk.NewLabel(pageHome)
 	hl.SetText("Profile")
 	hl.SetTextColor(cMuted)
