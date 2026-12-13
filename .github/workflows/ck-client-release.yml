@@ -36,6 +36,13 @@ jobs:
           go-version-file: ck-client/go.mod
           cache-dependency-path: ck-client/go.sum
 
+      - name: Cache the Android build jars
+        if: env.HAS_KEY == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ckclient
+          key: ckclient-android-jars-v1
+
       - name: Build the apps (signing key present)
         if: env.HAS_KEY == 'true'
         env:

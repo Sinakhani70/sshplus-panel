@@ -13,12 +13,20 @@ for t in aapt dx zipalign apksigner; do
   command -v "$t" >/dev/null 2>&1 || { [ -x "$BT/$t" ] && export PATH="$BT:$PATH"; }
   command -v "$t" >/dev/null 2>&1 || { echo "missing tool: $t (apt install aapt apksigner zipalign dalvik-exchange)"; exit 1; }
 done
+# Maven Central sometimes answers 429 (rate limit) to CI runners: retry, and try the second mirror.
+fetch() { # file path-on-maven
+  local base
+  for base in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2; do
+    curl -fL --retry 4 --retry-delay 15 --retry-all-errors -o "$1" "$base/$2" && return 0
+  done
+  return 1
+}
 ALL_VER=13-robolectric-9030017
 ANDROID_JAR="${ANDROID_JAR:-$HOME/.cache/ckclient/android-all-$ALL_VER.jar}"
 if [ ! -f "$ANDROID_JAR" ]; then
   mkdir -p "$(dirname "$ANDROID_JAR")"
   echo "downloading android-all ($ALL_VER, ~170 MB, once)..."
-  curl -fL --retry 6 --retry-delay 10 --retry-all-errors -o "$ANDROID_JAR" "https://repo.maven.apache.org/maven2/org/robolectric/android-all/$ALL_VER/android-all-$ALL_VER.jar"
+  fetch "$ANDROID_JAR" "org/robolectric/android-all/$ALL_VER/android-all-$ALL_VER.jar"
 fi
 
 # QR scanning: ZXing core (Apache-2.0, pure Java), downloaded once like android-all
@@ -26,7 +34,7 @@ ZXING_VER=3.5.3
 ZXING_JAR="${ZXING_JAR:-$HOME/.cache/ckclient/zxing-core-$ZXING_VER.jar}"
 if [ ! -f "$ZXING_JAR" ]; then
   mkdir -p "$(dirname "$ZXING_JAR")"
-  curl -fL --retry 6 --retry-delay 10 --retry-all-errors -o "$ZXING_JAR" "https://repo.maven.apache.org/maven2/com/google/zxing/core/$ZXING_VER/core-$ZXING_VER.jar"
+  fetch "$ZXING_JAR" "com/google/zxing/core/$ZXING_VER/core-$ZXING_VER.jar"
 fi
 
 VERSION_CODE="${VERSION_CODE:-27}"; VERSION_NAME="${VERSION_NAME:-1.10.1}"
