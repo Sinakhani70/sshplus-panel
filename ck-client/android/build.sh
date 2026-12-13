@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds CK-Client.apk (universal: arm64-v8a, armeabi-v7a, x86_64) without Gradle / Android Studio.
-# LEGACY=1 builds CK-Client-legacy.apk instead: the same app plus the two old CPU families (x86 32-bit, armeabi ARMv5/v6).
+# LEGACY=1 builds CK-Client-old-android.apk instead: the same app plus the two old CPU families (x86 32-bit, armeabi ARMv5/v6).
 # Needs: Go 1.24+, JDK 11+, and the Android build tools  aapt, dx, zipalign, apksigner
 #   Debian/Ubuntu:  apt install aapt apksigner zipalign dalvik-exchange
 # The framework classes/resources come from the "android-all" jar (Maven Central), downloaded once to ~/.cache/ckclient.
@@ -79,7 +79,7 @@ if [ ! -f "$KS" ]; then
 fi
 [ -n "$PASS" ] || PASS="$(cat "$(dirname "$KS")/ck.pass")"
 mkdir -p "$ROOT/../dist"
-OUT="$ROOT/../dist/CK-Client${LEGACY:+-legacy}.apk"
+OUT="$ROOT/../dist/CK-Client${LEGACY:+-old-android}.apk"
 apksigner sign --ks "$KS" --ks-key-alias ckclient --ks-pass "pass:$PASS" --key-pass "pass:$PASS" \
   --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out "$OUT" "$B/aligned.apk"
 apksigner verify --verbose "$OUT" | head -6

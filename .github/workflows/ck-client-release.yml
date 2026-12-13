@@ -56,7 +56,7 @@ jobs:
       - name: Publish
         run: |
           set -e
-          files="ck-client/dist/CK-Client-Setup.exe ck-client/dist/ck-client.exe ck-client/dist/CK-Client.apk ck-client/dist/CK-Client-legacy.apk"
+          files="ck-client/dist/CK-Client-Setup.exe ck-client/dist/ck-client.exe ck-client/dist/CK-Client.apk ck-client/dist/CK-Client-old-android.apk"
           for f in $files; do test -s "$f" || { echo "missing $f"; exit 1; }; done
           gh release view ck-client-latest >/dev/null 2>&1 || gh release create ck-client-latest \
             --title "CK Client - latest build" \

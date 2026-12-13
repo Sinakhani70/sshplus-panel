@@ -29,7 +29,7 @@ Closing the window while connected hides it to the tray (right-click the tray ic
 ```
 
 ## Android
-A native Android app (APK for Android 5.0+, arm64 / armv7 / x86_64) is in [`android/`](android/README.md); download: [CK-Client.apk](https://github.com/Sinakhani70/sshplus-panel/releases/download/ck-client-latest/CK-Client.apk). It has not been run on a phone yet.
+A native Android app (APK for Android 5.0+, arm64 / armv7 / x86_64) is in [`android/`](android/README.md); download: [CK-Client.apk](https://github.com/Sinakhani70/sshplus-panel/releases/download/ck-client-latest/CK-Client.apk). Older phone or CPU (x86 32-bit, ARMv5/v6)? Use [CK-Client-old-android.apk](https://github.com/Sinakhani70/sshplus-panel/releases/download/ck-client-latest/CK-Client-old-android.apk) instead (see "Older phones" below).
 
 ## iOS
 A first iOS implementation (SwiftUI + Network Extension on the shared Go core `ckcore/`) is in [`ios/`](ios/README.md); it needs a Mac, Xcode and a paid Apple Developer account, and has not been run on a device yet.
@@ -115,7 +115,10 @@ Verified: link parsing, and the client against mihomo's own Hysteria 2 server (s
 
 The **Best connect** button on the Home tab pings every profile first (same probes as "Ping all"), then connects to the one with the lowest ping. It needs the VPN to be disconnected, because the probes must not go through the tunnel. If no profile answers, nothing is connected and the list of results is shown.
 
-## Older phones (`CK-Client-legacy.apk`)
+## Older phones (`CK-Client-old-android.apk`)
+
+Download: https://github.com/Sinakhani70/sshplus-panel/releases/download/ck-client-latest/CK-Client-old-android.apk
+
 
 Same app, but it also carries the engine for two old CPU families: 32-bit Intel (x86) and ARMv5/v6 (armeabi), on top of the usual arm64, ARMv7 and x86_64. It is bigger (about 53 MB). Use it only if the normal `CK-Client.apk` says "not compatible" / "app not installed" on your device.
 
