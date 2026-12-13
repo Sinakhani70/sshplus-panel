@@ -47,7 +47,7 @@ jobs:
           mkdir -p ck-client/android/signing
           echo "$KS_B64" | base64 -d > ck-client/android/signing/ck.jks
           printf '%s' "$KS_PASS" > ck-client/android/signing/ck.pass
-          ck-client/build.sh
+          VERSION_NAME="1.11.${{ github.run_number }}" ck-client/build.sh
           VERSION_NAME="1.11.${{ github.run_number }}" VERSION_CODE="$((100 + ${{ github.run_number }}))" ck-client/android/build.sh
           LEGACY=1 VERSION_NAME="1.11.${{ github.run_number }}" VERSION_CODE="$((100 + ${{ github.run_number }}))" ck-client/android/build.sh
           echo "== signing certificate of the APK built here"

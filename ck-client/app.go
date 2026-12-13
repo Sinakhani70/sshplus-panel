@@ -10,6 +10,9 @@ import (
 
 const appName = "CK Client"
 
+// appVersion is stamped by build.sh (-X main.appVersion=...); CI uses 1.11.<run number>, the same as the Android app.
+var appVersion = "dev"
+
 type App struct {
 	store *Store
 	logs  LogBuf

@@ -1,7 +1,9 @@
 ; CK Client installer (NSIS). Build: makensis installer/ck-client.nsi  (run from ck-client/)
 Unicode true
 !define APP "CK Client"
-!define VERSION "1.10.1"
+!ifndef VERSION
+  !define VERSION "1.11.0"
+!endif
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\CKClient"
 
 Name "${APP}"
@@ -32,7 +34,7 @@ BrandingText "${APP} ${VERSION}"
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Farsi"
 
-VIProductVersion "1.10.1.0"
+VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "${APP}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "${APP} installer"

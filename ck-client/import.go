@@ -261,6 +261,13 @@ func storeImported(st *Store, profs []*Profile) ([]string, error) {
 			old.Password, old.PrivateKey = p.Password, ""
 			old.Transport, old.SNI = p.Transport, p.SNI
 			old.PSK, old.Obfs, old.ObfsHost, old.SnellVersion = p.PSK, p.Obfs, p.ObfsHost, p.SnellVersion
+			// VLESS / Hysteria 2 keep their whole link, AmneziaWG / WireGuard their whole .conf: a refreshed link must replace them
+			if p.Link != "" {
+				old.Link = p.Link
+			}
+			if p.Conf != "" {
+				old.Conf, old.MTU, old.Address, old.DNS = p.Conf, p.MTU, p.Address, p.DNS
+			}
 			if err := st.Put(old); err != nil {
 				return names, err
 			}
